@@ -1,9 +1,14 @@
 # MotoSim development roadmap
 
-The first usable release is a local Python forward simulator that runs ideal-mode
-experiments on synthetic roads. Milestones 1–3 define that MVP. Milestone 4 adds
-the interactive interface. The research track can run alongside development.
-Model contracts and equations live in the [architecture](architecture.md).
+The first release is a local batch workflow. A user selects a vehicle profile,
+draws or imports a static route JSON file, chooses an objective, runs the
+simulation, and opens the saved result. Design those screens first, then
+implement a single static-route path end to end. Milestones 1–4 and the initial
+objective and result work in milestone 6 define that release. The API-based
+Route Importer follows later and uses the same engine.
+
+See the [architecture](architecture.md) for contracts and the
+[engineering references](research.md) for evidence and model choices.
 
 ## 0. Repository foundation
 
@@ -16,34 +21,29 @@ Model contracts and equations live in the [architecture](architecture.md).
 - [x] **FND-03** Establish and publish the initial `main` branch on the
   verified personal GitHub repository. Review the staged tree for local and
   confidential material and verify the sole personal author and committer.
-- [ ] **FND-04** Select the project license before offering licensed
-  redistribution or establishing contributor terms. Record the owner's
-  decision and check compatibility with any code or data to be reused.
-  Candidate licenses include MIT for simple permissive reuse, Apache 2.0 for a
-  permissive license with an express patent grant, and GPLv3 for strong
-  copyleft. [MIT](https://choosealicense.com/licenses/mit/)
-  [Apache 2.0](https://choosealicense.com/licenses/apache-2.0/)
-  [GPLv3](https://choosealicense.com/licenses/gpl-3.0/).
+- [x] **FND-04** Adopt the [MIT License](../LICENSE), including Python package
+  metadata. Review compatibility and notices for any third-party code or data
+  as it is introduced.
 
 ## 1. MVP vehicle, route, and road loads
 
-- [ ] **DOM-01** Define the versioned vehicle and input-unit contracts. Choose
-  JSON or YAML and decide the validation approach. Accept a complete
+- [ ] **DOM-01** Define the versioned vehicle YAML and SI unit contracts.
+  Decide the validation approach. Accept a complete
   configuration, reject invalid values, and test reference mass and fuel
   bookkeeping, unit conversion, derivations, and measured overrides. Keep
   provenance optional while supporting source and reference notes.
-- [ ] **DOM-02** Define the normalized route contract and local synthetic
-  generators. Decide the distance convention, field units, pressure
-  semantics, default precedence, segment endpoints, and behavior outside the
-  route. Tests cover uneven points, linear and piecewise-constant fields,
-  boundaries, missing data, invalid grade geometry, and explicit assumptions.
+- [ ] **DOM-02** Define and validate versioned JSON for static and provider
+  routes. Use cumulative road-path distance and a shared lookup contract.
+  Tests cover a minimum length of 1 km in the Static editor, uneven points,
+  per-field defaults and overrides, linear environment and stepwise speed
+  data, speed bound ordering, endpoints, missing data, and invalid geometry.
   Produce flat, uphill, downhill, and multi-hill routes with different
   altitudes and weather, including routes that return to their starting altitude.
-- [ ] **DOM-03** Research and create the first Haojue Chopper Road 150
-  configuration. Depends on DOM-01. Identify model year and market and cite
-  manufacturer or service material where possible. Fill gaps with clearly
-  sourced estimates. Describe which inputs are needed for the MVP, and show
-  that another set of vehicle parameters can load without engine changes.
+- [ ] **DOM-03** Build the first bundled vehicle profile for the Haojue
+  Chopper Road 150. Depends on DOM-01. Identify model year and market and
+  start from the owner’s manual in the [engineering references](research.md).
+  Record the mass basis and cite sourced values and estimates. Verify a local
+  custom profile loads through the same schema without engine changes.
 - [ ] **PHY-01** Implement atmosphere, gearing, and longitudinal road loads.
   Depends on DOM-01 and DOM-02. Choose and document the atmosphere formula,
   pressure override and validity range. Check signed drag, rolling and grade
@@ -67,7 +67,7 @@ Model contracts and equations live in the [architecture](architecture.md).
 
 ## 3. MVP forward simulation and batch analysis
 
-- [ ] **SIM-01** Implement state, command, and event contracts and ideal-mode
+- [ ] **SIM-01** Implement state, command, and event contracts and batch
   forward integration. Depends on PHY-01 and ENG-02. Define actuator ranges,
   RPM and traction limits, braking, simplified launch, clutch, shifts, and
   stall behavior. Show acceleration and deceleration driven by commands,
@@ -78,40 +78,45 @@ Model contracts and equations live in the [architecture](architecture.md).
   changes. Record state, inputs, forces, and fuel, including time spent
   stationary. Derive basic acceleration times and achievable speed. Replay
   identical controls for the same version and inputs within stated tolerances.
-- [ ] **SIM-03** Select numerical defaults and verify the operating envelope.
-  Compare integration methods or steps and test convergence, discontinuities,
-  stops, and shift events. Check acceleration, sustained climbs and descents,
-  clutch states, wind, fuel integration, and energy accounting against
-  analytical or reference cases. Document tolerances, simplifications, and
+- [ ] **SIM-03** Validate the time integrator and spatial distance step.
+  Preserve the final distance and authored breakpoints. Benchmark runtime
+  and convergence on flat and hilly routes, including starts, stops, speed
+  transitions, shifts, and fuel and energy accounting. Coordinate UI and
+  backend bounds for spatial step and total work. Document tolerances and
   unsupported operating regimes.
-- [ ] **SIM-04** Add versioned scenario and control files for offline replay.
-  Depends on SIM-02. Capture resolved vehicle and route data, assumptions,
-  initial state, recorded commands, model and numerical settings, and any
-  random seed. Validate round-tripping and replay without provider queries.
-  Select a telemetry export format once result size and consumer needs are known.
+- [ ] **SIM-04** Create one file-backed run directory per submission. Depends
+  on SIM-02. Save the canonical route, resolved request, status and a
+  self-contained JSON result with commands, versions and assumptions. Write
+  status and results atomically. Verify completed runs reopen after restart,
+  unfinished runs have an interrupted state, and replay needs only saved inputs.
 
-## 4. Interactive application
+## 4. Static workflow
 
+- [x] **UI-00** Sketch the route, vehicle and results screens to establish the
+  interaction model for the first workflow.
 - [ ] **UI-01** Set up React and TypeScript under `src/` and a local Python API
-  around the simulation. Depends on SIM-02. Decide API schemas, telemetry
-  transport, and scientific charting. Demonstrate a UI-configured run through
-  the same engine used by a Python client.
-- [ ] **UI-02** Build vehicle, scenario, and synthetic route editors. Depends
-  on UI-01 and the domain contracts. Support vehicle creation, duplication,
-  editing, derived values, provenance, defaults, and file import/export.
-  Expose payload, fuel, route, environment, constraints, execution,
-  and initial and numerical settings. Edit arbitrary distance and elevation
-  points and route defaults with profile and grade previews. All inputs use
-  the existing validation rules.
-- [ ] **UI-03** Add start, pause, resume, stop, reset, execution speed,
-  single-step, and manual throttle, brake, clutch, and gear controls. Validate
-  real-time, accelerated, and batch modes against identical command replays.
-  Changing chart refresh frequency leaves numerical results equivalent.
-- [ ] **UI-04** Add live telemetry, synchronized time and distance charts, and
-  result comparison. Depends on SIM-02 and UI-01. Show vehicle and engine
-  state, commands, route, fuel, forces, power, torque, and diagnostics as
-  available. Support aggregate and instantaneous units and run overlays.
-  Validate idle fuel display and repeated-distance samples in distance plots.
+  around the file-backed runner. Depends on SIM-02 and SIM-04 for a complete
+  run. Start with fixture files to exercise the screen workflow. Demonstrate
+  that the UI and a Python caller invoke the same engine.
+- [ ] **UI-02** Build the Static route editor and vehicle profile screen.
+  Depends on DOM-01, DOM-02, and DOM-03. Show aligned graphs with constant
+  defaults and a shared dashed cursor. Test right-button creation and drag,
+  endpoint snapping, per-graph input popup, left drag, and a keyboard/touch
+  alternative. Include total length validation and a paired slider and
+  numeric input for the bounded distance step. Support built-in profiles and
+  local profile creation and editing. Prototype a motorcycle schematic as a
+  field-group navigator.
+- [ ] **UI-03** Implement route JSON import and download in the editor and
+  route download on results. Reject invalid imports without losing the draft,
+  prompt before overwriting or leaving unsaved edits, and test preserved
+  endpoints and units across download and import. Use the browser's native
+  reload or close warning where supported.
+- [ ] **UI-04** Add the play-icon Run simulation action and results page.
+  Depends on UI-01 and SIM-04. Go to the run after submission. Poll the stored
+  status and show an indeterminate indicator, then render persisted results
+  and charts. Reopen a saved run after restart without computing it again.
+  Report infeasible, failed and interrupted runs. Require a simple reliable
+  progress measure before adding percentages.
 
 ## 5. Controller benchmarks and operating maps
 
@@ -138,10 +143,11 @@ Model contracts and equations live in the [architecture](architecture.md).
   an economy, performance, or balanced objective, its settings, and the
   scenario constraints. Define normalization rules for balanced objectives.
   Store the request for reproducibility. Test known objectives, feasible
-  baselines, and infeasible bounds. Depends on STR-01 and SIM-04.
+  baselines, and infeasible bounds. Depends on SIM-04.
 - [ ] **OPT-02** Generate riding plans from the selected objective. Start with
   steady-state speed and gear, shift points, and candidate controller
-  parameters, including pulse and glide after STR-02. Return the speed
+  parameters. Build a minimal forward-verified search for each objective,
+  then extend candidates after STR-01 and STR-02. Return the speed
   profile, gear and shift schedule, available control commands, predicted
   fuel and travel time, and feasibility. Compare grid search or simple SciPy
   methods with baselines and verify the completed plan through forward replay.
@@ -155,16 +161,15 @@ Model contracts and equations live in the [architecture](architecture.md).
   nondominated points, and report additional fuel for an achievable time
   saving.
 
-## 7. Geographic routes and optimal control
+## 7. Route Importer and deeper optimization
 
-- [ ] **GEO-01** Implement GPX and structured file import after DOM-02. Compare
-  OpenStreetMap and GraphHopper for geometry, elevation models and datasets,
-  and weather and traffic sources for enrichment. Verify coverage, accuracy,
-  available traffic fields, licensing, and API limits before selecting providers.
-- [ ] **GEO-02** Implement geographic acquisition, enrichment, and map-based
-  route selection. Depends on GEO-01 and UI-02. Normalize local and provider
-  routes into the same interface. Test elevation noise, bad grades, bridges,
-  and tunnels. Persist resolved assumptions and route data for offline replay.
+- [ ] **GEO-01** Evaluate importer APIs after the Static workflow. Compare
+  geometry, elevation and conditions coverage, quality, licensing, and API
+  limits. Choose the provider and geographic input with representative routes.
+- [ ] **GEO-02** Implement Route Importer using the selected provider. Depends
+  on GEO-01 and DOM-02. Normalize fetched data into the same JSON as the
+  Static editor. Verify the same engine and offline results workflow, including
+  elevation noise, bad grades, bridges, and tunnels where relevant.
 - [ ] **OPT-04** Formulate route-wide speed and gear optimization and compare
   discrete dynamic programming and other formulations before choosing solver
   dependencies. Depends on OPT-02 and DOM-02. Add specialized approaches
@@ -176,11 +181,11 @@ Model contracts and equations live in the [architecture](architecture.md).
 
 ## Parallel research and calibration
 
-- [ ] **RES-01** Compare FASTSim source, documentation, road-load and energy
-  methods, and validation data with rider-driven forward simulation before
-  reusing any relevant implementation. Record the recommendation,
-  compatibility concerns, code origins, and required notices. Evaluate a
-  direct implementation for simple equations.
+- [ ] **RES-01** Validate the [initial model choices](research.md) using
+  engineering benchmarks before implementing richer models. Compare FASTSim
+  energy accounting and relevant motorcycle models with a longitudinal point
+  mass and mapped fuel flow. Document performance, accuracy, complexity
+  and applicable notices before reusing code or raising model fidelity.
 - [ ] **RES-02** Build a traceable reference set on longitudinal motorcycle
   dynamics, small carbureted engine efficiency, BSFC, atmosphere and coastdown,
   eco-driving, pulse and glide, shift optimization, dynamic programming, and
@@ -205,12 +210,11 @@ Model contracts and equations live in the [architecture](architecture.md).
 
 ## Longer-term extensions
 
-- [ ] **EXT-01** Add realistic constraints for legal limits, mandatory stops,
-  traffic lights, curvature, comfort, and safety. Depends on route support for
-  the relevant data. Add traffic-aware strategies with separate, configurable
-  penalties for deviations above and below typical traffic speeds.
-- [ ] **EXT-02** Add spatially and temporally varying weather and traffic when
-  a replayable input model and suitable datasets exist.
+- [ ] **EXT-01** Evaluate richer simulated-route constraints, including
+  mandatory stops and curves, if the available data supports useful offline
+  studies. Benchmark the need before introducing an interaction model.
+- [ ] **EXT-02** Evaluate time-varying weather and traffic as recorded inputs
+  if needed for a reproducible offline simulation.
 - [ ] **EXT-03** Add fuel injection and additional motorcycles and engine
   types. Evaluate thermal behavior and refine clutch, drivetrain inertia,
   slip, tire, and braking models when evidence warrants it. Consider lateral

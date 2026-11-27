@@ -18,8 +18,10 @@ criteria.
 
 ## System boundaries
 
-The application runs locally. Python owns the physics, simulation, optimization,
-and application services. React and TypeScript own configuration and visualization.
+The application runs local batch simulations of routes. The first release
+supports hand-authored routes. A future importer produces the same route input.
+Python owns the physics, simulation, optimization, and application services.
+React and TypeScript own configuration and visualization.
 A Python caller must be able to run a scenario in-process using local inputs,
 independently of the UI, HTTP, external data, and persistence.
 
@@ -47,18 +49,24 @@ supported by data.
 
 NumPy and SciPy are candidates for numerical work. FastAPI and Pydantic are
 candidates for HTTP and boundary validation. Plotly.js is a candidate for
-scientific charts. JSON or YAML are candidates for editable files. Introduce
+scientific charts. Use JSON for routes and generated artifacts and YAML for
+human-editable inputs such as vehicle profiles. Introduce
 specialized solvers when the problem warrants them and compilation tools such as
 Numba after profiling. A local Python package and development tools suffice for
 the foundation.
 
 ## Vehicle and scenario inputs
 
-Give each motorcycle an independent human-editable configuration, for example
-`data/motorcycles/haojue_chopper_road_150.yaml` if YAML is chosen. Normalize to SI
-units at the boundary. Use explicit names and units such as `distance_m` in
-serialized fields. Convert user-facing units at import or presentation. RPM is a
-convenient engine-map and display coordinate. Convert to rad/s for SI calculations.
+Give each motorcycle an independent YAML configuration, for example
+`data/motorcycles/haojue_chopper_road_150.yaml`. Bundle the Haojue as the first
+built-in profile and store user-created profiles locally. The UI can create a
+new profile from scratch or copy a built-in profile into an editable one.
+
+Use SI units internally and in normalized route data. Use explicit field
+names such as `distance_m`, `speed_mps`, and `temperature_k`. Convert provider
+values at ingestion and UI values at the display and input boundaries, such as
+km, km/h, and °C. RPM is a convenient engine-map and display coordinate.
+Convert to rad/s for SI calculations.
 
 | Area | Initial model inputs | Later refinements |
 | --- | --- | --- |
@@ -164,7 +172,10 @@ atmospheric conditions, and relevant state, including temperature if modeled. It
 returns net crankshaft torque, fuel mass flow, derived mechanical power, and
 available efficiency and diagnostic quantities.
 
-Build an RPM-indexed maximum torque curve and a nonlinear partial-load model.
+Start with an RPM-indexed maximum torque curve and a small nonlinear
+torque and fuel-flow map for a warm engine. Use comparable measurements as
+modeling evidence and record provenance for estimated cells. See the
+[engineering references](research.md).
 Use supported approximations for airflow and volumetric efficiency, mixture and
 high-load enrichment, friction and pumping losses, and operating efficiency.
 Allow altitude and temperature to affect both airflow and output. Model idle,
@@ -188,29 +199,31 @@ record their provenance and uncertainty.
 
 ## Canonical routes
 
-A provider produces route data from a synthetic generator, manual editor, GPS
-track, file, or external dataset. Enrichment can combine geometry, elevation,
-weather, and traffic from different sources. Normalization resolves units,
-defaults, and missing values, validates the route, and makes it consumable
-through a conceptually pure `route.at(distance_m)` operation. Simulation and
-optimization receive the same local representation and do not call providers.
+Static mode uses a route authored in the editor or loaded from a MotoSim JSON
+file. Its conditions depend only on position and stay fixed throughout the run.
+Route Importer mode will add a provider adapter once an API is selected. Both
+paths produce the same versioned route JSON. Normalize provider units and
+resolve defaults before execution. The optimizer and forward simulator query
+the same local representation through `route.at(distance_m)`.
 
 The route is an ordered set of spatial points starting at zero and ending at
 total route length, with strictly increasing distances in meters and arbitrary
 positive intervals. Geographic coordinates are optional. Sampling resolution is
-independent of integration and telemetry rates. The initial route varies with
-position only, `R(s)`. Time-varying weather and traffic can eventually use
-`R(s, t)`.
+independent of the solver's time integration. The Static editor requires a
+total length of at least 1,000 m. Default values seed a flat profile for each
+field across the whole route. Store explicit overrides at their distances and
+allow each graph to add further values at an existing distance.
 
 | Property | Proposed MVP semantics |
 | --- | --- |
 | Elevation, temperature, humidity, longitudinal wind | Linear interpolation between resolved values |
 | Explicit pressure | Linear if a valid series is supplied. Otherwise use the atmosphere model where pressure is absent, following a documented normalization rule |
-| Surface, speed limit, average car speed, average motorcycle speed | Piecewise constant on `[s_i, s_(i+1))`. At the last point use its value. Traffic and limits can remain unavailable |
+| Minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. Minimum and maximum are scenario bounds. Average is a reference and may be used in a later objective term. Validate nonnegative values and min ≤ average ≤ max where all are provided. |
+| Surface | Piecewise constant. Supply as an optional field when the model supports it. |
 | Elevation-derived grade | Use the current elevation segment and the terminal segment at the endpoint. Expose any percent-grade convention explicitly |
 | Coordinates, curvature, other geometry | Optional when relevant. Establish semantics alongside geographic ingestion |
 
-The proposed distance convention is cumulative road-path distance. For each
+Use cumulative road-path distance. For each
 linear elevation segment, `sin(theta) = delta_elevation / delta_path_distance`.
 A displayed highway-style percent grade uses `100 × tan(theta)`. With horizontal
 distance as input, resolve geometry before normalization. Verify the convention,
@@ -218,60 +231,47 @@ boundary behavior, and handling of invalid geometry with contract tests. Stop at
 the route endpoint and reject out-of-range route evaluation rather than silently
 extrapolating.
 
-This example uses uneven spacing and illustrative input units. Exact schema and
-serialization choices remain open.
+This illustrative JSON has uneven spacing and explicit synthetic defaults.
+Exact field names and default values should be checked with the first schema.
 
-```yaml
-schema_version: 1
-name: Synthetic hill
-defaults:
-  temperature_c: 25
-  humidity_pct: 60
-  headwind_mps: 0
-  road_surface: asphalt
-points:
-  - distance_m: 0
-    elevation_m: 930
-  - distance_m: 100
-    elevation_m: 932
-  - distance_m: 350
-    elevation_m: 940
-    temperature_c: 24
-  - distance_m: 3000
-    elevation_m: 930
+```json
+{
+  "schema_version": 1,
+  "name": "Synthetic hill",
+  "length_m": 3000,
+  "defaults": {
+    "elevation_m": 930,
+    "temperature_k": 298.15,
+    "headwind_mps": 0,
+    "min_speed_mps": 0,
+    "reference_speed_mps": 15,
+    "max_speed_mps": 25
+  },
+  "points": [
+    {"distance_m": 0},
+    {"distance_m": 100, "elevation_m": 932},
+    {"distance_m": 350, "elevation_m": 940, "temperature_k": 297.15},
+    {"distance_m": 3000}
+  ]
+}
 ```
 
-As a starting rule, resolve explicit point values ahead of route-wide defaults
-and interpolate resolved values. Track known values, explicit assumptions,
-unavailable optional fields, and missing required fields. Reject a missing
-required value, invalid units or ranges, inadequate point count, and impossible
-elevation geometry. Preserve unavailable constraints such as a missing speed
-limit, and require the data needed by the applicable simulation mode. Validation
-operates on local data.
+The default seeds each field at both endpoints unless an endpoint supplies an
+override. A field interpolates between its own authored samples. This keeps
+an altitude edit from changing temperature at the same distance. Validate
+strictly increasing distances, merged speed intervals, physical ranges,
+required fields, and grade geometry. Preserve missing optional information
+and distinguish synthetic assumptions from imported observations and limits.
 
-Begin with flat roads, constant uphill and downhill grades, hills, a return to
-starting elevation, and variations of altitude, temperature, and wind. Add
-manual editing of distance and elevation points. Later, evaluate GPX, CSV and
-JSON imports, OpenStreetMap, GraphHopper, digital elevation models, weather APIs,
-and traffic data. Check licensing, API limits, coverage, and whether traffic
-speeds are measured and vehicle-specific. Handle bridges, tunnels, elevation
-noise, and bad gradients during preprocessing.
+Choose the importer API later based on geometry, elevation quality, conditions
+coverage, licensing, and limits. Handle bridges, tunnels, elevation noise, and
+bad gradients during preprocessing. Imported routes are also simulated offline.
 
-## Simulation and controls
+## Batch simulation
 
-Treat the following as independent dimensions. A batch replay can use realistic
-constraints. A manually controlled real-time run can use ideal constraints.
-
-| Dimension | Modes |
-| --- | --- |
-| Constraints | **Ideal**, initially. Apply vehicle limits, grade, atmosphere, and wind in a virtual experiment free of traffic, lights, and mandatory speed limits. **Realistic**, later. Apply legal limits, mandatory stops, lights, curvature, comfort, and safety constraints as supported by route data |
-| Execution | Batch as quickly as practical, real-time paced by the wall clock, accelerated, paused, and single-step |
-| Control source | Commands generated by the optimizer, experimental or benchmark controllers, manual controls for interactive experiments, or replay of recorded commands |
-
-Realistic simulations may penalize deviation from car or motorcycle traffic
-speeds, with separately configurable costs for being faster and slower. Legal
-and safety constraints remain independently enforced. Ideal-mode and
-clutch-disengaged coasting experiments describe virtual behavior.
+A run applies the route's declared conditions and vehicle constraints. Only
+simulated routes are in scope. Commands come from the optimizer or internal
+benchmarks and recorded plans can be replayed for verification.
 
 The simulation state includes elapsed simulation time, distance, speed, engine
 speed when independent, selected gear, clutch and shift state, and remaining
@@ -284,18 +284,23 @@ For each advance, evaluate route conditions and controller commands, integrate
 the governing equations, update drivetrain and fuel state, and sample
 telemetry. Handle events such as changes in route segment, shift and clutch
 transitions, stops, stall, target speed, destination, and time limits. Define
-behavior when a target cannot be reached. Keep simulation time, wall-clock
-pacing, integration tolerance or step size, telemetry sampling, and rendering
-frequency independent. Evaluate a fixed step around 10 ms as one starting
-point and compare with tighter steps or adaptive integration. Execution modes
-should agree within numerical tolerance for the same recorded commands and
-scenario.
+behavior when a target cannot be reached. Use time-domain integration for
+launches, stops, and other events. The editable distance step controls the
+spatial planning grid. Retain the route endpoints and authored breakpoints
+that affect model inputs. Keep integration tolerances and chart sampling
+independent. Use forward integration to verify the selected plan and test
+convergence against finer time steps and spatial grids.
+
+Validate step size in the UI and backend. Benchmark the provisional range of
+5–250 m, default 25 m, and a maximum of 20,000 planning intervals including
+breakpoints. Reject a request that exceeds the budget and explain how to use a
+coarser step or a shorter route. Revisit these values with convergence and
+runtime evidence.
 
 ### Benchmark and experimental controllers
 
 | Controller | Purpose |
 | --- | --- |
-| Manual | Pass rider commands to the simulation |
 | Constant speed | Track a target speed within actuator and vehicle limits |
 | Constant throttle | Hold a given throttle opening |
 | Constant RPM | Track a target RPM where feasible |
@@ -358,21 +363,54 @@ fuel–time solutions so users can quantify the marginal fuel cost of saving tim
 
 ## Frontend and analysis
 
-Build a responsive engineering interface. Use concise forms, visible units,
-scientific charts, and scenarios that can be compared under shared assumptions.
-React sends commands and renders Python results. Keep advanced numerical
-settings apart from common scenario inputs.
+Build the first workflow around three screens. The UI submits a batch request
+and reads persisted run status and results. Keep numerical controls in a
+collapsed Advanced section.
 
 | Area | Planned capabilities |
 | --- | --- |
-| Motorcycle editor | Select, create, duplicate, edit, validate, restore defaults, import, and export. Show editable inputs, derived values, estimates, and parameter sources distinctly |
-| Scenario editor | Select motorcycle and route, set rider, passenger, cargo, initial fuel and vehicle state, environmental assumptions, constraints, execution speed, and numerical settings |
-| Optimization | Select economy, performance, or balanced and set applicable objective parameters. Show the resulting speed and gear profiles, shift points and available controls, predicted fuel and travel time, and feasibility |
-| Route editor | Edit arbitrary distance and elevation points, add or remove points, edit environmental fields and defaults, and chart elevation and grade. Add imports, maps, and provider enrichment later. Produce canonical route inputs |
-| Run controls | Start, pause, resume, stop, reset, change execution speed, single-step, and accept manual throttle, brake, clutch, and gear inputs |
-| Live telemetry | Speed, acceleration, RPM, gear, throttle, clutch, distance, elapsed simulation time, elevation, grade, fuel flow, instant and average distance-specific consumption, accumulated and remaining fuel, torque, and power |
-| Diagnostic telemetry | Drag, rolling resistance, gravity, other losses, efficiency, kinetic and potential energy, pressure, and air density as supported |
-| Charts | Synchronize time or distance axes for route profile, speed, state, commands, fuel, forces, power, torque, and efficiency. Show instant and aggregate values and overlay or compare runs |
+| Vehicle profiles | Select the bundled Haojue or create, copy, and edit a local profile. Group fields by part with an optional simple motorcycle schematic that highlights the group being edited. Show derived values, estimates, and sources. |
+| Static route | Set total distance, motorcycle, payload and fuel assumptions, initial state, and objective. Show applicable objective settings and editable route charts. Import and download route JSON. |
+| Results | Open the new run after submission, show status automatically, then render the persisted speed, gear and shifts, available commands, fuel and travel time, and feasibility. Reopen previous runs and download the route associated with that run. |
+
+### Static route editor
+
+- Stack graphs with a shared horizontal distance axis from zero to the route
+  length. Give each graph its own vertical scale and units. Start with speed
+  (minimum, average and maximum), altitude, temperature, and headwind. At
+  startup show constant defaults across the full length.
+- Show one vertical dashed cursor at the same distance across every chart.
+  Hide it when the pointer leaves the plots outside an active drag.
+- On right-button down, begin a temporary point in the active graph and
+  capture the pointer. Drag within the plot to position it. Crossing either
+  horizontal boundary snaps the draft to that route endpoint. On release,
+  open a small nearby editor with one input per vertical series in that
+  graph. Apply the validated values or cancel the draft. Merge values at
+  an existing distance without changing the other graphs.
+- Use left drag to move an existing point, with validation against the route
+  bounds and neighboring values. Keep endpoints anchored. Provide an
+  explicit add or edit action for touch and keyboard users.
+- When the total distance changes, redraw the shared axis. Keep interior
+  samples at their entered distances and move the terminal endpoint with
+  the total length. If shortening would discard custom samples, preserve
+  the draft and ask the user to resolve the conflict.
+- Put the distance step in Advanced as a linked slider and numeric field.
+  Validate range and workload before submission. Show the actual distance
+  step in the saved run.
+- Accept the same versioned JSON that either screen downloads. Validate an
+  import before replacing the draft and ask for confirmation when it would
+  overwrite edits. Warn on in-app navigation away from dirty edits and use
+  the browser's native unsaved-changes warning for reload or close where
+  supported. A successful run saves its own immutable route snapshot.
+- Use a play icon before the **Run simulation** label. After the input file
+  is accepted, navigate to the run's results page. Poll its stored status
+  and show indeterminate progress while work is queued or running. Use a
+  percent only if the engine can report a reliable measure with little
+  complexity. Display completed, infeasible, failed, and interrupted states.
+
+Show synchronized time or distance charts for the available results. Later
+analysis can add RPM, throttle, clutch, acceleration, fuel flow, forces,
+torque, power, engine efficiency, and comparisons across runs.
 
 Report fuel volume flow in `mL/min` or `L/h`, distance-specific consumption in
 `mL/km`, `L/100 km`, or `km/L`, and fuel used as accumulated mass or volume.
@@ -391,17 +429,32 @@ infeasible operating points clearly or exclude them from feasibility maps.
 
 ## Files and reproducibility
 
-Prefer local, versioned, human-editable files for motorcycles, routes, scenarios,
-and recorded control sequences. Use CSV or Parquet for larger telemetry when
-needed. A reproducible optimization request captures the resolved vehicle and
-route data, payload, fuel and other initial conditions, environment, objective
-and its settings, constraints, model and schema versions, numerical settings,
-and any random seed. Save the resulting plan, commands, and predicted outcomes
-with the request. Capture resolved provider data at run time so requests can be
-shared and rerun offline and saved commands can be replayed through the forward
-simulator. Given equivalent inputs and model versions, results should agree
-within stated tolerances. Add persistence infrastructure when a concrete
-requirement calls for it.
+Use local, versioned YAML for editable vehicle profiles and other editable
+preset inputs. Use versioned JSON for routes and generated simulation
+artifacts. For the first release, keep one local directory per run with the
+following files.
+
+| File | Contents |
+| --- | --- |
+| `route.json` | Immutable copy of the accepted route, for round-trip import and download |
+| `request.json` | Run ID, resolved vehicle snapshot, scenario inputs, objective, numerical settings, and model and schema versions |
+| `status.json` | Queued, running, completed, infeasible, failed, or interrupted, with any diagnostic message |
+| `result.json` | Self-contained completed or infeasible result with route, resolved request, versions, feasibility and diagnostics, and available plan, control sequence, fuel, time, and sampled series |
+
+Persist the route and request before acknowledging submission. A local batch
+worker reads them and writes result and status files. Write through a temporary
+file and atomically replace it. Publish the terminal status after the
+corresponding result is durable. The local API starts work, polls status, and
+serves persisted files. The UI renders completed results from the file after a
+restart without rerunning the model or loading the current vehicle profile.
+Mark an unfinished run interrupted if the server restarts without its worker.
+Use a bounded number of workers and start with one.
+
+Include payload, initial fuel and vehicle state, resolved environment,
+constraints, objective settings, numerical settings, and any random seed
+needed for reproduction. Include provider data used at execution time so a
+request can be replayed offline. Given equivalent inputs and model versions,
+results should agree within stated tolerances.
 
 ## Calibration and validation
 
@@ -431,7 +484,8 @@ datasets justify them.
 | --- | --- |
 | Configuration and contracts | Valid and invalid inputs, unit conversion, derived values and overrides, uneven route spacing, interpolation, boundaries, defaults, and missing-data handling |
 | Physical behavior | Engine-off and zero throttle, stationary and moving behavior, flat acceleration, climbing and descending, headwind and tailwind, atmosphere, coupled RPM, clutch states, drag scaling, fuel integration, energy accounting, and limits |
-| Numerical behavior | Analytical checks for simplified cases, stability and time-step convergence, event and discontinuity handling, determinism, replay, and agreement across execution modes |
+| Numerical behavior | Analytical checks for simplified cases, time and spatial convergence, event and discontinuity handling, determinism, and forward replay |
+| Workflow and persistence | Route round trips, canceled import and navigation protection, bounded workload, run-state transitions, restart behavior, and reading past results without recomputation |
 | Optimization | Feasibility, correct objective values, baseline comparison, infeasible constraints, and agreement with forward replay |
 | Experimental accuracy | Appropriately sourced comparisons with measurements or published results, with uncertainty and applicability stated |
 
@@ -441,24 +495,12 @@ development, comparison, and optimization.
 
 ## Research and open decisions
 
-FASTSim is a candidate reference for equations, road loads, energy accounting,
-numerical methods, validation, vehicle representations, and architecture. Its
-project overview describes standard and custom drive-cycle evaluation. Review
-the relevant source and compare that formulation with MotoSim's rider-command
-forward simulation before selecting any reuse. Confirm licensing for individual
-files and dependencies, preserve notices and attribution, and document the
-origin of any adapted code. Check whether an equation is simpler to implement
-directly. [FASTSim source and documentation](https://github.com/NatLabRockies/fastsim)
+The [engineering research](research.md) records the initial review and
+model choices. Validate the proposed models against analytical cases and
+published or measured observations before enlarging their scope. Confirm
+applicable licenses and record the origin and required notices for any code
+or data brought into the MIT-licensed repository.
 
-Research motorcycle longitudinal dynamics, small carbureted engines and
-comparable BSFC data, atmosphere corrections, coastdown, eco-driving, pulse
-and glide, shift optimization, route optimal control, and dynamic programming.
-The roadmap tracks this research. The equations above are modeling proposals
-and there is no experimental validation for MotoSim yet.
-
-Open decisions include the input schema and serialization format, final route
-geometry and normalization semantics, engine-map formulation and reference
-parameters, launch and stall behavior, numerical integration and event
-handling, UI/API transport, provider selection, solver selection, and
-distribution licensing. Record each decision with its assumptions and tests
-when its implementation begins.
+Open decisions include the exact schema, profile assumptions, launch and
+stall behavior, solver and event handling, workload defaults, and route
+importer provider. Update the research notes when testing changes a choice.

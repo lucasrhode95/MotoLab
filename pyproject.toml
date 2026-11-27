@@ -8,6 +8,8 @@ version = "0.1.0"
 description = "Motorcycle physics, energy analysis, and riding strategy simulation"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = []
 
 [dependency-groups]

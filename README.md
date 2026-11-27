@@ -7,6 +7,10 @@ performance, or balanced objective. MotoSim will calculate a riding plan with
 speeds and gears along the route and estimate its fuel use and travel time. The
 first planned reference motorcycle is the Haojue Chopper Road 150.
 
+The first release will run offline simulations on static routes authored in
+the route editor. A future route importer will feed the same engine. Routes and
+saved results use JSON. Vehicle profiles use YAML.
+
 The repository currently contains an importable Python package and development
 checks. The simulator and interface are planned. Python will handle modeling
 and simulation, with a React and TypeScript interface for configuration and
@@ -14,6 +18,7 @@ analysis.
 
 - [Architecture](docs/architecture.md)
 - [Development roadmap](docs/roadmap.md)
+- [Engineering references and model choices](docs/research.md)
 
 ## Development setup
 
@@ -28,4 +33,4 @@ uv run --locked ruff check .
 uv run --locked ruff format --check .
 ```
 
-The repository is public. The project license is pending.
+MotoSim is distributed under the [MIT License](LICENSE).
