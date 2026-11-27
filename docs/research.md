@@ -104,3 +104,14 @@ it with a shape-preserving interpolant if held-out measurements justify the
 additional complexity. A shape-preserving fit in torque still needs a check
 of the derived power curve across the operating range.
 [SciPy shape-preserving interpolation](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.PchipInterpolator.html).
+
+## Projects and results interface
+
+Autodesk Fusion separates Setup and Results and shows status for each submitted
+study. SimScale groups post-processing under individual runs. Simulink's
+Simulation Data Inspector organizes signals by run and opens the latest run
+after simulation. MotoSim uses a prominent Results tab and one run selector for
+the whole project, with a separate editable draft and direct links to runs.
+[Fusion results](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-ACCESS-RESULTS-TASK.htm) ·
+[SimScale post-processing](https://www.simscale.com/docs/post-processing/) ·
+[Simulink run inspection](https://www.mathworks.com/help/simulink/ug/visual-inspection-of-signal-data.html).

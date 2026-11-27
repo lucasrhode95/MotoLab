@@ -1,8 +1,8 @@
 # MotoSim development roadmap
 
-The first release is a local batch workflow. A user selects a vehicle profile,
-draws or imports a static route JSON file, chooses an objective, runs the
-simulation, and opens the saved result. Design those screens first, then
+The first release is a local batch workflow. A user opens a project, sets its
+vehicle, route and objective in the draft, runs the simulation, and views the
+saved result with its input snapshot. Design those screens first, then
 implement a single static-route path end to end. Milestones 1–4 and the initial
 objective and result work in milestone 6 define that release. The API-based
 Route Importer follows later and uses the same engine.
@@ -24,7 +24,7 @@ full editor. Verify the physics and optimization separately.
 | 3 | **SIM-01/02/03**. Run a deterministic command-driven forward simulation against the flat fixture. Add simplified launch and shifts, then run the hilly fixture. | The bike starts, shifts, and completes both routes. Output contains speed, gear, RPM, fuel, and travel time. Step refinement and energy checks pass. Stalled or unreachable runs terminate with a reason. |
 | 4 | **SIM-04**. Expose one local command for a saved run and replay. | The command writes a self-contained result that can be read after restart. Replaying its inputs produces equivalent outputs within stated tolerances. This is the first real simulation. |
 | 5 | **OPT-01/02, RES-03**. Evaluate a bounded set of cruise speeds and shift policies. Add a small set of segment-specific targets if the hilly benchmark needs it. | All objectives return the best feasible candidate found. Forward replay verifies the selected commands. Compare fuel, time, and speed diagnostics across the global on/off modes and tune provisional defaults. This is the first engine MVP. |
-| 6 | **UI-01/02/03/04/05, OPT-06**. Connect the Static workflow to the same runner and saved result. | A user starts a real run, sees its status, and reopens it after restart. Validate the global switch and optional time goal before adding the importer or broader analyses. |
+| 6 | **UI-01/02/03/04/05/07, OPT-06**. Connect the project and Static workflow to the same runner and saved result. | A project opens on Results. A user can start a run from its draft, reopen the run and its exact inputs after restart, and reuse those inputs in a draft. Validate the optional targets before adding the importer or broader analyses. |
 
 Start with a bounded Python candidate search. Add SciPy through the project
 environment when integration, interpolation, or calibration calls for it.
@@ -121,8 +121,9 @@ the model they would solve. These fixed-route checkpoints run offline.
   stops, speed transitions, shifts, and fuel and energy accounting. Coordinate UI and
   backend bounds for spatial step and total work. Document tolerances and
   unsupported operating regimes.
-- [ ] **SIM-04** Create one file-backed run directory per submission. Depends
-  on SIM-02. Save the canonical route, resolved request, status and a
+- [ ] **SIM-04** Create one file-backed run directory per submission and
+  associate it with a project ID. Depends on SIM-02. Save the canonical
+  route, input snapshot, resolved request, status and a
   self-contained JSON result with the effective route, speed exceptions,
   commands, versions and assumptions. Write status and results atomically.
   Verify completed runs reopen after restart, unfinished runs have an
@@ -149,8 +150,9 @@ the model they would solve. These fixed-route checkpoints run offline.
   prompt before overwriting or leaving unsaved edits, and test preserved
   endpoints and units across download and import. Use the browser's native
   reload or close warning where supported.
-- [ ] **UI-04** Add Run simulation to the persistent header and give each
-  result its own URL. Depends on UI-01 and SIM-04. Go to the run after
+- [ ] **UI-04** Give Results visual emphasis as the first project tab.
+  Add Run simulation to the persistent header and give each run its own URL.
+  Depends on UI-01 and SIM-04. Select the new run after
   submission. Poll the stored status, show an indeterminate indicator, then
   render persisted results and charts. Reopen a saved run after restart without recomputing.
   Report infeasible, failed and interrupted runs. Require a simple reliable
@@ -166,6 +168,11 @@ the model they would solve. These fixed-route checkpoints run offline.
   to render both curves, mark sampled and inferred data, and let users enter
   additional torque or power samples at known RPMs. Show method selection and
   comparison once more than one estimator is available.
+- [ ] **UI-07** Build the project list and project-wide draft/run selector.
+  Add New project, create stable links, and open the latest run on Results. Check empty
+  projects, searching by run metadata, read-only snapshots across all tabs,
+  draft preservation while browsing, and confirmation before copying over
+  edits. Verify a copied snapshot can be edited and submitted for a new run.
 
 ## 5. Controller benchmarks and operating maps
 

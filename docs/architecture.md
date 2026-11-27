@@ -491,17 +491,31 @@ fuel–time solutions so users can quantify the marginal fuel cost of saving tim
 
 ## Frontend and analysis
 
-The UI submits a batch request and reads persisted run status and results.
-The header contains MotoSim, the Route, Vehicles, and Simulation (advanced)
-tabs, and the right-aligned **Run simulation** action on every screen. Results
-open at a run-specific URL after submission or from the list of previous runs.
+The landing page lists local projects and has a **New project** action.
+Each project has a stable ID and a direct link. It has one editable draft
+containing the route, vehicle settings, and simulation settings, plus a
+history of runs. Each run has its own ID, status, and immutable copy of the
+configuration used at submission.
+
+Open a project on the **Results** tab. Put it first and give it distinct
+visual emphasis next to Route, Vehicles, and Simulation (advanced). Select
+the latest run by default, or open a specific run through its link. With no
+runs, show the empty state and leave the draft active.
+
+Use one project-wide selector for **Draft settings** and individual runs.
+Sort runs newest first and search by run number, objective, date, or status.
+Keep the selection while switching tabs. Route, Vehicles, and Simulation show
+the snapshot when a saved run is selected. Mark that mode read-only and
+disable **Run simulation**. **Use settings as draft** copies that snapshot
+into the editable draft. Confirm before replacing draft edits. Browsing runs
+preserves the draft. Keep the MVP focused on one run at a time.
 
 | Area | Planned capabilities |
 | --- | --- |
 | Vehicle profiles | Select the bundled Haojue or create, copy, and edit a local profile. Use **Save changes** to write the custom profile. Group fields by part with a schematic that highlights the group being edited. Show derived values, estimates, and sources. |
 | Static route | Select the motorcycle and objective. Set total distance and edit the route charts. Import and download route JSON. |
 | Simulation (advanced) | Set the distance step, engine point placement, starting state and scenario assumptions. Enable route speed targets and the optional travel-time goal for the whole run. Configure the objective and speed-penalty weights. |
-| Results | Open the new run after submission and show its status. Render the persisted speed, gear and shifts, available commands, fuel and travel time, time-goal outcome, speed-penalty diagnostics, and feasibility. Reopen previous runs and download the route associated with that run. |
+| Results | Show the selected run's status, speed, gear and shifts, available commands, fuel and travel time, time-goal outcome, speed-penalty diagnostics, and feasibility. Download the route associated with that run. |
 
 ### Static route editor
 
@@ -535,14 +549,14 @@ open at a run-specific URL after submission or from the list of previous runs.
   the browser's native unsaved-changes warning for reload or close where
   supported. A successful run saves its own immutable route snapshot.
 - Use a play icon before the **Run simulation** label in the header. After
-  accepting the input file, navigate to the run's results page. Poll its
+  saving the submitted snapshot, select the new run and open Results. Poll its
   stored status and show indeterminate progress while work is queued or
   running. Use a percent only if the engine can report a reliable measure with little
   complexity. Display completed, infeasible, failed, and interrupted states.
 
-Show synchronized time or distance charts for the available results. Later
-analysis can add RPM, throttle, clutch, acceleration, fuel flow, forces,
-torque, power, engine efficiency, and comparisons across runs.
+Show synchronized time or distance charts for the selected run. Later analysis
+can add RPM, throttle, clutch, acceleration, fuel flow, forces, torque, power,
+and engine efficiency. Defer run comparison.
 
 Report fuel volume flow in `mL/min` or `L/h`, distance-specific consumption in
 `mL/km`, `L/100 km`, or `km/L`, and fuel used as accumulated mass or volume.
@@ -563,17 +577,21 @@ infeasible operating points clearly or exclude them from feasibility maps.
 
 Use local, versioned YAML for editable vehicle profiles and other editable
 preset inputs. Use versioned JSON for routes and generated simulation
-artifacts. For the first release, keep one local directory per run with the
-following files.
+artifacts. Store each project's metadata and editable draft under its stable
+ID. Keep a separate directory per run within its project. Run files use the
+following layout.
 
 | File | Contents |
 | --- | --- |
 | `route.json` | Immutable copy of the accepted route, for round-trip import and download |
-| `request.json` | Run ID, resolved vehicle and reference fuel snapshots, scenario inputs, objective, numerical settings, and model and schema versions |
+| `request.json` | Project and run IDs, authored configuration, resolved vehicle and reference fuel snapshots, scenario inputs, objective, numerical settings, and model and schema versions |
 | `status.json` | Queued, running, completed, infeasible, failed, or interrupted, with any diagnostic message |
 | `result.json` | Self-contained completed or infeasible result with authored and effective routes, resolved request, versions, feasibility, time-goal outcome and speed-penalty diagnostics, and available plan, commands, fuel, time, and sampled series |
 
-Persist the route and request before acknowledging submission. A local batch
+Use local routes such as `/projects/:projectId` for the project and
+`/projects/:projectId/runs/:runId` for a specific run. Validate that the run
+belongs to the addressed project. Persist the route and request before
+acknowledging submission. A local batch
 worker reads them and writes result and status files. Write through a temporary
 file and atomically replace it. Publish the terminal status after the
 corresponding result is durable. The local API starts work, polls status, and
