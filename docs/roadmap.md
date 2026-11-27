@@ -86,7 +86,7 @@ Model contracts and equations live in the [architecture](architecture.md).
   unsupported operating regimes.
 - [ ] **SIM-04** Add versioned scenario and control files for offline replay.
   Depends on SIM-02. Capture resolved vehicle and route data, assumptions,
-  initial state, controller inputs, model and numerical settings, and any
+  initial state, recorded commands, model and numerical settings, and any
   random seed. Validate round-tripping and replay without provider queries.
   Select a telemetry export format once result size and consumer needs are known.
 
@@ -99,7 +99,7 @@ Model contracts and equations live in the [architecture](architecture.md).
 - [ ] **UI-02** Build vehicle, scenario, and synthetic route editors. Depends
   on UI-01 and the domain contracts. Support vehicle creation, duplication,
   editing, derived values, provenance, defaults, and file import/export.
-  Expose payload, fuel, route, environment, strategy, constraints, execution,
+  Expose payload, fuel, route, environment, constraints, execution,
   and initial and numerical settings. Edit arbitrary distance and elevation
   points and route defaults with profile and grade previews. All inputs use
   the existing validation rules.
@@ -113,12 +113,13 @@ Model contracts and equations live in the [architecture](architecture.md).
   available. Support aggregate and instantaneous units and run overlays.
   Validate idle fuel display and repeated-distance samples in distance plots.
 
-## 5. Strategy comparison and operating maps
+## 5. Controller benchmarks and operating maps
 
 - [ ] **STR-01** Implement constant speed, constant throttle, constant RPM
-  where feasible, and maximum-performance controllers with configurable shift
-  policies. Depends on SIM-01. Verify tracking, limits, response when targets
-  are infeasible, and command replay.
+  where feasible, and rule-based maximum-performance controllers with
+  configurable shift policies. Use them as optimization baselines and test
+  cases. Depends on SIM-01. Verify tracking, limits, response when targets are
+  infeasible, and command replay.
 - [ ] **STR-02** Implement pulse and glide and compare it with steady baselines.
   Depends on STR-01, SIM-04, and modeled clutch behavior. Configure both speed
   bounds, acceleration throttle and gear, shift policy, and coasting clutch
@@ -133,14 +134,22 @@ Model contracts and equations live in the [architecture](architecture.md).
 
 ## 6. Initial optimization
 
-- [ ] **OPT-01** Define economy, performance, and balanced objectives,
-  including constraint and normalization rules. Depends on STR-01 and SIM-04.
-  Set test cases with known objectives, feasible baselines, and infeasible
-  bounds. Report physical and applicable operational constraints explicitly.
-- [ ] **OPT-02** Optimize strategy parameters and find steady-state speed,
-  gear, and shift points. Include pulse-and-glide tuning after STR-02. Compare
-  grid search or simple SciPy methods with baselines and use forward replay to
-  verify reported objective values and feasibility.
+- [ ] **OPT-01** Define the optimization request and result contracts. Accept
+  an economy, performance, or balanced objective, its settings, and the
+  scenario constraints. Define normalization rules for balanced objectives.
+  Store the request for reproducibility. Test known objectives, feasible
+  baselines, and infeasible bounds. Depends on STR-01 and SIM-04.
+- [ ] **OPT-02** Generate riding plans from the selected objective. Start with
+  steady-state speed and gear, shift points, and candidate controller
+  parameters, including pulse and glide after STR-02. Return the speed
+  profile, gear and shift schedule, available control commands, predicted
+  fuel and travel time, and feasibility. Compare grid search or simple SciPy
+  methods with baselines and verify the completed plan through forward replay.
+- [ ] **OPT-06** Connect objective selection and results to the API and UI.
+  Depends on OPT-02, UI-02, and UI-04. From the same scenario, submit each of
+  the three objectives with its applicable settings and display the resulting
+  speed, gear, shifts, controls, fuel, and time. Test the infeasible result
+  flow and confirm the stored request and plan can be rerun or replayed.
 - [ ] **OPT-03** Sweep time targets or normalized weights to compute a
   preliminary fuel–time trade-off. Show achievable solutions, identify
   nondominated points, and report additional fuel for an achievable time

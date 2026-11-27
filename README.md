@@ -1,10 +1,11 @@
 # MotoSim
 
 MotoSim is a project to build a configurable motorcycle physics simulator for
-studying acceleration, fuel consumption, and riding strategies. Its goal is to
-show how speed, gear, throttle, payload, weather, and road grade affect
-performance and energy use. The first planned reference motorcycle is the
-Haojue Chopper Road 150.
+studying acceleration, fuel consumption, and riding strategies. For a given
+motorcycle, route, and set of riding conditions, the user will select an economy,
+performance, or balanced objective. MotoSim will calculate a riding plan with
+speeds and gears along the route and estimate its fuel use and travel time. The
+first planned reference motorcycle is the Haojue Chopper Road 150.
 
 The repository currently contains an importable Python package and development
 checks. The simulator and interface are planned. Python will handle modeling
