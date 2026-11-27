@@ -67,7 +67,21 @@
         </div>
       </figure>
       <div class="vehicle-form">
-        <div data-part-view="engine"><h3>Engine</h3><label>Displacement (cm³)<input type="number" value="149" readonly></label><label>Maximum power (kW)<input type="number" value="8.3" step="0.1" readonly></label><small>Source: Haojue owner’s manual</small></div>
+        <div data-part-view="engine">
+          <h3>Engine</h3>
+          <label>Displacement (cm³)<input type="number" value="149" readonly></label>
+          <div class="peak-spec">
+            <label>Peak power<input id="ms-peak-power" type="number" value="11.27" step="any" readonly></label>
+            <label>Unit<select id="ms-power-unit" aria-label="Peak power unit" data-value-field="ms-peak-power"><option value="cv">cv</option><option value="kw">kW</option><option value="hp">hp</option></select></label>
+            <label>At RPM<input type="number" value="8000" aria-label="RPM at peak power" readonly></label>
+          </div>
+          <div class="peak-spec">
+            <label>Peak torque<input id="ms-peak-torque" type="number" value="1.16" step="any" readonly></label>
+            <label>Unit<select id="ms-torque-unit" aria-label="Peak torque unit" data-value-field="ms-peak-torque"><option value="kgfm">kgf·m</option><option value="nm">N·m</option></select></label>
+            <label>At RPM<input type="number" value="6000" aria-label="RPM at peak torque" readonly></label>
+          </div>
+          <small id="ms-engine-source">Source: Haojue Brazilian catalog</small>
+        </div>
         <div data-part-view="drivetrain" hidden><h3>Drivetrain</h3><label>Primary reduction<input type="number" value="3.333" step="0.001" readonly></label><label>Final reduction<input type="number" value="3" step="0.001" readonly></label></div>
         <div data-part-view="chassis" hidden><h3>Chassis</h3><label>Mass in running order (kg)<input type="number" value="128" readonly></label><label>Wheelbase (m)<input type="number" value="1.285" step="0.001" readonly></label></div>
         <div id="ms-profile-edit" hidden><label>Profile name<input id="ms-profile-name"></label></div>
@@ -188,6 +202,8 @@
   #motosim-wireframes .bike-drawing,#motosim-wireframes .vehicle-form,#motosim-wireframes .result-body{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}
   #motosim-wireframes .bike-drawing .motorcycle{display:block;width:100%;height:auto}
   #motosim-wireframes .vehicle-form>div{display:grid;gap:8px}
+  #motosim-wireframes .peak-spec{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr) minmax(0,1fr);gap:7px}
+  #motosim-wireframes .peak-spec input,#motosim-wireframes .peak-spec select{padding-inline:7px}
   #motosim-wireframes #ms-profile-edit{margin-top:13px}
   #motosim-wireframes .result-body{min-height:125px;display:flex;align-items:center;justify-content:center;gap:10px}
   #motosim-wireframes #ms-run-picker{max-width:300px}
@@ -725,13 +741,29 @@
   }));
   const profile = find("#ms-profile");
   const profileInputs = all("[data-part-view] input");
-  const builtInValues = profileInputs.map((input) => input.value);
+  const unitSelectors = all("[data-value-field]");
+  const toSi = { cv: 735.49875, kw: 1000, hp: 745.69987158227, kgfm: 9.80665, nm: 1 };
+  const lastUnits = new Map(unitSelectors.map((select) => [select, select.value]));
+  const profileFields = [...profileInputs, ...unitSelectors];
+  const readProfile = () => profileFields.map((field) => field.value);
+  const builtInValues = readProfile();
   const profiles = new Map([[profile.value, builtInValues]]);
+  for (const select of unitSelectors) {
+    select.addEventListener("change", () => {
+      const input = find(`#${select.dataset.valueField}`);
+      const value = input.valueAsNumber;
+      if (Number.isFinite(value)) {
+        input.value = Number((value * toSi[lastUnits.get(select)] / toSi[select.value]).toPrecision(12));
+      }
+      lastUnits.set(select, select.value);
+    });
+  }
   let creatingProfile = false;
   function refreshProfile() {
     const builtIn = profile.selectedIndex === 0 && !creatingProfile;
     find("#ms-profile-edit").hidden = !creatingProfile;
     find("#ms-builtin").hidden = !builtIn;
+    find("#ms-engine-source").hidden = !builtIn;
     find("#ms-save").disabled = builtIn;
     profileInputs.forEach((input) => { input.readOnly = builtIn; });
   }
@@ -753,7 +785,7 @@
       find("#ms-profile-status").textContent = "Enter positive values for all profile fields.";
       return;
     }
-    profiles.set(name, profileInputs.map((field) => field.value));
+    profiles.set(name, readProfile());
     if (creatingProfile) {
       profile.add(new Option(name, name));
       find("#ms-bike").add(new Option(name, name));
@@ -766,7 +798,8 @@
   find("#ms-profile-name").addEventListener("input", (event) => event.target.setCustomValidity(""));
   profile.addEventListener("change", () => {
     const values = profiles.get(profile.value);
-    profileInputs.forEach((input, index) => { input.value = values[index]; });
+    profileFields.forEach((field, index) => { field.value = values[index]; });
+    for (const select of unitSelectors) lastUnits.set(select, select.value);
     creatingProfile = false;
     refreshProfile();
     find("#ms-profile-status").textContent = "";

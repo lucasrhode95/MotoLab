@@ -68,10 +68,16 @@ values at ingestion and UI values at the display and input boundaries, such as
 km, km/h, and °C. RPM is a convenient engine-map and display coordinate.
 Convert to rad/s for SI calculations.
 
+Let users enter peak power and its RPM and peak torque and its RPM from the
+vehicle's technical specifications. Accept common catalog units, including
+kW or cv for power and N·m or kgf·m for torque. Convert them to watts,
+newton-metres, and radians per second for calculation. Keep the source and
+its original units with the input provenance.
+
 | Area | Initial model inputs | Later refinements |
 | --- | --- | --- |
 | Vehicle and payload | Reference mass and its basis, fuel quantity and density, rider, passenger, cargo | Dimensions where needed, tank capacity, changing mass during a run if significant |
-| Engine and fuel | RPM bounds and idle, maximum torque curve, partial-load and fuel-flow assumptions, engine braking | Displacement, cylinders, compression ratio, volumetric efficiency, mixture and fuel properties including lower heating value and ethanol content, separate friction, pumping and accessory models |
+| Engine and fuel | RPM bounds and idle, maximum torque curve, partial-load and fuel-flow assumptions, reference fuel and its density, engine braking | Displacement, cylinders, compression ratio, volumetric efficiency, blend-dependent mixture and fuel response, separate friction, pumping and accessory models |
 | Transmission and clutch | Primary reduction, gear ratios, sprocket tooth counts, efficiency, effective radius, simplified clutch and shifts | Shift dynamics, clutch torque capacity, engagement and slip, individual inertias |
 | Tires and brakes | Effective rolling radius, rolling resistance coefficient, grip and braking limits | Tire dimensions, pressure and temperature effects, surface and speed dependence |
 | Aerodynamics | Combined drag area for a reference rider posture | Posture changes and independently supported drag coefficient and frontal area |
@@ -193,9 +199,70 @@ the modeled BSFC domain. Idle, zero output, negative torque, engine braking,
 and free-running coasting require a direct fuel-flow model or a complementary
 branch. Include engine-off behavior. Document the transition between regimes so
 fuel flow remains physically meaningful. Peak torque and peak power constrain
-an estimated map but leave the rest of the torque curve and partial loads
-underdetermined. Compare estimated maps with published data where available and
-record their provenance and uncertainty.
+an estimated map at their respective RPMs but leave the rest of the torque
+curve and partial loads underdetermined. Convert peak power to torque at
+its RPM using `P = T × ω`. Check consistency with the reported peak torque
+and vice versa, allowing for catalog rounding. Derive the power curve from
+the torque curve. Compare estimated maps with published data where available
+and record their provenance and uncertainty.
+
+### Torque curve estimation
+
+Resolve the full-throttle torque curve before starting the simulation.
+An estimator takes the usable RPM range and the supplied catalog peaks or
+full-throttle samples. It returns an evaluable torque curve
+with its valid range, method version, and source versus inferred points.
+The engine queries the resolved curve at the current speed. It uses the
+same curve contract for sparse specifications and measured inputs.
+Partial-throttle torque and fuel flow remain separate model inputs.
+
+Start with one estimator that accepts both a pair of catalog peaks and a
+larger set of samples. When measured points cover the usable range, allow
+the estimator to derive the peaks from the curve. Convert power samples to
+torque at the corresponding RPM, combine consistent duplicates, and report
+conflicting inputs. Accept
+comparable crankshaft measurements with compatible reference conditions.
+Identify wheel readings separately until an applicable conversion is supported.
+
+Use transparent assumptions for the regions the samples do not cover.
+Compare bounded linear interpolation with shape-preserving interpolation
+as warranted by the evidence. Check the implied torque and power peaks
+across the usable range and show conflicts instead of silently moving a
+supplied point. Extra samples constrain the curve near those operating
+points. Label inferred regions and retain the inputs and resolved curve in
+saved runs for repeatable replay.
+
+When the Vehicle editor gains curve previews, plot torque and derived
+power against RPM, distinguish catalog points, measured samples, and
+inferred regions, and show the selected method and its assumptions. Use
+the same estimator as the backend simulation. Let users add samples
+through a table and compare methods when there is more than one.
+
+### Reference fuel
+
+Use one documented reference fuel for the first engine model. Record the
+fuel assumed by the torque and fuel-flow maps and the source or estimate for
+its density. Integrate fuel mass and use that density to report liters and
+convert the starting fuel volume to mass. For an efficiency-based calculation,
+use the reference fuel's lower heating value. A direct mass-flow or BSFC map
+already describes fuel use for its calibration blend. Comparing blends with
+that model requires separate evidence about the engine's response to them.
+Keep the reference blend and effective properties in the run snapshot.
+
+When blend comparison is supported, put reusable fuel profiles in
+**Simulation (advanced)**. Default to the fuel associated with the selected
+engine calibration. Provide versioned built-in profiles named by grade and
+blend, such as **Brazil regular E32**, and allow users to save custom YAML
+profiles. Capture the ethanol percentage by volume and source, along with
+blend density at a stated temperature and lower heating value where the model
+uses it. Model changes to mixture or metering with applicable data.
+Record octane of the finished blend, including its rating scale, as optional
+metadata until a knock or ignition response is modeled.
+
+Use documented defaults for modeling assumptions. Add a UI control when
+users have a reason to change the input and the engine can interpret the
+change. Keep reusable scenario inputs in **Simulation (advanced)** and show
+the resolved values in saved results. See [fuel blend research](research.md#fuel-blend-research).
 
 ## Canonical routes
 
@@ -502,7 +569,7 @@ following files.
 | File | Contents |
 | --- | --- |
 | `route.json` | Immutable copy of the accepted route, for round-trip import and download |
-| `request.json` | Run ID, resolved vehicle snapshot, scenario inputs, objective, numerical settings, and model and schema versions |
+| `request.json` | Run ID, resolved vehicle and reference fuel snapshots, scenario inputs, objective, numerical settings, and model and schema versions |
 | `status.json` | Queued, running, completed, infeasible, failed, or interrupted, with any diagnostic message |
 | `result.json` | Self-contained completed or infeasible result with authored and effective routes, resolved request, versions, feasibility, time-goal outcome and speed-penalty diagnostics, and available plan, commands, fuel, time, and sampled series |
 

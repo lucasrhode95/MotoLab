@@ -73,3 +73,34 @@ Review saved plans with the user to identify which deviations feel too slow,
 too fast, or acceptable for the modeled scenario. Turn those cases into
 repeatable fixtures and revisit the presets with those fixtures. Choose
 defaults after the benchmark and feedback rounds.
+
+## Fuel blend research
+
+In November 2026, Brazil's regular and regular additized gasoline used
+E32 by volume under a temporary rule. Premium gasoline stayed at E25.
+Treat these as dated reference blends. Verify the fuel used in historical
+Haojue tests separately from the retail blend in a new simulation.
+[ANP blend announcement](https://www.gov.br/anp/pt-br/canais_atendimento/imprensa/noticias-comunicados/e32-gasolina-com-32-de-etanol-passa-a-valer-temporariamente-a-partir-de-amanha-1-8) ·
+[November 2026 MME confirmation](https://www.gov.br/mme/pt-br/assuntos/noticias/novembro-26/mme-reforca-que-nao-ha-risco-de-desabastecimento-de-etanol-anidro-durante-a-entressafra/).
+
+Ethanol has less energy per liter than gasoline. A blend also changes
+stoichiometric air–fuel ratio, and the carburetor's response affects how
+the engine actually runs. A 125 cc motorcycle study varied the blend and
+carburetor nozzles to examine this relationship. Use such data to guide
+modeling while validating the applicable range for the Haojue.
+[U.S. DOE fuel properties](https://afdc.energy.gov/files/u/publication/ethanol_handbook.pdf) ·
+[Carbureted motorcycle blend study](https://saemobilus.sae.org/papers/a-study-carbureted-motorcycle-exhaust-emissions-using-gasoline-ethanol-blended-fuels-2008-32-0021).
+
+Octane measures knock resistance. The effect on actual torque or economy
+depends on the engine and its tuning. Keep the reported finished-fuel
+rating and scale, such as RON, separate from density and energy content.
+[U.S. EIA octane explanation](https://www.eia.gov/energyexplained/gasoline/octane-in-depth.php).
+
+## Full-throttle torque estimation
+
+Use the catalog power and torque peaks as crankshaft anchors, then evaluate
+extra samples when available. Test a bounded linear estimate first. Compare
+it with a shape-preserving interpolant if held-out measurements justify the
+additional complexity. A shape-preserving fit in torque still needs a check
+of the derived power curve across the operating range.
+[SciPy shape-preserving interpolation](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.PchipInterpolator.html).

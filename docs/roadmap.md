@@ -51,8 +51,9 @@ the model they would solve. These fixed-route checkpoints run offline.
 - [ ] **DOM-01** Define the versioned vehicle YAML and SI unit contracts.
   Decide the validation approach. Accept a complete
   configuration, reject invalid values, and test reference mass and fuel
-  bookkeeping, unit conversion, derivations, and measured overrides. Keep
-  provenance optional while supporting source and reference notes.
+  bookkeeping, catalog unit conversion, both peak value/RPM pairs, derived
+  power and measured overrides. Keep provenance optional while supporting
+  source and reference notes.
 - [ ] **DOM-02** Define and validate versioned JSON for static and provider
   routes. Use cumulative road-path distance and a shared lookup contract.
   Tests cover a minimum length of 1 km in the Static editor, uneven points,
@@ -78,15 +79,20 @@ the model they would solve. These fixed-route checkpoints run offline.
 - [ ] **ENG-01** Compare evidence for small carbureted engines before choosing
   the engine and fuel-flow formulation. Use DOM-03 and RES-02. Produce
   candidate maximum torque and efficiency curves with provenance, reference
-  conditions, uncertainties, and applicability. Use peak power and torque
-  checks and suitable published measurements where available.
+  conditions, uncertainties, and applicability. Resolve the full-throttle
+  curve through one estimator accepting both catalog peaks and optional
+  samples. Test that it retains supplied anchors, fits within the usable RPM
+  range and stated peaks, and reports conflicting inputs. State the reference
+  fuel and whether it was measured or assumed. Use peak power and torque checks and
+  suitable published measurements where available.
 - [ ] **ENG-02** Implement the RPM, throttle, atmosphere, and state contract
   and the first semi-empirical carbureted model. Depends on ENG-01 and PHY-01.
   Return net torque, derived power, fuel flow, and useful diagnostics. Explain
   nonlinear partial load, airflow and mixture treatment, losses, possible
   enrichment, and effects of altitude and temperature. Test positive power,
-  zero output, idle, deceleration, coasting, and engine-off cases. Document
-  how fuel flow stays meaningful where BSFC is undefined.
+  zero output, idle, deceleration, coasting, and engine-off cases. Test
+  conversion between fuel mass and liters using the reference density.
+  Document how fuel flow stays meaningful where BSFC is undefined.
 
 ## 3. MVP forward simulation and batch analysis
 
@@ -137,6 +143,7 @@ the model they would solve. These fixed-route checkpoints run offline.
   arrow-key nudging by one step, and a touch and keyboard alternative. Include
   total length validation. Support built-in and custom profiles with an
   explicit Save changes action and a schematic to navigate field groups.
+  Show peak power and torque with separate RPMs and selectable catalog units.
 - [ ] **UI-03** Implement route JSON import and download in the editor and
   route download on results. Reject invalid imports without losing the draft,
   prompt before overwriting or leaving unsaved edits, and test preserved
@@ -154,6 +161,11 @@ the model they would solve. These fixed-route checkpoints run offline.
   route speed profile and time goal. Allow a blank time goal when on, preserve
   inputs when off, and omit inactive objectives and diagnostics. Verify edits
   remain at authored precision until the engine normalizes them.
+- [ ] **UI-06** Add Vehicle editor previews for full-throttle torque and
+  derived power after the initial fixed-route release. Use the real estimator
+  to render both curves, mark sampled and inferred data, and let users enter
+  additional torque or power samples at known RPMs. Show method selection and
+  comparison once more than one estimator is available.
 
 ## 5. Controller benchmarks and operating maps
 
@@ -243,6 +255,10 @@ the model they would solve. These fixed-route checkpoints run offline.
   linger outside the band. Log fuel, time, reference error, and time and
   magnitude on each side of the band. Keep the tuned presets versioned and
   repeat the benchmarks when feedback suggests changes.
+- [ ] **RES-04** Evaluate [fuel blend evidence](research.md#fuel-blend-research)
+  for the reference engine. Check the test fuels behind torque and consumption
+  data, document density and energy-content assumptions, and identify whether
+  published measurements support a blend-dependent fuel or torque model.
 - [ ] **CAL-01** Improve parameter provenance and design safe, repeatable
   observation workflows. Investigate community data, physical measurements,
   controlled coastdown, GPS, RPM versus speed, and fuel observations. Define
@@ -275,3 +291,7 @@ the model they would solve. These fixed-route checkpoints run offline.
   runs. Define units and alignment, then preserve data provenance and rights.
 - [ ] **EXT-05** Define public distribution and contribution workflows after
   FND-04 if the project begins accepting outside contributions or builds releases.
+- [ ] **EXT-06** Add built-in and custom fuel profiles under Simulation
+  (advanced) once RES-04 supports blend comparisons. Validate a fuel profile's
+  applicability to the engine model and preserve its resolved properties in
+  saved runs. Show which changes affect the result and which are descriptive.
