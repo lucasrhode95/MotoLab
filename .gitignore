@@ -1,0 +1,30 @@
+# Python environments, caches, and build output
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# Frontend dependencies, caches, and coverage
+node_modules/
+.vite/
+coverage/
+
+# Local secrets, editor settings, and OS files
+.env
+.env.*
+.envrc
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Generated simulation output
+/outputs/
