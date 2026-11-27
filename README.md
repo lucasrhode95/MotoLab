@@ -18,6 +18,7 @@ analysis.
 
 - [Architecture](docs/architecture.md)
 - [Development roadmap](docs/roadmap.md)
+- [Interactive wireframe](docs/wireframes/motosim.html)
 - [Engineering references and model choices](docs/research.md)
 
 ## Development setup

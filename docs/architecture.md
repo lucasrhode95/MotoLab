@@ -218,7 +218,7 @@ allow each graph to add further values at an existing distance.
 | --- | --- |
 | Elevation, temperature, humidity, longitudinal wind | Linear interpolation between resolved values |
 | Explicit pressure | Linear if a valid series is supplied. Otherwise use the atmosphere model where pressure is absent, following a documented normalization rule |
-| Minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. Minimum and maximum define a preferred speed band. Average is the cruising target. Validate `0 ≤ min < average < max` wherever all three are defined. |
+| Optional minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. An authored profile defines a preferred band and cruising target for the whole route. Validate `0 ≤ min < average < max` for the resolved profile. |
 | Surface | Piecewise constant. Supply as an optional field when the model supports it. |
 | Elevation-derived grade | Use the current elevation segment and the terminal segment at the endpoint. Expose any percent-grade convention explicitly |
 | Coordinates, curvature, other geometry | Optional when relevant. Establish semantics alongside geographic ingestion |
@@ -269,6 +269,16 @@ bad gradients during preprocessing. Imported routes are also simulated offline.
 
 ### Speed penalties and transitions
 
+One run-wide switch enables the road speed profile and the optional travel-time
+goal. It applies to the whole route. Route files may omit the entire speed
+profile, and a run with targets enabled may leave the time goal blank. With
+targets off, the authored values remain in the draft and saved route. Skip
+speed-tracking and band penalties, the time-goal penalty, and the speed-band
+finish minimum. The selected fuel or time objective, vehicle dynamics,
+initial states, route completion, and solver termination rules still apply.
+Persist the switch and effective settings so the same route can be replayed
+and compared in either mode.
+
 Apply separate finite penalties below the route minimum and above the route
 maximum in all three objectives. Increase cost with the magnitude and duration
 of the excursion. Brief departures, such as a launch from the configurable
@@ -277,11 +287,14 @@ feasible. Tune the penalties to discourage lingering below the band to save fuel
 or above it to save time. Achievable speed follows from modeled power, gearing,
 RPM limits, grade, and road loads.
 
-Within the band, penalize deviation in either direction from the local
+With the profile active, penalize deviation in either direction from the local
 average. A feasible steady ride at the average has zero tracking cost and
 serves as a comparison baseline. The fuel model determines how it compares to
-other plans. Keep the finish condition separate from penalty tuning. The
-rolling finish must meet the minimum of the final traversed segment.
+other plans. Keep the finish condition separate from penalty tuning. With the
+profile active, a rolling finish must meet the minimum of the final traversed
+segment. Without the profile, use the scenario's physical finish state.
+Use equivalent endpoint conditions when comparing strategies to avoid giving
+credit for different residual kinetic energy.
 
 One candidate formulation integrates three normalized losses over elapsed
 simulation time. An increasing loss function can penalize large excursions
@@ -420,7 +433,7 @@ open at a run-specific URL after submission or from the list of previous runs.
 | --- | --- |
 | Vehicle profiles | Select the bundled Haojue or create, copy, and edit a local profile. Use **Save changes** to write the custom profile. Group fields by part with a schematic that highlights the group being edited. Show derived values, estimates, and sources. |
 | Static route | Select the motorcycle and objective. Set total distance and edit the route charts. Import and download route JSON. |
-| Simulation (advanced) | Set the distance step, engine point placement, starting state and scenario assumptions, objective settings, and separate weights for below-minimum, above-maximum, and average-speed tracking. |
+| Simulation (advanced) | Set the distance step, engine point placement, starting state and scenario assumptions. Enable route speed targets and the optional travel-time goal for the whole run. Configure the objective and speed-penalty weights. |
 | Results | Open the new run after submission and show its status. Render the persisted speed, gear and shifts, available commands, fuel and travel time, time-goal outcome, speed-penalty diagnostics, and feasibility. Reopen previous runs and download the route associated with that run. |
 
 ### Static route editor

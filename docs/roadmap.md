@@ -8,7 +8,28 @@ objective and result work in milestone 6 define that release. The API-based
 Route Importer follows later and uses the same engine.
 
 See the [architecture](architecture.md) for contracts and the
-[engineering references](research.md) for evidence and model choices.
+[engineering references](research.md) for evidence and model choices. Open the
+[interactive wireframe](wireframes/motosim.html) from a local checkout. It uses
+sample results and has no dependencies.
+
+## First real fixed-route run
+
+Build and validate the engine with hand-authored fixtures before connecting the
+full editor. Verify the physics and optimization separately.
+
+| Order | Deliverable | Ready when |
+| --- | --- | --- |
+| 1 | **DOM-01/02/03, SIM-00**. Define vehicle YAML, route JSON, and run inputs. Create one Haojue profile, a flat 1 km fixture, and a multi-segment hilly fixture. | Both routes load locally. Vehicle values distinguish manufacturer data from estimates. The same route supports runs with the speed profile and time goal on or off. |
+| 2 | **PHY-01, ENG-01/02**. Implement signed road loads, gearing, and a first warm-engine torque and fuel-flow model. Research in parallel with RES-01 and RES-02. | Tests cover units, hill and wind signs, gearing, power and torque anchors, idle, and closed throttle. Fuel-map uncertainty and assumptions are recorded. |
+| 3 | **SIM-01/02/03**. Run a deterministic command-driven forward simulation against the flat fixture. Add simplified launch and shifts, then run the hilly fixture. | The bike starts, shifts, and completes both routes. Output contains speed, gear, RPM, fuel, and travel time. Step refinement and energy checks pass. Stalled or unreachable runs terminate with a reason. |
+| 4 | **SIM-04**. Expose one local command for a saved run and replay. | The command writes a self-contained result that can be read after restart. Replaying its inputs produces equivalent outputs within stated tolerances. This is the first real simulation. |
+| 5 | **OPT-01/02, RES-03**. Evaluate a bounded set of cruise speeds and shift policies. Add a small set of segment-specific targets if the hilly benchmark needs it. | All objectives return the best feasible candidate found. Forward replay verifies the selected commands. Compare fuel, time, and speed diagnostics across the global on/off modes and tune provisional defaults. This is the first engine MVP. |
+| 6 | **UI-01/02/03/04/05, OPT-06**. Connect the Static workflow to the same runner and saved result. | A user starts a real run, sees its status, and reopens it after restart. Validate the global switch and optional time goal before adding the importer or broader analyses. |
+
+Start with a bounded Python candidate search. Add SciPy through the project
+environment when integration, interpolation, or calibration calls for it.
+Compare other solvers after profiling representative routes and formulating
+the model they would solve. These fixed-route checkpoints run offline.
 
 ## 0. Repository foundation
 
@@ -36,7 +57,8 @@ See the [architecture](architecture.md) for contracts and the
   routes. Use cumulative road-path distance and a shared lookup contract.
   Tests cover a minimum length of 1 km in the Static editor, uneven points,
   per-field defaults and overrides, linear environment and stepwise speed
-  data, strict `max > average > min` validation, endpoints, missing data,
+  data, strict `max > average > min` validation when the optional speed
+  profile exists, endpoints, missing data,
   and invalid geometry.
   Produce flat, uphill, downhill, and multi-hill routes with different
   altitudes and weather, including routes that return to their starting altitude.
@@ -67,6 +89,13 @@ See the [architecture](architecture.md) for contracts and the
   how fuel flow stays meaningful where BSFC is undefined.
 
 ## 3. MVP forward simulation and batch analysis
+
+- [ ] **SIM-00** Establish documented fixtures and pass criteria. Write
+  one flat and one hilly route, explicit initial and finish states, and a
+  repeatable command sequence. Use analytical simple cases to check
+  distance, time, and energy. Include a route with no speed profile or time
+  goal and confirm that switching targets off leaves geometry and environment
+  identical.
 
 - [ ] **SIM-01** Implement state, command, and event contracts and batch
   forward integration. Depends on PHY-01 and ENG-02. Define actuator ranges,
@@ -121,9 +150,10 @@ See the [architecture](architecture.md) for contracts and the
   progress measure before adding percentages.
 - [ ] **UI-05** Add Simulation (advanced) with a bounded step slider and
   numeric input, engine point placement, initial state, objective settings,
-  and three separate speed-penalty weights. Explain the speed band, cruising
-  target, and time goal in the route details. Verify edits remain at authored
-  precision until the engine normalizes them.
+  and three separate speed-penalty weights. Add one run-wide switch for the
+  route speed profile and time goal. Allow a blank time goal when on, preserve
+  inputs when off, and omit inactive objectives and diagnostics. Verify edits
+  remain at authored precision until the engine normalizes them.
 
 ## 5. Controller benchmarks and operating maps
 
@@ -152,9 +182,11 @@ See the [architecture](architecture.md) for contracts and the
   costs and score late-but-feasible economy results. Verify separate
   penalties above and below the speed band, tracking on both sides of the
   average, and accumulation by severity and time across all objectives.
-  Cover feasible launch and speed-band transitions and a rolling finish at
-  or above the final segment's minimum. Store effective weights and resolved
-  settings for reproducibility. Depends on SIM-04.
+  Cover feasible launch and speed-band transitions and the rolling finish
+  when the profile is active. With targets off, verify that speed penalties,
+  the time-goal penalty, and the speed-band finish condition are absent.
+  Store the global mode, effective weights, and resolved settings for
+  reproducibility. Depends on SIM-04.
 - [ ] **OPT-02** Generate riding plans from the selected objective. Start with
   steady-state speed and gear, shift points, and candidate controller
   parameters. Build a minimal forward-verified search for each objective,
@@ -176,7 +208,9 @@ See the [architecture](architecture.md) for contracts and the
 
 - [ ] **GEO-01** Evaluate importer APIs after the Static workflow. Compare
   geometry, elevation and conditions coverage, quality, licensing, and API
-  limits. Choose the provider and geographic input with representative routes.
+  limits. Require a free personal-use plan without a trial or expiry.
+  Registration and usage quotas are acceptable. Verify terms and practical
+  limits on representative routes before choosing the provider.
 - [ ] **GEO-02** Implement Route Importer using the selected provider. Depends
   on GEO-01 and DOM-02. Normalize fetched data into the same JSON as the
   Static editor. Verify the same engine and offline results workflow, including

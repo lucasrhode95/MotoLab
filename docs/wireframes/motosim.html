@@ -1,0 +1,782 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MotoSim interactive wireframe</title>
+  <style>
+    html { color-scheme: light dark; }
+    body { margin: 0 auto; max-width: 1120px; padding: 16px; background: light-dark(#f1f3f2, #111218); }
+  </style>
+</head>
+<body>
+<div id="motosim-wireframes">
+  <header class="masthead">
+    <strong>MotoSim</strong>
+    <nav aria-label="Screens">
+      <button type="button" data-screen="route" aria-current="page">Route</button>
+      <button type="button" data-screen="vehicle">Vehicles</button>
+      <button type="button" data-screen="advanced">Simulation (advanced)</button>
+    </nav>
+    <button type="button" class="main" id="ms-run"><span aria-hidden="true">▶</span>Run simulation</button>
+  </header>
+  <section data-view="route" class="screen">
+    <div class="heading"><h2>Static route</h2><div class="actions">
+      <button type="button" id="ms-import">Import route</button>
+      <input id="ms-import-file" type="file" accept=".json,application/json" hidden>
+      <button type="button" data-download>Download route</button>
+      <button type="button" id="ms-previous" hidden>Previous runs</button>
+    </div></div>
+    <div class="fields">
+      <label>Route length (km)<input id="ms-length" type="number" min="1" step="0.1" value="10"></label>
+      <label>Motorcycle<select id="ms-bike"><option>Haojue Chopper Road 150</option></select></label>
+      <label>Objective<select id="ms-objective"><option>Economy</option><option>Performance</option><option>Balanced</option></select></label>
+    </div>
+    <p class="message" id="ms-route-message" aria-live="polite"></p>
+    <div class="graph-tools"><span>Click to add or edit a point. Drag to move it. Use ← and → to move a selected point by one step.</span><div class="actions"><button type="button" id="ms-add-profile" hidden>Add speed profile</button><button type="button" id="ms-add">Add point</button></div></div>
+    <div class="graph-stack" id="ms-graphs">
+      <div class="graph" data-group="speed"><div class="graph-label"><strong>Speed</strong><small>km/h</small></div><div class="plot"></div></div>
+      <div class="graph" data-group="elevation"><div class="graph-label"><strong>Altitude</strong><small>m</small></div><div class="plot"></div></div>
+      <div class="graph" data-group="temperature"><div class="graph-label"><strong>Temperature</strong><small>°C</small></div><div class="plot"></div></div>
+      <div class="graph" data-group="wind"><div class="graph-label"><strong>Headwind</strong><small>m/s</small></div><div class="plot"></div></div>
+      <div class="crosshair" hidden><output></output></div>
+      <span class="draft-point" hidden aria-hidden="true"></span>
+      <form class="point-popup" hidden>
+        <strong>Edit route point</strong>
+        <div class="popup-fields"></div>
+        <p class="message" id="ms-point-error" role="alert"></p>
+        <div class="actions"><button type="button" data-delete hidden>Delete point</button><button type="button" data-cancel>Cancel</button><button class="main" type="submit">Apply</button></div>
+      </form>
+    </div>
+    <div class="distance-axis" aria-hidden="true"></div>
+    <details class="speed-details" id="ms-speed-details"><summary>How speed rules work</summary>
+      <p>Set max above average and average above min. Brief dips below min or above max can be accepted. Larger or longer excursions cost more.</p>
+      <p>Average is the cruising target. The optimizer penalizes riding too far above or below it. A steady pace at the target has no tracking penalty.</p>
+      <p>Travel time is a goal. If a plan misses it, the result shows by how much.</p>
+    </details>
+    <dialog id="ms-confirm"><h3>Replace this route?</h3><p>The imported file will replace the current route and discard unsaved changes.</p><div class="actions"><button type="button" data-keep>Keep editing</button><button type="button" class="main" data-replace>Replace route</button></div></dialog>
+  </section>
+  <section data-view="vehicle" class="screen" hidden>
+    <div class="heading"><h2>Vehicle profiles</h2><button type="button" id="ms-new">New profile</button></div>
+    <div class="fields"><label>Profile<select id="ms-profile"><option>Haojue Chopper Road 150</option></select></label><span id="ms-builtin">Built-in profile</span></div>
+    <div class="vehicle-layout">
+      <figure class="bike-drawing" data-active-part="engine">
+        <svg viewBox="0 0 360 180" role="img" aria-label="Side-view motorcycle schematic highlighting the engine, frame, wheels, and drivetrain">
+          <g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <circle class="chassis" cx="73" cy="132" r="34"/><circle class="chassis" cx="291" cy="132" r="34"/>
+            <circle cx="73" cy="132" r="23"/><circle cx="291" cy="132" r="23"/>
+            <path class="chassis" d="M73 132 122 80 183 137 225 77 291 132M73 132h110M122 80l103-3M225 77l-12-23 18-24h23M223 73l77 65M121 80 97 73 66 83M58 92q15-7 34 0M248 99q34-28 70 3"/>
+            <path class="tank" d="M142 76q19-29 59-21l25 16-19 15h-62z"/>
+            <path class="engine" d="M144 107l20-19h27l14 12-10 30h-51zM150 105h46m-46 7h43m-45 7h41"/>
+            <path d="M113 75h-12l-13-12h45l19 12"/>
+            <path class="drive" d="M175 132l-16 13H83M159 145h53l32-17"/>
+          </g>
+        </svg>
+        <div class="actions" aria-label="Motorcycle sections">
+          <button type="button" data-part="engine" aria-pressed="true">Engine</button><button type="button" data-part="drive" aria-pressed="false">Drivetrain</button><button type="button" data-part="chassis" aria-pressed="false">Chassis</button>
+        </div>
+      </figure>
+      <div class="vehicle-form">
+        <div data-part-view="engine"><h3>Engine</h3><label>Displacement (cm³)<input type="number" value="149" readonly></label><label>Maximum power (kW)<input type="number" value="8.3" step="0.1" readonly></label><small>Source: Haojue owner’s manual</small></div>
+        <div data-part-view="drive" hidden><h3>Drivetrain</h3><label>Primary reduction<input type="number" value="3.333" step="0.001" readonly></label><label>Final reduction<input type="number" value="3" step="0.001" readonly></label></div>
+        <div data-part-view="chassis" hidden><h3>Chassis</h3><label>Mass in running order (kg)<input type="number" value="128" readonly></label><label>Wheelbase (m)<input type="number" value="1.285" step="0.001" readonly></label></div>
+        <div id="ms-profile-edit" hidden><label>Profile name<input id="ms-profile-name"></label></div>
+        <div class="actions"><button type="button" class="main" id="ms-save" disabled>Save changes</button><small id="ms-profile-status" role="status"></small></div>
+      </div>
+    </div>
+  </section>
+  <section data-view="advanced" class="screen" hidden>
+    <div class="heading"><h2>Simulation settings</h2></div>
+    <div class="advanced-form">
+      <div><h3>Route resolution</h3>
+        <div class="step">
+          <label>Distance step (m)<input id="ms-step-slider" type="range" min="5" max="250" step="1" value="25"></label>
+          <input id="ms-step" aria-label="Distance step in meters" type="number" min="5" max="250" step="1" value="25">
+        </div>
+        <label>Engine point placement<select id="ms-placement"><option>Nearest step</option><option>Previous step</option><option>Next step</option></select></label>
+        <small>The editor keeps the distances you enter. The engine aligns them when you run.</small>
+      </div>
+      <div><h3>Initial state and objective</h3>
+        <label>Starting speed (km/h)<input id="ms-start-speed" type="number" min="0" step="any" value="0"></label>
+        <label id="ms-time-label">Travel time goal (min)<input id="ms-time" type="number" min="1" step="any" placeholder="Optional"></label>
+        <label id="ms-weight-label" hidden>Fuel weight (%)<input id="ms-weight" type="number" min="0" max="100" value="50"></label>
+      </div>
+      <div class="tuning"><h3>Speed penalties</h3>
+        <label class="mode-toggle"><input id="ms-route-targets" type="checkbox" checked>Use route speed targets and time goal</label>
+        <small>Applies to the whole run. Turn it off to compare a physics-only plan.</small>
+        <div class="tuning-fields" id="ms-speed-weights">
+          <label>Below minimum<input id="ms-under-weight" type="number" min="0" step="any" placeholder="To be calibrated"></label>
+          <label>Above maximum<input id="ms-over-weight" type="number" min="0" step="any" placeholder="To be calibrated"></label>
+          <label>Deviation from average<input id="ms-reference-weight" type="number" min="0" step="any" placeholder="To be calibrated"></label>
+        </div>
+        <small id="ms-weight-help">These relative weights will be calibrated on sample routes and adjusted using riding-plan feedback.</small>
+      </div>
+    </div>
+    <p class="message" id="ms-advanced-message" aria-live="polite"></p>
+  </section>
+  <section data-view="results" class="screen" hidden>
+    <div class="heading"><h2>Simulation results</h2><button type="button" data-download disabled>Download route</button></div>
+    <label id="ms-run-picker" hidden>Saved runs<select id="ms-saved-runs"></select></label>
+    <div class="result-body" id="ms-empty">Run a simulation to see results here.</div>
+    <div class="result-body" id="ms-pending" role="status" hidden><span class="spinner" aria-hidden="true"></span>Computing riding plan…</div>
+    <div id="ms-complete" hidden>
+      <div class="result-top"><strong id="ms-result-title"></strong><span>Illustrative result</span></div>
+      <div class="metrics"><div><small>Estimated fuel</small><strong>0.24 L</strong></div><div><small>Travel time</small><strong>12 min 40 s</strong></div><div><small>Gear shifts</small><strong>5</strong></div></div>
+      <p id="ms-goal-result"></p>
+      <details class="speed-details" id="ms-speed-results"><summary>Speed tracking</summary>
+        <p>Below minimum: 3 s during launch. Above maximum: 0 s.</p>
+        <p>Mean absolute deviation from average: 2.4 km/h.</p>
+      </details>
+      <div class="result-chart"><strong>Speed <small>km/h</small></strong><svg viewBox="0 0 500 80" preserveAspectRatio="none" role="img" aria-label="Illustrative speed rises from zero before varying along the route"><path d="M0 75L60 45 123 23 200 22 271 36 336 19 410 24 500 21"/></svg></div>
+      <div class="result-chart"><strong>Gear</strong><svg viewBox="0 0 500 80" preserveAspectRatio="none" role="img" aria-label="Illustrative gear schedule with five shifts"><path d="M0 70H23V55H55V43H98V30H168V16H275V30H500"/></svg></div>
+      <div class="result-axis"><span>0 km</span><span id="ms-result-distance"></span></div>
+      <div class="actions"><button type="button" data-screen="route">Back to route</button></div>
+    </div>
+  </section>
+</div>
+<style>
+  #motosim-wireframes{color-scheme:light dark;--surface:light-dark(#fafaf8,#181a20);--panel:light-dark(#fff,#20232a);--text:light-dark(#202323,#eceff1);--muted:light-dark(#565d60,#b7c0c8);--line:light-dark(#cfd6d7,#49505b);--accent:light-dark(#0e6257,#80d7bb);--on-accent:light-dark(#fff,#0d2b25);--wash:light-dark(#e8f4ef,#273b37);background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:12px;font:14px/1.4 system-ui,sans-serif}
+  #motosim-wireframes *{box-sizing:border-box}
+  #motosim-wireframes [hidden]{display:none!important}
+  #motosim-wireframes h2,#motosim-wireframes h3,#motosim-wireframes p,#motosim-wireframes figure{margin:0}
+  #motosim-wireframes h2{font-size:24px;font-weight:650;letter-spacing:-.025em}
+  #motosim-wireframes h3{font-size:17px}
+  #motosim-wireframes button,#motosim-wireframes input,#motosim-wireframes select{font:inherit;color:var(--text);min-height:35px;max-width:100%}
+  #motosim-wireframes button,#motosim-wireframes input:not([type=range]),#motosim-wireframes select{border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:6px 10px}
+  #motosim-wireframes button{cursor:pointer;display:inline-flex;gap:6px;align-items:center;justify-content:center}
+  #motosim-wireframes button:disabled{opacity:.55;cursor:default}
+  #motosim-wireframes button.main{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:650}
+  #motosim-wireframes .masthead,#motosim-wireframes .heading,#motosim-wireframes .graph-tools,#motosim-wireframes .result-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  #motosim-wireframes .masthead{background:var(--panel);border-bottom:1px solid var(--line);padding:12px 18px;border-radius:12px 12px 0 0;justify-content:flex-start;gap:24px}
+  #motosim-wireframes .masthead strong{font-size:19px;letter-spacing:-.03em}
+  #motosim-wireframes #ms-run{margin-left:auto}
+  #motosim-wireframes nav,#motosim-wireframes .actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+  #motosim-wireframes nav button{border-color:transparent}
+  #motosim-wireframes nav [aria-current],#motosim-wireframes [aria-pressed=true]{background:var(--wash);color:var(--accent)}
+  #motosim-wireframes .screen{padding:17px 18px;display:grid;gap:13px}
+  #motosim-wireframes .fields{display:grid;grid-template-columns:minmax(95px,1fr) minmax(190px,2fr) minmax(112px,1.3fr) minmax(110px,1.2fr);align-items:end;gap:10px}
+  #motosim-wireframes label{display:grid;gap:4px;font-weight:550}
+  #motosim-wireframes .fields>label,#motosim-wireframes .vehicle-form label{min-width:0}
+  #motosim-wireframes .fields label>*,#motosim-wireframes .vehicle-form label>*{min-width:0;width:100%}
+  #motosim-wireframes small,#motosim-wireframes .graph-tools span,#motosim-wireframes .message,#motosim-wireframes .result-top span{font-size:12px;color:var(--muted)}
+  #motosim-wireframes .message:empty{display:none}
+  #motosim-wireframes .graph-stack{--gutter:105px;position:relative;display:grid;gap:5px}
+  #motosim-wireframes .graph{display:grid;grid-template-columns:var(--gutter) minmax(0,1fr);min-height:72px;align-items:stretch}
+  #motosim-wireframes .graph-label{display:grid;align-content:center;gap:2px}
+  #motosim-wireframes .plot{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:4px;touch-action:none;cursor:crosshair;height:72px}
+  #motosim-wireframes .plot svg{display:block;width:100%;height:100%;pointer-events:none}
+  #motosim-wireframes .plot .grid{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+  #motosim-wireframes .plot .series{stroke:var(--accent);stroke-width:1.8;fill:none;vector-effect:non-scaling-stroke}
+  #motosim-wireframes .plot .minimum,#motosim-wireframes .plot .maximum{stroke-dasharray:5 3}
+  #motosim-wireframes .plot .end-value{position:absolute;top:var(--y);right:4px;transform:translateY(-50%);font-size:11px;background:var(--panel);color:var(--text);white-space:nowrap}
+  #motosim-wireframes .point{position:absolute;top:var(--y);left:var(--x);height:17px;width:17px;min-height:0;padding:0;transform:translate(-50%,-50%);background:transparent;border:0;cursor:grab;z-index:2}
+  #motosim-wireframes .point::after{content:"";width:8px;height:8px;border:1.5px solid var(--accent);border-radius:50%;background:var(--panel)}
+  #motosim-wireframes .point[aria-pressed=true]::after{background:var(--accent)}
+  #motosim-wireframes .crosshair{position:absolute;inset:0 auto 0 0;border-left:1px dashed var(--accent);pointer-events:none;z-index:3}
+  #motosim-wireframes .crosshair output{position:absolute;top:0;transform:translate(-50%,-50%);padding:1px 5px;background:var(--wash);white-space:nowrap;font-size:11px}
+  #motosim-wireframes .draft-point{position:absolute;width:9px;height:9px;border:2px solid var(--accent);border-radius:50%;background:var(--panel);transform:translate(-50%,-50%);pointer-events:none;z-index:3}
+  #motosim-wireframes .distance-axis{display:flex;justify-content:space-between;margin-left:105px;font-size:12px;color:var(--muted)}
+  #motosim-wireframes .point-popup{position:absolute;z-index:4;width:min(246px,100%);padding:11px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px #0002}
+  #motosim-wireframes .popup-fields{display:grid;gap:6px;margin:7px 0}
+  #motosim-wireframes .popup-fields label{display:grid;grid-template-columns:1fr 90px;align-items:center;font-size:12px}
+  #motosim-wireframes details summary{cursor:pointer}
+  #motosim-wireframes .speed-details p{margin-top:6px;color:var(--muted)}
+  #motosim-wireframes .advanced-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+  #motosim-wireframes .advanced-form>div{display:grid;gap:10px;align-content:start;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}
+  #motosim-wireframes .advanced-form label{min-width:0}
+  #motosim-wireframes .advanced-form label>*{min-width:0;width:100%}
+  #motosim-wireframes .advanced-form .mode-toggle{display:flex;align-items:center;gap:8px}
+  #motosim-wireframes .mode-toggle input{width:auto;margin:0}
+  #motosim-wireframes .advanced-form .tuning{grid-column:1 / -1}
+  #motosim-wireframes .tuning-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:10px}
+  #motosim-wireframes .step{display:flex;align-items:end;gap:8px;padding-top:8px}
+  #motosim-wireframes .step label{font-size:12px}
+  #motosim-wireframes .step input[type=number]{width:76px}
+  #motosim-wireframes dialog{max-width:min(360px,95%);padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text)}
+  #motosim-wireframes dialog p{margin:8px 0 12px}
+  #motosim-wireframes .vehicle-layout{display:grid;grid-template-columns:1.3fr 1fr;gap:18px}
+  #motosim-wireframes .bike-drawing,#motosim-wireframes .vehicle-form,#motosim-wireframes .result-body{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}
+  #motosim-wireframes .bike-drawing svg{display:block;width:100%;height:auto}
+  #motosim-wireframes .bike-drawing .tank{fill:var(--panel)}
+  #motosim-wireframes [data-active-part=engine] .engine{fill:var(--wash);stroke:var(--accent)}
+  #motosim-wireframes [data-active-part=chassis] .chassis,#motosim-wireframes [data-active-part=drive] .drive{stroke:var(--accent);stroke-width:5}
+  #motosim-wireframes .vehicle-form>div{display:grid;gap:8px}
+  #motosim-wireframes #ms-profile-edit{margin-top:13px}
+  #motosim-wireframes .result-body{min-height:125px;display:flex;align-items:center;justify-content:center;gap:10px}
+  #motosim-wireframes #ms-run-picker{max-width:300px}
+  #motosim-wireframes .spinner{width:20px;height:20px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:ms-spin .8s linear infinite}
+  @keyframes ms-spin{to{transform:rotate(360deg)}}
+  @media(prefers-reduced-motion:reduce){#motosim-wireframes .spinner{animation:none}}
+  #motosim-wireframes .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+  #motosim-wireframes .metrics>div{display:grid;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:8px}
+  #motosim-wireframes .metrics strong{font-size:16px}
+  #motosim-wireframes .result-chart{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:center;margin:6px 0}
+  #motosim-wireframes .result-chart svg{width:100%;height:65px;background:var(--panel);border:1px solid var(--line)}
+  #motosim-wireframes .result-chart path{stroke:var(--accent);stroke-width:2;fill:none;vector-effect:non-scaling-stroke}
+  #motosim-wireframes .result-axis{display:flex;justify-content:space-between;margin:0 0 13px 78px;color:var(--muted)}
+  @media(max-width:640px){#motosim-wireframes .fields{grid-template-columns:repeat(2,minmax(0,1fr))}#motosim-wireframes .vehicle-layout,#motosim-wireframes .advanced-form{grid-template-columns:1fr}#motosim-wireframes .masthead{display:grid;grid-template-columns:1fr auto}#motosim-wireframes .masthead nav{grid-column:1 / -1;grid-row:2}#motosim-wireframes #ms-run{grid-column:2;grid-row:1}}
+  @media(max-width:410px){#motosim-wireframes .screen,#motosim-wireframes .masthead{padding:12px;gap:9px}#motosim-wireframes .graph-stack{--gutter:83px}#motosim-wireframes .distance-axis{margin-left:83px}#motosim-wireframes .graph-label{font-size:12px}#motosim-wireframes .graph-tools{font-size:12px}}
+</style>
+<script>
+(() => {
+  const root = document.getElementById("motosim-wireframes");
+  const find = (selector) => root.querySelector(selector);
+  const all = (selector) => [...root.querySelectorAll(selector)];
+  const length = find("#ms-length");
+  const objective = find("#ms-objective");
+  const routeTargets = find("#ms-route-targets");
+  const stack = find("#ms-graphs");
+  const crosshair = find(".crosshair");
+  const draftPoint = find(".draft-point");
+  const popup = find(".point-popup");
+  const defaults = { min_speed_mps: 6 / 3.6, reference_speed_mps: 50 / 3.6, max_speed_mps: 80 / 3.6, elevation_m: 0, temperature_k: 293.15, headwind_mps: 0 };
+  const groups = {
+    speed: { fields: [["min_speed_mps", "Min"], ["reference_speed_mps", "Average"], ["max_speed_mps", "Max"]], unit: "km/h", range: [-15, 100], to: (x) => x * 3.6, from: (x) => x / 3.6 },
+    elevation: { fields: [["elevation_m", "Altitude"]], unit: "m", range: [-100, 100], to: (x) => x, from: (x) => x },
+    temperature: { fields: [["temperature_k", "Temperature"]], unit: "°C", range: [0, 40], to: (x) => x - 273.15, from: (x) => x + 273.15 },
+    wind: { fields: [["headwind_mps", "Headwind"]], unit: "m/s", range: [-15, 15], to: (x) => x, from: (x) => x }
+  };
+  const speedFields = groups.speed.fields.map(([field]) => field);
+  let routeLength = 10000;
+  let points = [{ distance_m: 0 }, { distance_m: routeLength }];
+  let activeDefaults = { ...defaults };
+  const hasSpeedProfile = () => speedFields.every((field) => Object.hasOwn(activeDefaults, field));
+  let gesture, edit, selection, pendingImport, selectedRun;
+  const format = (value) => Number(value.toFixed(1)).toString();
+  const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+  const routeFile = () => ({ schema_version: 1, length_m: routeLength, defaults: { ...activeDefaults }, points: points.map((point) => ({ ...point })) });
+  let savedDraft = JSON.stringify(routeFile());
+  const runs = [];
+  const plotRows = all(".graph");
+  const message = (text) => { find("#ms-route-message").textContent = text; };
+  window.addEventListener("beforeunload", (event) => {
+    if (JSON.stringify(routeFile()) === savedDraft) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
+
+  function show(screen) {
+    all("[data-view]").forEach((section) => { section.hidden = section.dataset.view !== screen; });
+    all("nav [data-screen]").forEach((button) => {
+      if (button.dataset.screen === screen) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
+    crosshair.hidden = true;
+    draftPoint.hidden = true;
+    closePoint();
+  }
+  all("[data-screen]").forEach((button) => button.addEventListener("click", () => show(button.dataset.screen)));
+
+  function samples(field) {
+    return points.filter((point) => point.distance_m === 0 || point.distance_m === routeLength || Object.hasOwn(point, field))
+      .map((point) => [point.distance_m, point[field] ?? activeDefaults[field]]);
+  }
+  function valueAt(field, distance, stepwise) {
+    const rows = samples(field);
+    const index = rows.findIndex((row) => row[0] >= distance);
+    if (index <= 0) return rows[Math.max(index, 0)][1];
+    const [x1, y1] = rows[index];
+    const [x0, y0] = rows[index - 1];
+    return distance === x1 ? y1 : stepwise ? y0 : y0 + (y1 - y0) * (distance - x0) / (x1 - x0);
+  }
+  function chartRange(group) {
+    const values = group.fields.flatMap(([field]) => samples(field).map(([, value]) => group.to(value)));
+    return values.reduce(([lo, hi], value) => [Math.min(lo, value), Math.max(hi, value)], group.range);
+  }
+  function selectedMark() {
+    if (!selection) return null;
+    return all(`[data-group=${selection.groupName}] [data-point]`).find((mark) => Number(mark.dataset.point) === selection.distance);
+  }
+  function selectPoint(groupName, distance) {
+    const old = selectedMark();
+    old?.setAttribute("aria-pressed", "false");
+    selection = { groupName, distance };
+    const mark = selectedMark();
+    mark?.setAttribute("aria-pressed", "true");
+    mark?.focus({ preventScroll: true });
+  }
+  function draw() {
+    for (const row of plotRows) {
+      if (row.hidden) continue;
+      const groupName = row.dataset.group;
+      const group = groups[groupName];
+      const { fields, unit, to } = group;
+      const plot = row.querySelector(".plot");
+      const [lo, hi] = chartRange(group);
+      const x = (distance) => 100 * distance / routeLength;
+      const y = (value) => 11 + 78 * (hi - to(value)) / (hi - lo);
+      const paths = fields.map(([field], index) => {
+        const vertices = samples(field);
+        const d = vertices.map(([distance, val], i) => i === 0 ? `M${x(distance)},${y(val)}` :
+          groupName === "speed" ? `H${x(distance)}V${y(val)}` : `L${x(distance)},${y(val)}`).join("");
+        return `<path class="series ${fields.length === 1 ? "" : ["minimum","reference","maximum"][index]}" d="${d}"/>`;
+      }).join("");
+      plot.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="${groupName} profile in ${unit}"><path class="grid" fill="none" d="M25 0V100M50 0V100M75 0V100M0 50H100"/>${paths}</svg>`;
+      for (const [field, name] of fields) {
+        const value = samples(field).at(-1)[1];
+        const label = document.createElement("span");
+        label.className = "end-value";
+        label.style.setProperty("--y", `${y(value)}%`);
+        label.textContent = `${fields.length > 1 ? name + " " : ""}${format(to(value))}`;
+        plot.append(label);
+      }
+      for (const point of points) {
+        const field = fields.find(([key]) => key === "reference_speed_mps" && Object.hasOwn(point, key))?.[0] ??
+          fields.find(([key]) => Object.hasOwn(point, key))?.[0];
+        if (!field) continue;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "point";
+        button.dataset.point = point.distance_m;
+        button.style.setProperty("--x", `${x(point.distance_m)}%`);
+        button.style.setProperty("--y", `${y(point[field])}%`);
+        button.setAttribute("aria-label", `Edit ${groupName} at ${format(point.distance_m / 1000)} km`);
+        button.setAttribute("aria-pressed", String(selection?.groupName === groupName && selection.distance === point.distance_m));
+        plot.append(button);
+      }
+    }
+    find(".distance-axis").innerHTML = [0, .25, .5, .75, 1].map((fraction) => `<span>${format(fraction * routeLength / 1000)} km</span>`).join("");
+  }
+  function position(event, plot) {
+    const rect = plot.getBoundingClientRect();
+    const fraction = clamp((event.clientX - rect.left) / rect.width, 0, 1);
+    return fraction * routeLength;
+  }
+  function cursor(distance, plot) {
+    const rect = plot.getBoundingClientRect();
+    crosshair.style.left = `${rect.left - stack.getBoundingClientRect().left + rect.width * distance / routeLength}px`;
+    crosshair.querySelector("output").textContent = `${format(distance / 1000)} km`;
+    crosshair.hidden = false;
+  }
+  function preview(event, plot) {
+    const rect = plot.getBoundingClientRect();
+    const origin = stack.getBoundingClientRect();
+    draftPoint.style.left = `${clamp(event.clientX, rect.left, rect.right) - origin.left}px`;
+    draftPoint.style.top = `${clamp(event.clientY, rect.top, rect.bottom) - origin.top}px`;
+    draftPoint.hidden = false;
+  }
+  function chartValue(event, plot, groupName) {
+    const [lo, hi] = chartRange(groups[groupName]);
+    const rect = plot.getBoundingClientRect();
+    const fraction = clamp(((event.clientY - rect.top) / rect.height - .11) / .78, 0, 1);
+    return hi - fraction * (hi - lo);
+  }
+  function openPoint(groupName, distance, plot, existing = false) {
+    edit = { groupName, original: existing ? distance : null };
+    find("#ms-point-error").textContent = "";
+    popup.querySelector("[data-delete]").hidden = !existing;
+    const group = groups[groupName];
+    const fields = popup.querySelector(".popup-fields");
+    fields.replaceChildren();
+    function field(name, caption, min, max, value) {
+      const label = document.createElement("label");
+      label.append(caption);
+      const input = document.createElement("input");
+      Object.assign(input, { type: "number", name, min, max, step: "any", value, required: true });
+      label.append(input);
+      fields.append(label);
+    }
+    const anchored = existing && (distance === 0 || distance === routeLength);
+    field("distance", "Distance (km)", 0, routeLength / 1000, distance / 1000);
+    fields.querySelector("[name=distance]").readOnly = anchored;
+    for (const [key, name] of group.fields) {
+      const current = group.to(valueAt(key, distance, groupName === "speed"));
+      field(key, `${name} (${group.unit})`, groupName === "speed" ? 0 : "", "", Number(current.toPrecision(12)));
+    }
+    const rect = plot.getBoundingClientRect();
+    const origin = stack.getBoundingClientRect();
+    popup.style.left = `${clamp(rect.left - origin.left + rect.width * distance / routeLength + 9, 0, stack.clientWidth - 246)}px`;
+    popup.style.top = `${clamp(rect.top - origin.top + 10, 0, stack.clientHeight - 260)}px`;
+    popup.hidden = false;
+    if (existing) selectPoint(groupName, distance);
+    else {
+      selectedMark()?.setAttribute("aria-pressed", "false");
+      selection = undefined;
+      fields.querySelectorAll("input")[1].focus();
+    }
+  }
+  function closePoint() {
+    popup.hidden = true;
+    edit = undefined;
+  }
+  function detachPoint(groupName, distance) {
+    const point = points.find((item) => item.distance_m === distance);
+    const values = {};
+    for (const [key] of groups[groupName].fields) {
+      if (!Object.hasOwn(point, key)) continue;
+      values[key] = point[key];
+      delete point[key];
+    }
+    if (distance !== 0 && distance !== routeLength && Object.keys(point).length === 1) {
+      points = points.filter((item) => item !== point);
+    }
+    return values;
+  }
+  function validSpeeds(routeDefaults, routePoints, end = routeLength) {
+    const [min, avg, max] = groups.speed.fields.map(([key]) => key);
+    if (![routeDefaults, ...routePoints].some((row) => [min, avg, max].some((key) => Object.hasOwn(row, key)))) return true;
+    const valid = (v) => v[min] >= 0 && v[max] > v[avg] && v[avg] > v[min];
+    let current = { ...routeDefaults };
+    if (!valid(current)) return false;
+    return routePoints.every((point) => {
+      if (point.distance_m === end) current = { ...routeDefaults };
+      current = { ...current, ...point };
+      return valid(current);
+    });
+  }
+  function savePoint(point) {
+    const old = points.find((item) => item.distance_m === point.distance_m);
+    if (old) Object.assign(old, point);
+    else points.push(point);
+    points.sort((a, b) => a.distance_m - b.distance_m);
+    if (!validSpeeds(activeDefaults, points)) return false;
+    draw();
+    return true;
+  }
+  function copyPoints() { return points.map((point) => ({ ...point })); }
+  function movePoint(groupName, mark, distance, proposed) {
+    const previous = copyPoints();
+    const group = groups[groupName];
+    const values = detachPoint(groupName, mark);
+    if (proposed !== undefined) {
+      const value = group.from(proposed);
+      if (groupName === "speed") {
+        const min = values.min_speed_mps ?? valueAt("min_speed_mps", distance, true);
+        const max = values.max_speed_mps ?? valueAt("max_speed_mps", distance, true);
+        if (value > min && value < max) values.reference_speed_mps = value;
+      } else {
+        values[group.fields[0][0]] = value;
+      }
+    }
+    if (!savePoint({ distance_m: distance, ...values })) {
+      points = previous;
+      message("Speed must satisfy max > average > min at every point.");
+      return false;
+    }
+    message("");
+    selectPoint(groupName, distance);
+    return true;
+  }
+  stack.addEventListener("pointerdown", (event) => {
+    const plot = event.target.closest(".plot");
+    const mark = event.target.closest("[data-point]");
+    if (!plot || event.button !== 0) return;
+    event.preventDefault();
+    const groupName = plot.closest(".graph").dataset.group;
+    gesture = { plot, groupName, mark: mark ? Number(mark.dataset.point) : null, x: event.clientX, y: event.clientY, moved: false };
+    stack.setPointerCapture(event.pointerId);
+    cursor(position(event, plot), plot);
+  });
+  stack.addEventListener("pointermove", (event) => {
+    const plot = gesture?.plot || event.target.closest(".plot");
+    if (plot) cursor(position(event, plot), plot);
+    else crosshair.hidden = true;
+    if (gesture && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 4) {
+      gesture.moved = true;
+      if (gesture.mark !== null) {
+        closePoint();
+        preview(event, plot);
+      }
+    }
+  });
+  stack.addEventListener("pointerleave", () => { if (!gesture) crosshair.hidden = true; });
+  stack.addEventListener("pointercancel", () => { gesture = undefined; crosshair.hidden = true; draftPoint.hidden = true; });
+  stack.addEventListener("pointerup", (event) => {
+    if (!gesture) return;
+    const { mark, plot, groupName, y, moved } = gesture;
+    gesture = undefined;
+    draftPoint.hidden = true;
+    const distance = mark === 0 || mark === routeLength ? mark : position(event, plot);
+    const hovered = document.elementFromPoint(event.clientX, event.clientY);
+    crosshair.hidden = !hovered?.closest(".plot");
+    if (!moved) {
+      openPoint(groupName, mark ?? distance, plot, mark !== null);
+    } else if (mark !== null) {
+      const proposed = Math.abs(event.clientY - y) > 4 ? chartValue(event, plot, groupName) : undefined;
+      movePoint(groupName, mark, distance, proposed);
+    }
+  });
+  stack.addEventListener("click", (event) => {
+    const mark = event.target.closest("[data-point]");
+    if (!mark || event.detail) return;
+    const plot = mark.closest(".plot");
+    openPoint(plot.closest(".graph").dataset.group, Number(mark.dataset.point), plot, true);
+  });
+  stack.addEventListener("keydown", (event) => {
+    const mark = event.target.closest("[data-point]");
+    if (!mark || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    const distance = Number(mark.dataset.point);
+    if (distance === 0 || distance === routeLength) return;
+    const groupName = mark.closest(".graph").dataset.group;
+    const direction = event.key === "ArrowLeft" ? -1 : 1;
+    const next = clamp(distance + direction * Number(find("#ms-step").value), 0, routeLength);
+    const wasEditing = !popup.hidden;
+    const plot = mark.closest(".plot");
+    if (movePoint(groupName, distance, next) && wasEditing) openPoint(groupName, next, plot, true);
+  });
+  find("#ms-add").addEventListener("click", () => {
+    const row = plotRows.find((plot) => !plot.hidden);
+    openPoint(row.dataset.group, routeLength / 2, row.querySelector(".plot"));
+  });
+  popup.querySelector("[data-cancel]").addEventListener("click", () => { closePoint(); selectedMark()?.focus(); });
+  popup.querySelector("[data-delete]").addEventListener("click", () => {
+    const previous = copyPoints();
+    detachPoint(edit.groupName, edit.original);
+    if (!validSpeeds(activeDefaults, points)) {
+      points = previous;
+      find("#ms-point-error").textContent = "The remaining speeds must satisfy max > average > min.";
+      return;
+    }
+    selection = undefined;
+    closePoint();
+    draw();
+  });
+  popup.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const data = new FormData(popup);
+    const entered = Number(data.get("distance")) * 1000;
+    const distance = edit.original === 0 || edit.original === routeLength ? edit.original : clamp(entered, 0, routeLength);
+    const group = groups[edit.groupName];
+    const values = group.fields.map(([key]) => Number(data.get(key)));
+    const previous = copyPoints();
+    if (edit.original !== null && edit.original !== distance) detachPoint(edit.groupName, edit.original);
+    if (!savePoint({ distance_m: distance, ...Object.fromEntries(group.fields.map(([key], index) => [key, group.from(values[index])])) })) {
+      points = previous;
+      find("#ms-point-error").textContent = "Speed must satisfy max > average > min.";
+      return;
+    }
+    selectPoint(edit.groupName, distance);
+    closePoint();
+  });
+  length.addEventListener("change", () => {
+    const next = length.valueAsNumber * 1000;
+    if (!Number.isFinite(next) || next < 1000) {
+      length.value = routeLength / 1000;
+      message("Minimum route length is 1 km.");
+      return;
+    }
+    if (points.slice(1, -1).some((point) => point.distance_m >= next)) {
+      message("A custom point would fall outside the new route. Choose a greater length.");
+      length.value = routeLength / 1000;
+      return;
+    }
+    if (selection?.distance === routeLength) selection.distance = next;
+    points.at(-1).distance_m = next;
+    routeLength = next;
+    message("");
+    closePoint();
+    draw();
+  });
+  function refreshTargets() {
+    const enabled = routeTargets.checked;
+    const speedActive = enabled && hasSpeedProfile();
+    find("[data-group=speed]").hidden = !speedActive;
+    find("#ms-speed-details").hidden = !speedActive;
+    find("#ms-add-profile").hidden = !enabled || speedActive;
+    find("#ms-time-label").hidden = !enabled || objective.value !== "Economy";
+    find("#ms-weight-label").hidden = objective.value !== "Balanced";
+    find("#ms-speed-weights").hidden = !speedActive;
+    find("#ms-weight-help").hidden = !speedActive;
+  }
+  objective.addEventListener("change", refreshTargets);
+  routeTargets.addEventListener("change", () => {
+    refreshTargets();
+    draw();
+  });
+  find("#ms-add-profile").addEventListener("click", () => {
+    for (const field of speedFields) activeDefaults[field] ??= defaults[field];
+    refreshTargets();
+    draw();
+  });
+  const slider = find("#ms-step-slider");
+  const step = find("#ms-step");
+  slider.addEventListener("input", () => { step.value = slider.value; });
+  step.addEventListener("change", () => {
+    step.value = Number.isFinite(step.valueAsNumber) ? clamp(Math.round(step.valueAsNumber), 5, 250) : slider.value;
+    slider.value = step.value;
+  });
+  function download(file) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "route.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  all("[data-download]").forEach((button) => button.addEventListener("click", () => {
+    if (button.closest("[data-view]").dataset.view === "results") {
+      download(selectedRun.route);
+    } else {
+      const file = routeFile();
+      download(file);
+      savedDraft = JSON.stringify(file);
+    }
+  }));
+  find("#ms-import").addEventListener("click", () => find("#ms-import-file").click());
+  find("#ms-import-file").addEventListener("change", async (event) => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      const fields = Object.keys(defaults);
+      const environment = fields.filter((field) => !speedFields.includes(field));
+      if (data.schema_version !== 1 || !Number.isFinite(data.length_m) || data.length_m < 1000 ||
+          !environment.every((field) => Number.isFinite(data.defaults?.[field])) || !Array.isArray(data.points) ||
+          data.points.length < 2 || data.points[0].distance_m !== 0 || data.points.at(-1).distance_m !== data.length_m ||
+          !data.points.every((point, index) => Number.isFinite(point.distance_m) &&
+            (!index || point.distance_m > data.points[index - 1].distance_m) &&
+            fields.every((field) => !Object.hasOwn(point, field) || Number.isFinite(point[field]))) ||
+          !validSpeeds(data.defaults, data.points, data.length_m)) {
+        throw new Error("Unsupported route");
+      }
+      pendingImport = data;
+      find("#ms-confirm").showModal();
+    } catch {
+      message("Choose a valid MotoSim route JSON file. Speeds must satisfy max > average > min.");
+    }
+  });
+  find("[data-keep]").addEventListener("click", () => find("#ms-confirm").close());
+  find("[data-replace]").addEventListener("click", () => {
+    routeLength = pendingImport.length_m;
+    length.value = routeLength / 1000;
+    activeDefaults = pendingImport.defaults;
+    points = pendingImport.points;
+    savedDraft = JSON.stringify(routeFile());
+    find("#ms-confirm").close();
+    selection = undefined;
+    closePoint();
+    message("");
+    refreshTargets();
+    draw();
+  });
+  function showRun(run) {
+    selectedRun = run;
+    find("#ms-saved-runs").value = run.id;
+    find("[data-view=results] [data-download]").disabled = false;
+    find("#ms-empty").hidden = true;
+    find("#ms-pending").hidden = run.complete;
+    find("#ms-complete").hidden = !run.complete;
+    find("#ms-result-title").textContent = run.objective + " riding plan";
+    find("#ms-result-distance").textContent = format(run.route.length_m / 1000) + " km";
+    const seconds = 12 * 60 + 40;
+    const delta = (run.goalMinutes ?? 0) * 60 - seconds;
+    find("#ms-goal-result").textContent = run.goalMinutes !== null ?
+      (delta < 0 ? `Time goal missed by ${Math.round(-delta)} s` : `Time goal met with ${Math.round(delta)} s to spare`) : "";
+    find("#ms-goal-result").hidden = run.goalMinutes === null;
+    find("#ms-speed-results").hidden = !run.speedProfile;
+  }
+  find("#ms-previous").addEventListener("click", () => { showRun(selectedRun ?? runs.at(-1)); show("results"); });
+  find("#ms-saved-runs").addEventListener("change", (event) => showRun(runs[Number(event.target.value)]));
+  find("#ms-run").addEventListener("click", () => {
+    const useTargets = routeTargets.checked;
+    const speedProfile = useTargets && hasSpeedProfile();
+    const goal = find("#ms-time");
+    const fuelWeight = find("#ms-weight");
+    const objectiveSetting = objective.value === "Economy" && useTargets ? goal : objective.value === "Balanced" ? fuelWeight : null;
+    if (objectiveSetting && (!objectiveSetting.checkValidity() || (objectiveSetting === fuelWeight && fuelWeight.value === ""))) {
+      show("advanced");
+      objectiveSetting.required = objectiveSetting === fuelWeight;
+      objectiveSetting.reportValidity();
+      return;
+    }
+    const start = find("#ms-start-speed");
+    const advanceMessage = find("#ms-advanced-message");
+    advanceMessage.textContent = "";
+    if (start.value === "" || !start.checkValidity()) {
+      show("advanced");
+      advanceMessage.textContent = "Enter a nonnegative starting speed.";
+      return;
+    }
+    const weights = ["under", "over", "reference"].map((key) => find(`#ms-${key}-weight`));
+    if (speedProfile && weights.some((input) => input.validity.badInput || (input.value !== "" && !(input.valueAsNumber > 0)))) {
+      show("advanced");
+      advanceMessage.textContent = "Enter positive penalty weights or leave them unset.";
+      return;
+    }
+    const run = {
+      id: runs.length, route: routeFile(), objective: objective.value,
+      routeTargets: useTargets,
+      speedProfile,
+      goalMinutes: useTargets && objective.value === "Economy" && goal.value !== "" ? goal.valueAsNumber : null,
+      fuelWeight: fuelWeight.valueAsNumber, complete: false,
+      distanceStep: Number(step.value), placement: find("#ms-placement").value,
+      startSpeedMps: Number(start.value) / 3.6,
+      speedWeights: speedProfile ? weights.map((input) => input.value === "" ? null : input.valueAsNumber) : null
+    };
+    if (Math.ceil(routeLength / Number(step.value)) + points.length - 2 > 20000) {
+      show("advanced");
+      advanceMessage.textContent = "Use a larger distance step or a shorter route for this run.";
+      return;
+    }
+    runs.push(run);
+    savedDraft = JSON.stringify(run.route);
+    find("#ms-saved-runs").add(new Option(`${run.objective} · ${format(run.route.length_m / 1000)} km`, run.id));
+    find("#ms-run-picker").hidden = false;
+    find("#ms-previous").hidden = false;
+    showRun(run);
+    show("results");
+    setTimeout(() => {
+      run.complete = true;
+      if (selectedRun === run) showRun(run);
+    }, 1300);
+  });
+  all("[data-part]").forEach((button) => button.addEventListener("click", () => {
+    all("[data-part]").forEach((choice) => choice.setAttribute("aria-pressed", String(choice === button)));
+    all("[data-part-view]").forEach((panel) => { panel.hidden = panel.dataset.partView !== button.dataset.part; });
+    find(".bike-drawing").dataset.activePart = button.dataset.part;
+  }));
+  const profile = find("#ms-profile");
+  const profileInputs = all("[data-part-view] input");
+  const builtInValues = profileInputs.map((input) => input.value);
+  const profiles = new Map([[profile.value, builtInValues]]);
+  let creatingProfile = false;
+  function refreshProfile() {
+    const builtIn = profile.selectedIndex === 0 && !creatingProfile;
+    find("#ms-profile-edit").hidden = !creatingProfile;
+    find("#ms-builtin").hidden = !builtIn;
+    find("#ms-save").disabled = builtIn;
+    profileInputs.forEach((input) => { input.readOnly = builtIn; });
+  }
+  find("#ms-new").addEventListener("click", () => {
+    creatingProfile = true;
+    find("#ms-profile-status").textContent = "";
+    refreshProfile();
+    find("#ms-profile-name").value = "";
+    find("#ms-profile-name").focus();
+  });
+  find("#ms-save").addEventListener("click", () => {
+    const input = find("#ms-profile-name");
+    const name = creatingProfile ? input.value.trim() : profile.value;
+    if (creatingProfile) {
+      input.setCustomValidity(!name || profiles.has(name) ? "Enter a unique profile name." : "");
+      if (!input.reportValidity()) return;
+    }
+    if (profileInputs.some((field) => field.value === "" || !(field.valueAsNumber > 0))) {
+      find("#ms-profile-status").textContent = "Enter positive values for all profile fields.";
+      return;
+    }
+    profiles.set(name, profileInputs.map((field) => field.value));
+    if (creatingProfile) {
+      profile.add(new Option(name, name));
+      find("#ms-bike").add(new Option(name, name));
+    }
+    profile.value = name;
+    creatingProfile = false;
+    refreshProfile();
+    find("#ms-profile-status").textContent = "Changes saved";
+  });
+  find("#ms-profile-name").addEventListener("input", (event) => event.target.setCustomValidity(""));
+  profile.addEventListener("change", () => {
+    const values = profiles.get(profile.value);
+    profileInputs.forEach((input, index) => { input.value = values[index]; });
+    creatingProfile = false;
+    refreshProfile();
+    find("#ms-profile-status").textContent = "";
+  });
+  draw();
+})();
+</script>
+</body>
+</html>

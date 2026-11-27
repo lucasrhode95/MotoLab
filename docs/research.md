@@ -20,12 +20,17 @@ mass in running order. The manual defines the mass using filled operating
 fluids and at least 90% tank fill. Record that reference basis before adjusting
 for a user's fuel load. [Haojue owner's manual, specifications](https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAJOUE-CHOPPER-ROAD-150-v2.pdf)
 
-The available specifications support an initial vehicle profile. Source peak
-torque and its RPM, power RPM, sprocket data or documented final-drive ratio,
-and fuel-flow evidence before populating the model. Label drag area, effective
-rolling radius, and fuel-map assumptions as estimates wherever measurement
-evidence is missing. A published fuel-consumption figure needs its test
-conditions before it can serve as a calibration target.
+Haojue's Brazilian catalog provides two engine-curve anchors: about 8.29 kW
+at 8,000 RPM and 11.38 N·m at 6,000 RPM after SI conversion. It lists dry
+mass and a different tank capacity from the owner's manual. Confirm the
+model year and market before combining values, and preserve each source's
+mass basis. [Haojue catalog](https://haojuemotos.com.br/storage/catalogos/CONHECA-A-CHOPPER-ROAD-150.pdf)
+
+Use the documented final-drive ratio until sprocket counts are verified.
+Treat the torque curve between anchors, drag area, effective rolling radius,
+and fuel map as estimates where measurement evidence is missing. A published
+fuel-consumption figure needs its test conditions before it can serve as a
+calibration target.
 
 ## Research before implementation
 
@@ -36,6 +41,13 @@ multiple discretizations on a hilly route with a speed-bound change. Test
 launch and stop behavior in time, then compare candidate plans on equivalent
 distance and endpoint conditions. Document runtime and sensitivity before
 changing the default step or adopting dynamic programming.
+
+Start with a deterministic candidate search and use SciPy when its
+integration or interpolation tools help. IBM's CPLEX Community Edition is
+free and limits models to 1,000 variables and 1,000 constraints. Evaluate
+it only after a benchmark calls for a compatible optimization formulation.
+[SciPy integration](https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.solve_ivp.html) ·
+[IBM CPLEX editions](https://www.ibm.com/products/ilog-cplex-optimization-studio/pricing).
 
 ## Speed-penalty calibration
 
