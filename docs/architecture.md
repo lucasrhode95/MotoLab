@@ -510,6 +510,11 @@ disable **Run simulation**. **Use settings as draft** copies that snapshot
 into the editable draft. Confirm before replacing draft edits. Browsing runs
 preserves the draft. Keep the MVP focused on one run at a time.
 
+Use the full available workspace. On wide screens, keep controls and result
+summaries in narrower columns beside the charts. Give charts the remaining
+width and let them grow with the available height. Stack controls and charts
+on narrow screens and keep chart rows tall enough to read and edit.
+
 | Area | Planned capabilities |
 | --- | --- |
 | Vehicle profiles | Select the bundled Haojue or create, copy, and edit a local profile. Use **Save changes** to write the custom profile. Group fields by part with a schematic that highlights the group being edited. Show derived values, estimates, and sources. |
@@ -524,7 +529,7 @@ preserves the draft. Keep the MVP focused on one run at a time.
   (dashed minimum and maximum, solid average), altitude, temperature, and
   headwind. At startup show constant defaults across the full length.
   Explain the preferred band, cruising target, and travel-time goal in
-  expandable details under the charts.
+  expandable details next to the route controls.
 - Show one vertical dashed cursor at the same distance across every chart.
   Hide it when the pointer leaves the plots outside an active drag.
 - Left-click empty chart space to add a point. Left-click an existing point

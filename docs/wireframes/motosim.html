@@ -6,7 +6,16 @@
   <title>MotoSim interactive wireframe</title>
   <style>
     html { color-scheme: light dark; }
-    body { margin: 0 auto; max-width: 1120px; padding: 16px; background: light-dark(#f1f3f2, #111218); }
+    body { margin: 0; }
+    body > #motosim-wireframes {
+      display: flex;
+      flex-direction: column;
+      min-height: 100dvh;
+      border: 0;
+      border-radius: 0;
+    }
+    body > #motosim-wireframes > .screen { flex: 1 0 auto; }
+    body > #motosim-wireframes > .masthead { border-radius: 0; }
   </style>
 </head>
 <body>
@@ -56,33 +65,39 @@
       <input id="ms-import-file" type="file" accept=".json,application/json" hidden>
       <button type="button" data-download>Download route</button>
     </div></div>
-    <div class="fields">
-      <label>Route length (km)<input id="ms-length" type="number" min="1" step="0.1" value="10"></label>
-      <label>Motorcycle<select id="ms-bike"><option>Haojue Chopper Road 150</option></select></label>
-      <label>Objective<select id="ms-objective"><option>Economy</option><option>Performance</option><option>Balanced</option></select></label>
+    <div class="route-workspace">
+      <div class="route-controls">
+        <div class="fields">
+          <label>Route length (km)<input id="ms-length" type="number" min="1" step="0.1" value="10"></label>
+          <label>Motorcycle<select id="ms-bike"><option>Haojue Chopper Road 150</option></select></label>
+          <label>Objective<select id="ms-objective"><option>Economy</option><option>Performance</option><option>Balanced</option></select></label>
+        </div>
+        <p class="message" id="ms-route-message" aria-live="polite"></p>
+        <details class="speed-details" id="ms-speed-details"><summary>How speed rules work</summary>
+          <p>Set max above average and average above min. Brief dips below min or above max can be accepted. Larger or longer excursions cost more.</p>
+          <p>Average is the cruising target. The optimizer penalizes riding too far above or below it. A steady pace at the target has no tracking penalty.</p>
+          <p>Travel time is a goal. If a plan misses it, the result shows by how much.</p>
+        </details>
+      </div>
+      <div class="route-plots">
+        <div class="graph-tools" id="ms-graph-tools"><span>Click to add or edit a point. Drag to move it. Use ← and → to move a selected point by one step.</span><div class="actions"><button type="button" id="ms-add-profile" hidden>Add speed profile</button><button type="button" id="ms-add">Add point</button></div></div>
+        <div class="graph-stack" id="ms-graphs">
+          <div class="graph" data-group="speed"><div class="graph-label"><strong>Speed</strong><small>km/h</small></div><div class="plot"></div></div>
+          <div class="graph" data-group="elevation"><div class="graph-label"><strong>Altitude</strong><small>m</small></div><div class="plot"></div></div>
+          <div class="graph" data-group="temperature"><div class="graph-label"><strong>Temperature</strong><small>°C</small></div><div class="plot"></div></div>
+          <div class="graph" data-group="wind"><div class="graph-label"><strong>Headwind</strong><small>m/s</small></div><div class="plot"></div></div>
+          <div class="crosshair" hidden><output></output></div>
+          <span class="draft-point" hidden aria-hidden="true"></span>
+          <form class="point-popup" hidden>
+            <strong>Edit route point</strong>
+            <div class="popup-fields"></div>
+            <p class="message" id="ms-point-error" role="alert"></p>
+            <div class="actions"><button type="button" data-delete hidden>Delete point</button><button type="button" data-cancel>Cancel</button><button class="main" type="submit">Apply</button></div>
+          </form>
+        </div>
+        <div class="distance-axis" aria-hidden="true"></div>
+      </div>
     </div>
-    <p class="message" id="ms-route-message" aria-live="polite"></p>
-    <div class="graph-tools" id="ms-graph-tools"><span>Click to add or edit a point. Drag to move it. Use ← and → to move a selected point by one step.</span><div class="actions"><button type="button" id="ms-add-profile" hidden>Add speed profile</button><button type="button" id="ms-add">Add point</button></div></div>
-    <div class="graph-stack" id="ms-graphs">
-      <div class="graph" data-group="speed"><div class="graph-label"><strong>Speed</strong><small>km/h</small></div><div class="plot"></div></div>
-      <div class="graph" data-group="elevation"><div class="graph-label"><strong>Altitude</strong><small>m</small></div><div class="plot"></div></div>
-      <div class="graph" data-group="temperature"><div class="graph-label"><strong>Temperature</strong><small>°C</small></div><div class="plot"></div></div>
-      <div class="graph" data-group="wind"><div class="graph-label"><strong>Headwind</strong><small>m/s</small></div><div class="plot"></div></div>
-      <div class="crosshair" hidden><output></output></div>
-      <span class="draft-point" hidden aria-hidden="true"></span>
-      <form class="point-popup" hidden>
-        <strong>Edit route point</strong>
-        <div class="popup-fields"></div>
-        <p class="message" id="ms-point-error" role="alert"></p>
-        <div class="actions"><button type="button" data-delete hidden>Delete point</button><button type="button" data-cancel>Cancel</button><button class="main" type="submit">Apply</button></div>
-      </form>
-    </div>
-    <div class="distance-axis" aria-hidden="true"></div>
-    <details class="speed-details" id="ms-speed-details"><summary>How speed rules work</summary>
-      <p>Set max above average and average above min. Brief dips below min or above max can be accepted. Larger or longer excursions cost more.</p>
-      <p>Average is the cruising target. The optimizer penalizes riding too far above or below it. A steady pace at the target has no tracking penalty.</p>
-      <p>Travel time is a goal. If a plan misses it, the result shows by how much.</p>
-    </details>
     <dialog id="ms-confirm"><h3>Replace this route?</h3><p>The imported file will replace the draft route. Saved runs keep their original route.</p><div class="actions"><button type="button" data-keep>Keep editing</button><button type="button" class="main" data-replace>Replace route</button></div></dialog>
   </section>
   <section data-view="vehicle" class="screen" hidden>
@@ -152,22 +167,27 @@
     <div class="result-body" id="ms-empty">Run a simulation to see results here.</div>
     <div class="result-body" id="ms-pending" role="status" hidden><span class="spinner" aria-hidden="true"></span>Computing riding plan…</div>
     <div id="ms-complete" hidden>
-      <div class="result-top"><strong id="ms-result-title"></strong><span>Illustrative result</span></div>
-      <div class="metrics"><div><small>Estimated fuel</small><strong>0.24 L</strong></div><div><small>Travel time</small><strong>12 min 40 s</strong></div><div><small>Gear shifts</small><strong>5</strong></div></div>
-      <p id="ms-goal-result"></p>
-      <details class="speed-details" id="ms-speed-results"><summary>Speed tracking</summary>
-        <p>Below minimum: 3 s during launch. Above maximum: 0 s.</p>
-        <p>Mean absolute deviation from average: 2.4 km/h.</p>
-      </details>
-      <div class="result-chart"><strong>Speed <small>km/h</small></strong><svg viewBox="0 0 500 80" preserveAspectRatio="none" role="img" aria-label="Illustrative speed rises from zero before varying along the route"><path d="M0 75L60 45 123 23 200 22 271 36 336 19 410 24 500 21"/></svg></div>
-      <div class="result-chart"><strong>Gear</strong><svg viewBox="0 0 500 80" preserveAspectRatio="none" role="img" aria-label="Illustrative gear schedule with five shifts"><path d="M0 70H23V55H55V43H98V30H168V16H275V30H500"/></svg></div>
-      <div class="result-axis"><span>0 km</span><span id="ms-result-distance"></span></div>
+      <div class="result-summary">
+        <div class="result-top"><strong id="ms-result-title"></strong><span>Illustrative result</span></div>
+        <div class="metrics"><div><small>Estimated fuel</small><strong>0.24 L</strong></div><div><small>Travel time</small><strong>12 min 40 s</strong></div><div><small>Gear shifts</small><strong>5</strong></div></div>
+        <p id="ms-goal-result"></p>
+        <details class="speed-details" id="ms-speed-results"><summary>Speed tracking</summary>
+          <p>Below minimum: 3 s during launch. Above maximum: 0 s.</p>
+          <p>Mean absolute deviation from average: 2.4 km/h.</p>
+        </details>
+      </div>
+      <div class="result-plots">
+        <div class="result-chart"><strong>Speed <small>km/h</small></strong><svg viewBox="0 0 500 80" preserveAspectRatio="none" role="img" aria-label="Illustrative speed rises from zero before varying along the route"><path d="M0 75L60 45 123 23 200 22 271 36 336 19 410 24 500 21"/></svg></div>
+        <div class="result-chart"><strong>Gear</strong><svg viewBox="0 0 500 80" preserveAspectRatio="none" role="img" aria-label="Illustrative gear schedule with five shifts"><path d="M0 70H23V55H55V43H98V30H168V16H275V30H500"/></svg></div>
+        <div class="result-axis"><span>0 km</span><span id="ms-result-distance"></span></div>
+      </div>
     </div>
   </section>
 </div>
 <style>
   #motosim-wireframes{color-scheme:light dark;--surface:light-dark(#fafaf8,#181a20);--panel:light-dark(#fff,#20232a);--text:light-dark(#202323,#eceff1);--muted:light-dark(#565d60,#b7c0c8);--line:light-dark(#cfd6d7,#49505b);--accent:light-dark(#0e6257,#80d7bb);--on-accent:light-dark(#fff,#0d2b25);--wash:light-dark(#e8f4ef,#273b37);background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:12px;font:14px/1.4 system-ui,sans-serif}
   #motosim-wireframes *{box-sizing:border-box}
+  #motosim-wireframes{--page-gutter:clamp(12px,2.2vw,36px);--workspace-gap:clamp(13px,1.7vw,28px);--axis-gutter:clamp(83px,10vw,116px);--route-plot-min:clamp(72px,9vw,110px);--result-plot-min:clamp(100px,15vw,160px);--result-gutter:78px}
   #motosim-wireframes [hidden]{display:none!important}
   #motosim-wireframes h2,#motosim-wireframes h3,#motosim-wireframes p,#motosim-wireframes figure{margin:0}
   #motosim-wireframes h2{font-size:24px;font-weight:650;letter-spacing:-.025em}
@@ -178,7 +198,7 @@
   #motosim-wireframes button:disabled{opacity:.55;cursor:default}
   #motosim-wireframes button.main{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:650}
   #motosim-wireframes .masthead,#motosim-wireframes .heading,#motosim-wireframes .graph-tools,#motosim-wireframes .result-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-  #motosim-wireframes .masthead{background:var(--panel);border-bottom:1px solid var(--line);padding:12px 18px;border-radius:12px 12px 0 0;justify-content:flex-start;gap:24px}
+  #motosim-wireframes .masthead{background:var(--panel);border-bottom:1px solid var(--line);padding:12px var(--page-gutter);border-radius:12px 12px 0 0;justify-content:flex-start;gap:clamp(9px,1.8vw,24px)}
   #motosim-wireframes .masthead strong{font-size:19px;letter-spacing:-.03em}
   #motosim-wireframes #ms-run{margin-left:auto}
   #motosim-wireframes nav,#motosim-wireframes .actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
@@ -187,18 +207,21 @@
   #motosim-wireframes nav .results-tab{background:var(--wash);color:var(--accent);font-weight:650}
   #motosim-wireframes nav .results-tab[aria-current]{background:var(--accent);color:var(--on-accent)}
   #motosim-wireframes .chart-icon{width:13px;height:13px;flex:none;background:linear-gradient(currentColor,currentColor) left bottom/3px 42% no-repeat,linear-gradient(currentColor,currentColor) center bottom/3px 70% no-repeat,linear-gradient(currentColor,currentColor) right bottom/3px 100% no-repeat}
-  #motosim-wireframes .screen{padding:17px 18px;display:grid;gap:13px}
-  #motosim-wireframes .fields{display:grid;grid-template-columns:minmax(95px,1fr) minmax(190px,2fr) minmax(112px,1.3fr) minmax(110px,1.2fr);align-items:end;gap:10px}
+  #motosim-wireframes .screen{padding:17px var(--page-gutter);display:flex;flex-direction:column;gap:13px;min-width:0}
+  #motosim-wireframes .fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.65fr) minmax(0,1fr);align-items:end;gap:10px}
   #motosim-wireframes label{display:grid;gap:4px;font-weight:550}
   #motosim-wireframes .fields>label,#motosim-wireframes .vehicle-form label{min-width:0}
   #motosim-wireframes .fields label>*,#motosim-wireframes .vehicle-form label>*{min-width:0;width:100%}
   #motosim-wireframes small,#motosim-wireframes .graph-tools span,#motosim-wireframes .message,#motosim-wireframes .result-top span{font-size:12px;color:var(--muted)}
   #motosim-wireframes .message:empty{display:none}
-  #motosim-wireframes .graph-stack{--gutter:105px;position:relative;display:grid;gap:5px}
-  #motosim-wireframes .graph{display:grid;grid-template-columns:var(--gutter) minmax(0,1fr);min-height:72px;align-items:stretch}
+  #motosim-wireframes .route-workspace,#motosim-wireframes #ms-complete{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr;gap:var(--workspace-gap);flex:1}
+  #motosim-wireframes .route-controls,#motosim-wireframes .result-summary{display:grid;align-content:start;gap:12px;min-width:0}
+  #motosim-wireframes .route-plots,#motosim-wireframes .result-plots{display:flex;flex-direction:column;gap:6px;min-width:0}
+  #motosim-wireframes .graph-stack{position:relative;display:grid;grid-auto-rows:minmax(var(--route-plot-min),1fr);gap:5px;flex:1}
+  #motosim-wireframes .graph{display:grid;grid-template-columns:var(--axis-gutter) minmax(0,1fr);min-height:var(--route-plot-min);align-items:stretch}
   #motosim-wireframes .graph-label{display:grid;align-content:center;gap:2px}
-  #motosim-wireframes .plot{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:4px;touch-action:none;cursor:crosshair;height:72px}
-  #motosim-wireframes .plot svg{display:block;width:100%;height:100%;pointer-events:none}
+  #motosim-wireframes .plot{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:4px;touch-action:none;cursor:crosshair}
+  #motosim-wireframes .plot svg{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
   #motosim-wireframes .plot .grid{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
   #motosim-wireframes .plot .series{stroke:var(--accent);stroke-width:1.8;fill:none;vector-effect:non-scaling-stroke}
   #motosim-wireframes .plot .minimum,#motosim-wireframes .plot .maximum{stroke-dasharray:5 3}
@@ -209,7 +232,7 @@
   #motosim-wireframes .crosshair{position:absolute;inset:0 auto 0 0;border-left:1px dashed var(--accent);pointer-events:none;z-index:3}
   #motosim-wireframes .crosshair output{position:absolute;top:0;transform:translate(-50%,-50%);padding:1px 5px;background:var(--wash);white-space:nowrap;font-size:11px}
   #motosim-wireframes .draft-point{position:absolute;width:9px;height:9px;border:2px solid var(--accent);border-radius:50%;background:var(--panel);transform:translate(-50%,-50%);pointer-events:none;z-index:3}
-  #motosim-wireframes .distance-axis{display:flex;justify-content:space-between;margin-left:105px;font-size:12px;color:var(--muted)}
+  #motosim-wireframes .distance-axis{display:flex;justify-content:space-between;margin-inline-start:var(--axis-gutter);font-size:12px;color:var(--muted)}
   #motosim-wireframes .point-popup{position:absolute;z-index:4;width:min(246px,100%);padding:11px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px #0002}
   #motosim-wireframes .popup-fields{display:grid;gap:6px;margin:7px 0}
   #motosim-wireframes .popup-fields label{display:grid;grid-template-columns:1fr 90px;align-items:center;font-size:12px}
@@ -228,17 +251,20 @@
   #motosim-wireframes .step input[type=number]{width:76px}
   #motosim-wireframes dialog{max-width:min(360px,95%);padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text)}
   #motosim-wireframes dialog p{margin:8px 0 12px}
-  #motosim-wireframes .vehicle-layout{display:grid;grid-template-columns:1.3fr 1fr;gap:18px}
+  #motosim-wireframes .vehicle-layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(19rem,42%,36rem);gap:var(--workspace-gap);flex:1}
+  #motosim-wireframes [data-view=vehicle] .fields{grid-template-columns:minmax(0,24rem) auto;justify-content:start}
   #motosim-wireframes .bike-drawing,#motosim-wireframes .vehicle-form,#motosim-wireframes .result-body{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}
-  #motosim-wireframes .bike-drawing .motorcycle{display:block;width:100%;height:auto}
+  #motosim-wireframes .bike-drawing{display:grid;align-content:center;justify-items:center;gap:14px}
+  #motosim-wireframes .bike-drawing .motorcycle{display:block;width:100%;height:auto;max-height:540px;object-fit:contain}
   #motosim-wireframes .vehicle-form>div{display:grid;gap:8px}
   #motosim-wireframes .peak-spec{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr) minmax(0,1fr);gap:7px}
   #motosim-wireframes .peak-spec input,#motosim-wireframes .peak-spec select{padding-inline:7px}
   #motosim-wireframes #ms-profile-edit{margin-top:13px}
-  #motosim-wireframes .result-body{min-height:125px;display:flex;align-items:center;justify-content:center;gap:10px}
-  #motosim-wireframes .project-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:14px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
+  #motosim-wireframes .result-body{flex:1;min-height:125px;display:flex;align-items:center;justify-content:center;gap:10px}
+  #motosim-wireframes .project-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:14px var(--page-gutter);background:var(--panel);border-bottom:1px solid var(--line)}
   #motosim-wireframes .project-bar h2{font-size:19px}
   #motosim-wireframes .project-list,#motosim-wireframes #ms-run-list{list-style:none;padding:0;margin:0;display:grid;gap:7px}
+  #motosim-wireframes .project-list{grid-template-columns:repeat(auto-fill,minmax(min(100%,23rem),1fr))}
   #motosim-wireframes .project-list a{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);text-decoration:none}
   #motosim-wireframes .project-list a:hover{border-color:var(--accent)}
   #motosim-wireframes .run-picker{position:relative}
@@ -253,15 +279,29 @@
   #motosim-wireframes .spinner{width:20px;height:20px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:ms-spin .8s linear infinite}
   @keyframes ms-spin{to{transform:rotate(360deg)}}
   @media(prefers-reduced-motion:reduce){#motosim-wireframes .spinner{animation:none}}
-  #motosim-wireframes .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+  #motosim-wireframes .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
   #motosim-wireframes .metrics>div{display:grid;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:8px}
   #motosim-wireframes .metrics strong{font-size:16px}
-  #motosim-wireframes .result-chart{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:center;margin:6px 0}
-  #motosim-wireframes .result-chart svg{width:100%;height:65px;background:var(--panel);border:1px solid var(--line)}
+  #motosim-wireframes .result-chart{display:grid;grid-template-columns:var(--result-gutter) minmax(0,1fr);align-items:center;position:relative;flex:1;min-height:var(--result-plot-min)}
+  #motosim-wireframes .result-chart svg{position:absolute;inset:0 0 0 var(--result-gutter);width:calc(100% - var(--result-gutter));height:100%;background:var(--panel);border:1px solid var(--line)}
   #motosim-wireframes .result-chart path{stroke:var(--accent);stroke-width:2;fill:none;vector-effect:non-scaling-stroke}
-  #motosim-wireframes .result-axis{display:flex;justify-content:space-between;margin:0 0 13px 78px;color:var(--muted)}
-  @media(max-width:640px){#motosim-wireframes .fields{grid-template-columns:repeat(2,minmax(0,1fr))}#motosim-wireframes .vehicle-layout,#motosim-wireframes .advanced-form{grid-template-columns:1fr}#motosim-wireframes .masthead{display:grid;grid-template-columns:1fr auto}#motosim-wireframes #ms-projects{grid-column:1;grid-row:2;justify-self:start}#motosim-wireframes .masthead nav{grid-column:1 / -1;grid-row:3}#motosim-wireframes #ms-run{grid-column:2;grid-row:1}}
-  @media(max-width:410px){#motosim-wireframes .screen,#motosim-wireframes .masthead{padding:12px;gap:9px}#motosim-wireframes .graph-stack{--gutter:83px}#motosim-wireframes .distance-axis{margin-left:83px}#motosim-wireframes .graph-label{font-size:12px}#motosim-wireframes .graph-tools{font-size:12px}}
+  #motosim-wireframes .result-axis{display:flex;justify-content:space-between;margin-inline-start:var(--result-gutter);color:var(--muted)}
+  @media(min-width:960px){
+    #motosim-wireframes .route-workspace,#motosim-wireframes #ms-complete{grid-template-columns:clamp(13rem,22%,20rem) minmax(0,1fr);grid-template-rows:auto}
+    #motosim-wireframes .route-controls .fields,#motosim-wireframes .metrics{grid-template-columns:1fr}
+    #motosim-wireframes .advanced-form{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr)}
+    #motosim-wireframes .advanced-form .tuning{grid-column:auto}
+    #motosim-wireframes .advanced-form input:not([type=checkbox]),#motosim-wireframes .advanced-form select{max-width:24rem}
+  }
+  @media(max-width:640px){
+    #motosim-wireframes .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+    #motosim-wireframes .vehicle-layout,#motosim-wireframes .advanced-form{grid-template-columns:minmax(0,1fr)}
+    #motosim-wireframes .masthead{display:grid;grid-template-columns:auto minmax(min-content,1fr) auto}
+    #motosim-wireframes #ms-projects{grid-column:2;grid-row:1;justify-self:start;padding-inline:7px}
+    #motosim-wireframes .masthead nav{grid-column:1 / -1;grid-row:2}
+    #motosim-wireframes #ms-run{grid-column:3;grid-row:1}
+  }
+  @media(max-width:410px){#motosim-wireframes .screen,#motosim-wireframes .masthead{padding:12px;gap:9px}#motosim-wireframes .graph-label,#motosim-wireframes .graph-tools{font-size:12px}#motosim-wireframes #ms-run{padding-inline:7px;font-size:13px}}
 </style>
 <script>
 (() => {
