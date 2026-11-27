@@ -218,7 +218,7 @@ allow each graph to add further values at an existing distance.
 | --- | --- |
 | Elevation, temperature, humidity, longitudinal wind | Linear interpolation between resolved values |
 | Explicit pressure | Linear if a valid series is supplied. Otherwise use the atmosphere model where pressure is absent, following a documented normalization rule |
-| Minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. Minimum and maximum are scenario bounds. Average is a reference and may be used in a later objective term. Validate nonnegative values and min ≤ average ≤ max where all are provided. |
+| Minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. Maximum is a hard cap, minimum is a cruising floor with limited exceptions, and average is a reference. Validate `0 ≤ min < average < max` wherever all three are defined. |
 | Surface | Piecewise constant. Supply as an optional field when the model supports it. |
 | Elevation-derived grade | Use the current elevation segment and the terminal segment at the endpoint. Expose any percent-grade convention explicitly |
 | Coordinates, curvature, other geometry | Optional when relevant. Establish semantics alongside geographic ingestion |
@@ -243,7 +243,7 @@ Exact field names and default values should be checked with the first schema.
     "elevation_m": 930,
     "temperature_k": 298.15,
     "headwind_mps": 0,
-    "min_speed_mps": 0,
+    "min_speed_mps": 1.6666666667,
     "reference_speed_mps": 15,
     "max_speed_mps": 25
   },
@@ -267,6 +267,28 @@ Choose the importer API later based on geometry, elevation quality, conditions
 coverage, licensing, and limits. Handle bridges, tunnels, elevation noise, and
 bad gradients during preprocessing. Imported routes are also simulated offline.
 
+### Speed constraints and transitions
+
+Apply the route maximum as a hard constraint for Economy, Performance, and
+Balanced. Forward replay must verify it throughout each segment, including
+transitions to a lower cap. If the route cap is high, achievable speed follows
+from modeled power, gearing, RPM limits, grade, and road loads.
+
+The route minimum represents a practical cruising pace. It discourages
+unrealistically slow travel and accounts for difficulty balancing at very low
+speeds. Use 6 km/h as an editable example floor for a new synthetic route.
+Users can set it higher where the scenario calls for a higher cruising pace.
+
+Starting speed is configurable and defaults to 0 km/h. Allow a bounded launch
+phase below the minimum until the bike reaches the cruising floor. Report an
+infeasible launch if the bike cannot reach the floor within that phase.
+After launch, deduct time below the local floor from a run-wide grace budget.
+Propose 5 seconds by default with a 0–30 second range. Apply the maximum
+during both exceptions. A rolling finish must meet the minimum of the final traversed
+segment so the optimizer cannot use the grace budget to end at a crawl.
+Report the launch and any below-minimum periods in the saved result. Choose
+the launch bound and verify the grace default with benchmark routes.
+
 ## Batch simulation
 
 A run applies the route's declared conditions and vehicle constraints. Only
@@ -286,10 +308,15 @@ telemetry. Handle events such as changes in route segment, shift and clutch
 transitions, stops, stall, target speed, destination, and time limits. Define
 behavior when a target cannot be reached. Use time-domain integration for
 launches, stops, and other events. The editable distance step controls the
-spatial planning grid. Retain the route endpoints and authored breakpoints
-that affect model inputs. Keep integration tolerances and chart sampling
-independent. Use forward integration to verify the selected plan and test
-convergence against finer time steps and spatial grids.
+spatial planning grid. Keep the authored positions in the route file. The
+engine aligns interior positions to the nearest, previous, or next grid
+station according to the run setting. Keep both endpoints exact even when
+the last interval is short. Default to nearest and break ties toward the next
+station. Preserve distinct chart fields at a shared station and report
+conflicting values for the same field so the user can adjust the route or
+resolution. Validate the effective route after alignment. Keep integration
+tolerances and chart sampling independent. Verify selected plans with forward
+integration and test convergence against finer time steps and spatial grids.
 
 Validate step size in the UI and backend. Benchmark the provisional range of
 5–250 m, default 25 m, and a maximum of 20,000 planning intervals including
@@ -324,7 +351,7 @@ applicable.
 
 An optimization request specifies the motorcycle and route, payload and
 environment, initial state, applicable constraints, and one of three objectives.
-Objective settings express trade-offs such as the economy travel-time limit or
+Objective settings express trade-offs such as the economy travel-time goal or
 the relative costs used for a balanced run. The optimizer selects the riding
 strategy within those constraints.
 
@@ -335,7 +362,7 @@ physics constrains the feasible combinations.
 
 | Objective | Formulation |
 | --- | --- |
-| Economy | Minimize total fuel while completing the route within a travel-time limit or equivalent performance constraint |
+| Economy | Prefer plans that meet the travel-time goal and minimize fuel among them. If every feasible candidate misses the goal, minimize lateness and use fuel as a tie-breaker. Report the time difference. |
 | Performance | Minimize travel time subject to physical and applicable operational constraints |
 | Balanced | Combine normalized costs for fuel, time, comfort, gear changes, and traffic-flow deviations as applicable |
 
@@ -363,49 +390,53 @@ fuel–time solutions so users can quantify the marginal fuel cost of saving tim
 
 ## Frontend and analysis
 
-Build the first workflow around three screens. The UI submits a batch request
-and reads persisted run status and results. Keep numerical controls in a
-collapsed Advanced section.
+The UI submits a batch request and reads persisted run status and results.
+The header contains MotoSim, the Route, Vehicles, and Advanced tabs, and the
+right-aligned **Run simulation** action on every screen. Results open at a
+run-specific URL after submission or from the list of previous runs.
 
 | Area | Planned capabilities |
 | --- | --- |
-| Vehicle profiles | Select the bundled Haojue or create, copy, and edit a local profile. Group fields by part with an optional simple motorcycle schematic that highlights the group being edited. Show derived values, estimates, and sources. |
+| Vehicle profiles | Select the bundled Haojue or create, copy, and edit a local profile. Use **Save changes** to write the custom profile. Group fields by part with a schematic that highlights the group being edited. Show derived values, estimates, and sources. |
 | Static route | Set total distance, motorcycle, payload and fuel assumptions, initial state, and objective. Show applicable objective settings and editable route charts. Import and download route JSON. |
-| Results | Open the new run after submission, show status automatically, then render the persisted speed, gear and shifts, available commands, fuel and travel time, and feasibility. Reopen previous runs and download the route associated with that run. |
+| Advanced | Set the distance step, engine point placement, starting speed, and minimum-speed grace. |
+| Results | Open the new run after submission and show its status. Render the persisted speed, gear and shifts, available commands, fuel and travel time, time-goal outcome, and feasibility. Reopen previous runs and download the route associated with that run. |
 
 ### Static route editor
 
 - Stack graphs with a shared horizontal distance axis from zero to the route
   length. Give each graph its own vertical scale and units. Start with speed
-  (minimum, average and maximum), altitude, temperature, and headwind. At
-  startup show constant defaults across the full length.
+  (dashed minimum and maximum, solid average), altitude, temperature, and
+  headwind. At startup show constant defaults across the full length.
+  Explain the hard cap, minimum-speed exceptions, and travel-time goal in
+  expandable details under the charts.
 - Show one vertical dashed cursor at the same distance across every chart.
   Hide it when the pointer leaves the plots outside an active drag.
-- On right-button down, begin a temporary point in the active graph and
-  capture the pointer. Drag within the plot to position it. Crossing either
-  horizontal boundary snaps the draft to that route endpoint. On release,
-  open a small nearby editor with one input per vertical series in that
-  graph. Apply the validated values or cancel the draft. Merge values at
-  an existing distance without changing the other graphs.
-- Use left drag to move an existing point, with validation against the route
-  bounds and neighboring values. Keep endpoints anchored. Provide an
-  explicit add or edit action for touch and keyboard users.
+- Left-click empty chart space to add a point. Left-click an existing point
+  to select it and open the nearby menu with one input per series and a
+  delete action. Apply the validated values or cancel. Merge values at a
+  shared distance without changing other charts.
+- Hold and drag an existing point to move it. Clamp movement to the route
+  and keep endpoint points anchored. Left and right arrow keys nudge the
+  selected point by the configured distance step. Keep authored positions
+  at their entered precision. Provide an explicit add or edit action for
+  touch and keyboard users.
 - When the total distance changes, redraw the shared axis. Keep interior
   samples at their entered distances and move the terminal endpoint with
   the total length. If shortening would discard custom samples, preserve
   the draft and ask the user to resolve the conflict.
-- Put the distance step in Advanced as a linked slider and numeric field.
-  Validate range and workload before submission. Show the actual distance
-  step in the saved run.
+- In Advanced, link the distance slider and numeric field. Validate range
+  and workload before submission. Persist the applied step, placement
+  setting, and effective route with the saved run.
 - Accept the same versioned JSON that either screen downloads. Validate an
   import before replacing the draft and ask for confirmation when it would
   overwrite edits. Warn on in-app navigation away from dirty edits and use
   the browser's native unsaved-changes warning for reload or close where
   supported. A successful run saves its own immutable route snapshot.
-- Use a play icon before the **Run simulation** label. After the input file
-  is accepted, navigate to the run's results page. Poll its stored status
-  and show indeterminate progress while work is queued or running. Use a
-  percent only if the engine can report a reliable measure with little
+- Use a play icon before the **Run simulation** label in the header. After
+  accepting the input file, navigate to the run's results page. Poll its
+  stored status and show indeterminate progress while work is queued or
+  running. Use a percent only if the engine can report a reliable measure with little
   complexity. Display completed, infeasible, failed, and interrupted states.
 
 Show synchronized time or distance charts for the available results. Later
@@ -439,7 +470,7 @@ following files.
 | `route.json` | Immutable copy of the accepted route, for round-trip import and download |
 | `request.json` | Run ID, resolved vehicle snapshot, scenario inputs, objective, numerical settings, and model and schema versions |
 | `status.json` | Queued, running, completed, infeasible, failed, or interrupted, with any diagnostic message |
-| `result.json` | Self-contained completed or infeasible result with route, resolved request, versions, feasibility and diagnostics, and available plan, control sequence, fuel, time, and sampled series |
+| `result.json` | Self-contained completed or infeasible result with authored and effective routes, resolved request, versions, feasibility, time-goal outcome and speed exceptions, and available plan, commands, fuel, time, and sampled series |
 
 Persist the route and request before acknowledging submission. A local batch
 worker reads them and writes result and status files. Write through a temporary

@@ -36,7 +36,8 @@ See the [architecture](architecture.md) for contracts and the
   routes. Use cumulative road-path distance and a shared lookup contract.
   Tests cover a minimum length of 1 km in the Static editor, uneven points,
   per-field defaults and overrides, linear environment and stepwise speed
-  data, speed bound ordering, endpoints, missing data, and invalid geometry.
+  data, strict `max > average > min` validation, endpoints, missing data,
+  and invalid geometry.
   Produce flat, uphill, downhill, and multi-hill routes with different
   altitudes and weather, including routes that return to their starting altitude.
 - [ ] **DOM-03** Build the first bundled vehicle profile for the Haojue
@@ -79,16 +80,18 @@ See the [architecture](architecture.md) for contracts and the
   stationary. Derive basic acceleration times and achievable speed. Replay
   identical controls for the same version and inputs within stated tolerances.
 - [ ] **SIM-03** Validate the time integrator and spatial distance step.
-  Preserve the final distance and authored breakpoints. Benchmark runtime
-  and convergence on flat and hilly routes, including starts, stops, speed
-  transitions, shifts, and fuel and energy accounting. Coordinate UI and
+  Preserve authored points, align the engine's copy to the chosen grid
+  station, and keep both endpoints exact. Test tie-breaking and collisions.
+  Benchmark runtime and convergence on flat and hilly routes, including starts,
+  stops, speed transitions, shifts, and fuel and energy accounting. Coordinate UI and
   backend bounds for spatial step and total work. Document tolerances and
   unsupported operating regimes.
 - [ ] **SIM-04** Create one file-backed run directory per submission. Depends
   on SIM-02. Save the canonical route, resolved request, status and a
-  self-contained JSON result with commands, versions and assumptions. Write
-  status and results atomically. Verify completed runs reopen after restart,
-  unfinished runs have an interrupted state, and replay needs only saved inputs.
+  self-contained JSON result with the effective route, speed exceptions,
+  commands, versions and assumptions. Write status and results atomically.
+  Verify completed runs reopen after restart, unfinished runs have an
+  interrupted state, and replay needs only saved inputs.
 
 ## 4. Static workflow
 
@@ -100,23 +103,26 @@ See the [architecture](architecture.md) for contracts and the
   that the UI and a Python caller invoke the same engine.
 - [ ] **UI-02** Build the Static route editor and vehicle profile screen.
   Depends on DOM-01, DOM-02, and DOM-03. Show aligned graphs with constant
-  defaults and a shared dashed cursor. Test right-button creation and drag,
-  endpoint snapping, per-graph input popup, left drag, and a keyboard/touch
-  alternative. Include total length validation and a paired slider and
-  numeric input for the bounded distance step. Support built-in profiles and
-  local profile creation and editing. Prototype a motorcycle schematic as a
-  field-group navigator.
+  defaults and a shared dashed cursor. Use dashed min and max speed and solid
+  average. Test left-click creation and edit/delete, drag, fixed endpoints,
+  arrow-key nudging by one step, and a touch and keyboard alternative. Include
+  total length validation. Support built-in and custom profiles with an
+  explicit Save changes action and a schematic to navigate field groups.
 - [ ] **UI-03** Implement route JSON import and download in the editor and
   route download on results. Reject invalid imports without losing the draft,
   prompt before overwriting or leaving unsaved edits, and test preserved
   endpoints and units across download and import. Use the browser's native
   reload or close warning where supported.
-- [ ] **UI-04** Add the play-icon Run simulation action and results page.
-  Depends on UI-01 and SIM-04. Go to the run after submission. Poll the stored
-  status and show an indeterminate indicator, then render persisted results
-  and charts. Reopen a saved run after restart without computing it again.
+- [ ] **UI-04** Add Run simulation to the persistent header and give each
+  result its own URL. Depends on UI-01 and SIM-04. Go to the run after
+  submission. Poll the stored status, show an indeterminate indicator, then
+  render persisted results and charts. Reopen a saved run after restart without recomputing.
   Report infeasible, failed and interrupted runs. Require a simple reliable
   progress measure before adding percentages.
+- [ ] **UI-05** Add the Advanced tab with bounded step slider and numeric input,
+  engine point placement, initial speed, and minimum-speed grace. Explain speed
+  constraints and time goals in the route details. Verify edits remain at
+  authored precision until the engine normalizes them.
 
 ## 5. Controller benchmarks and operating maps
 
@@ -141,9 +147,12 @@ See the [architecture](architecture.md) for contracts and the
 
 - [ ] **OPT-01** Define the optimization request and result contracts. Accept
   an economy, performance, or balanced objective, its settings, and the
-  scenario constraints. Define normalization rules for balanced objectives.
-  Store the request for reproducibility. Test known objectives, feasible
-  baselines, and infeasible bounds. Depends on SIM-04.
+  scenario constraints. Define normalization rules for balanced objectives
+  and late-but-feasible economy results. Verify hard max enforcement across
+  objectives, a bounded launch from the configured start speed, cumulative
+  minimum-speed grace only after launch, and a rolling finish at or above the
+  final segment's floor. Validate the launch bound and grace default against
+  representative routes. Store the request for reproducibility. Depends on SIM-04.
 - [ ] **OPT-02** Generate riding plans from the selected objective. Start with
   steady-state speed and gear, shift points, and candidate controller
   parameters. Build a minimal forward-verified search for each objective,
