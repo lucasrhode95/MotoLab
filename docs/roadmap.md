@@ -119,10 +119,11 @@ See the [architecture](architecture.md) for contracts and the
   render persisted results and charts. Reopen a saved run after restart without recomputing.
   Report infeasible, failed and interrupted runs. Require a simple reliable
   progress measure before adding percentages.
-- [ ] **UI-05** Add the Advanced tab with bounded step slider and numeric input,
-  engine point placement, initial speed, and minimum-speed grace. Explain speed
-  constraints and time goals in the route details. Verify edits remain at
-  authored precision until the engine normalizes them.
+- [ ] **UI-05** Add Simulation (advanced) with a bounded step slider and
+  numeric input, engine point placement, initial state, objective settings,
+  and three separate speed-penalty weights. Explain the speed band, cruising
+  target, and time goal in the route details. Verify edits remain at authored
+  precision until the engine normalizes them.
 
 ## 5. Controller benchmarks and operating maps
 
@@ -147,12 +148,13 @@ See the [architecture](architecture.md) for contracts and the
 
 - [ ] **OPT-01** Define the optimization request and result contracts. Accept
   an economy, performance, or balanced objective, its settings, and the
-  scenario constraints. Define normalization rules for balanced objectives
-  and late-but-feasible economy results. Verify hard max enforcement across
-  objectives, a bounded launch from the configured start speed, cumulative
-  minimum-speed grace only after launch, and a rolling finish at or above the
-  final segment's floor. Validate the launch bound and grace default against
-  representative routes. Store the request for reproducibility. Depends on SIM-04.
+  scenario constraints. Define the normalization of speed, fuel, and time
+  costs and score late-but-feasible economy results. Verify separate
+  penalties above and below the speed band, tracking on both sides of the
+  average, and accumulation by severity and time across all objectives.
+  Cover feasible launch and speed-band transitions and a rolling finish at
+  or above the final segment's minimum. Store effective weights and resolved
+  settings for reproducibility. Depends on SIM-04.
 - [ ] **OPT-02** Generate riding plans from the selected objective. Start with
   steady-state speed and gear, shift points, and candidate controller
   parameters. Build a minimal forward-verified search for each objective,
@@ -200,6 +202,13 @@ See the [architecture](architecture.md) for contracts and the
   eco-driving, pulse and glide, shift optimization, dynamic programming, and
   route control. Work alongside DOM-03 and ENG-01. Document reference
   conditions, which equations or estimates each source supports, and gaps.
+- [ ] **RES-03** Calibrate speed-penalty shapes, scales, and defaults using
+  [published methods](research.md#speed-penalty-calibration), weight sweeps,
+  scenario tests, and user feedback on saved riding plans. Compare a steady
+  average-speed baseline, launch and changing bands, and candidates that
+  linger outside the band. Log fuel, time, reference error, and time and
+  magnitude on each side of the band. Keep the tuned presets versioned and
+  repeat the benchmarks when feedback suggests changes.
 - [ ] **CAL-01** Improve parameter provenance and design safe, repeatable
   observation workflows. Investigate community data, physical measurements,
   controlled coastdown, GPS, RPM versus speed, and fuel observations. Define

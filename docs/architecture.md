@@ -218,7 +218,7 @@ allow each graph to add further values at an existing distance.
 | --- | --- |
 | Elevation, temperature, humidity, longitudinal wind | Linear interpolation between resolved values |
 | Explicit pressure | Linear if a valid series is supplied. Otherwise use the atmosphere model where pressure is absent, following a documented normalization rule |
-| Minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. Maximum is a hard cap, minimum is a cruising floor with limited exceptions, and average is a reference. Validate `0 ≤ min < average < max` wherever all three are defined. |
+| Minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. Minimum and maximum define a preferred speed band. Average is the cruising target. Validate `0 ≤ min < average < max` wherever all three are defined. |
 | Surface | Piecewise constant. Supply as an optional field when the model supports it. |
 | Elevation-derived grade | Use the current elevation segment and the terminal segment at the endpoint. Expose any percent-grade convention explicitly |
 | Coordinates, curvature, other geometry | Optional when relevant. Establish semantics alongside geographic ingestion |
@@ -267,27 +267,43 @@ Choose the importer API later based on geometry, elevation quality, conditions
 coverage, licensing, and limits. Handle bridges, tunnels, elevation noise, and
 bad gradients during preprocessing. Imported routes are also simulated offline.
 
-### Speed constraints and transitions
+### Speed penalties and transitions
 
-Apply the route maximum as a hard constraint for Economy, Performance, and
-Balanced. Forward replay must verify it throughout each segment, including
-transitions to a lower cap. If the route cap is high, achievable speed follows
-from modeled power, gearing, RPM limits, grade, and road loads.
+Apply separate finite penalties below the route minimum and above the route
+maximum in all three objectives. Increase cost with the magnitude and duration
+of the excursion. Brief departures, such as a launch from the configurable
+starting speed of 0 km/h or a transition to a different speed band, can be
+feasible. Tune the penalties to discourage lingering below the band to save fuel
+or above it to save time. Achievable speed follows from modeled power, gearing,
+RPM limits, grade, and road loads.
 
-The route minimum represents a practical cruising pace. It discourages
-unrealistically slow travel and accounts for difficulty balancing at very low
-speeds. Use 6 km/h as an editable example floor for a new synthetic route.
-Users can set it higher where the scenario calls for a higher cruising pace.
+Within the band, penalize deviation in either direction from the local
+average. A feasible steady ride at the average has zero tracking cost and
+serves as a comparison baseline. The fuel model determines how it compares to
+other plans. Keep the finish condition separate from penalty tuning. The
+rolling finish must meet the minimum of the final traversed segment.
 
-Starting speed is configurable and defaults to 0 km/h. Allow a bounded launch
-phase below the minimum until the bike reaches the cruising floor. Report an
-infeasible launch if the bike cannot reach the floor within that phase.
-After launch, deduct time below the local floor from a run-wide grace budget.
-Propose 5 seconds by default with a 0–30 second range. Apply the maximum
-during both exceptions. A rolling finish must meet the minimum of the final traversed
-segment so the optimizer cannot use the grace budget to end at a crawl.
-Report the launch and any below-minimum periods in the saved result. Choose
-the launch bound and verify the grace default with benchmark routes.
+One candidate formulation integrates three normalized losses over elapsed
+simulation time. An increasing loss function can penalize large excursions
+more strongly. Test linear and quadratic forms before choosing.
+
+```text
+below = max(min_speed - speed, 0)
+above = max(speed - max_speed, 0)
+tracking = abs(clamp(speed, min_speed, max_speed) - average_speed)
+speed_cost = integral(w_below × loss(below / speed_scale)
+                    + w_above × loss(above / speed_scale)
+                    + w_average × loss(tracking / speed_scale)) dt / time_scale
+```
+
+Clamping the tracking term in this candidate keeps the cost continuous at the
+band edges and leaves further deviation to the outside-band terms. Integrate
+over simulated time so a long low-speed period contributes even when it covers
+little distance. Define the scales and the interaction with fuel and time
+objectives before settling weights. Record time and maximum excursion on each
+side, tracking error, and the cost components for forward replay and tuning.
+Use published approaches, repeatable test routes, and feedback from actual use
+to calibrate and review defaults. See [speed-penalty research](research.md#speed-penalty-calibration).
 
 ## Batch simulation
 
@@ -362,9 +378,14 @@ physics constrains the feasible combinations.
 
 | Objective | Formulation |
 | --- | --- |
-| Economy | Prefer plans that meet the travel-time goal and minimize fuel among them. If every feasible candidate misses the goal, minimize lateness and use fuel as a tie-breaker. Report the time difference. |
+| Economy | Prioritize low fuel consumption and penalize late arrival when a travel-time goal is set. Report the time difference. |
 | Performance | Minimize travel time subject to physical and applicable operational constraints |
 | Balanced | Combine normalized costs for fuel, time, comfort, gear changes, and traffic-flow deviations as applicable |
+
+Include the speed cost in each objective so quicker or lower-fuel candidates
+also account for sustained departures from the route's target pace. Evaluate
+how the cost trades off against the time goal in Economy. Retain the goal
+outcome as a separate result.
 
 An optimization result includes a riding plan, predicted fuel and travel time,
 and feasibility against the requested constraints. Present the speed profile,
@@ -391,16 +412,16 @@ fuel–time solutions so users can quantify the marginal fuel cost of saving tim
 ## Frontend and analysis
 
 The UI submits a batch request and reads persisted run status and results.
-The header contains MotoSim, the Route, Vehicles, and Advanced tabs, and the
-right-aligned **Run simulation** action on every screen. Results open at a
-run-specific URL after submission or from the list of previous runs.
+The header contains MotoSim, the Route, Vehicles, and Simulation (advanced)
+tabs, and the right-aligned **Run simulation** action on every screen. Results
+open at a run-specific URL after submission or from the list of previous runs.
 
 | Area | Planned capabilities |
 | --- | --- |
 | Vehicle profiles | Select the bundled Haojue or create, copy, and edit a local profile. Use **Save changes** to write the custom profile. Group fields by part with a schematic that highlights the group being edited. Show derived values, estimates, and sources. |
-| Static route | Set total distance, motorcycle, payload and fuel assumptions, initial state, and objective. Show applicable objective settings and editable route charts. Import and download route JSON. |
-| Advanced | Set the distance step, engine point placement, starting speed, and minimum-speed grace. |
-| Results | Open the new run after submission and show its status. Render the persisted speed, gear and shifts, available commands, fuel and travel time, time-goal outcome, and feasibility. Reopen previous runs and download the route associated with that run. |
+| Static route | Select the motorcycle and objective. Set total distance and edit the route charts. Import and download route JSON. |
+| Simulation (advanced) | Set the distance step, engine point placement, starting state and scenario assumptions, objective settings, and separate weights for below-minimum, above-maximum, and average-speed tracking. |
+| Results | Open the new run after submission and show its status. Render the persisted speed, gear and shifts, available commands, fuel and travel time, time-goal outcome, speed-penalty diagnostics, and feasibility. Reopen previous runs and download the route associated with that run. |
 
 ### Static route editor
 
@@ -408,7 +429,7 @@ run-specific URL after submission or from the list of previous runs.
   length. Give each graph its own vertical scale and units. Start with speed
   (dashed minimum and maximum, solid average), altitude, temperature, and
   headwind. At startup show constant defaults across the full length.
-  Explain the hard cap, minimum-speed exceptions, and travel-time goal in
+  Explain the preferred band, cruising target, and travel-time goal in
   expandable details under the charts.
 - Show one vertical dashed cursor at the same distance across every chart.
   Hide it when the pointer leaves the plots outside an active drag.
@@ -425,7 +446,7 @@ run-specific URL after submission or from the list of previous runs.
   samples at their entered distances and move the terminal endpoint with
   the total length. If shortening would discard custom samples, preserve
   the draft and ask the user to resolve the conflict.
-- In Advanced, link the distance slider and numeric field. Validate range
+- In Simulation (advanced), link the distance slider and numeric field. Validate range
   and workload before submission. Persist the applied step, placement
   setting, and effective route with the saved run.
 - Accept the same versioned JSON that either screen downloads. Validate an
@@ -470,7 +491,7 @@ following files.
 | `route.json` | Immutable copy of the accepted route, for round-trip import and download |
 | `request.json` | Run ID, resolved vehicle snapshot, scenario inputs, objective, numerical settings, and model and schema versions |
 | `status.json` | Queued, running, completed, infeasible, failed, or interrupted, with any diagnostic message |
-| `result.json` | Self-contained completed or infeasible result with authored and effective routes, resolved request, versions, feasibility, time-goal outcome and speed exceptions, and available plan, commands, fuel, time, and sampled series |
+| `result.json` | Self-contained completed or infeasible result with authored and effective routes, resolved request, versions, feasibility, time-goal outcome and speed-penalty diagnostics, and available plan, commands, fuel, time, and sampled series |
 
 Persist the route and request before acknowledging submission. A local batch
 worker reads them and writes result and status files. Write through a temporary

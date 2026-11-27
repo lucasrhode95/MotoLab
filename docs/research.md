@@ -36,3 +36,28 @@ multiple discretizations on a hilly route with a speed-bound change. Test
 launch and stop behavior in time, then compare candidate plans on equivalent
 distance and endpoint conditions. Document runtime and sensitivity before
 changing the default step or adopting dynamic programming.
+
+## Speed-penalty calibration
+
+Hamednia et al. model soft speed limits for eco-driving with sharp objective
+penalties. MathWorks documents scaling and separate softening settings for
+lower and upper output limits in nonlinear model predictive control. Use
+these as starting points for MotoSim benchmarks. The vehicle model, route,
+units, and optimization objective determine meaningful weights for MotoSim.
+[Eco-driving study](https://research.chalmers.se/en/publication/527007) ·
+[MathWorks constraint formulation](https://www.mathworks.com/help/mpc/ug/specify-constraints-for-nonlinear-mpc.html).
+
+Compare linear and quadratic penalties on a flat route with a feasible
+steady average speed, a launch from rest, a climb where acceleration is
+limited, and an abrupt reduction in the preferred maximum. Sweep one weight
+at a time, then compare combinations across Economy, Performance, and
+Balanced. Record the fuel and time trade-off, square or absolute speed
+deviation as appropriate, how long and how far the plan strays from the
+band, and speed at the rolling finish. Compare against deliberately slow and
+fast baselines and check that a physically reasonable transient remains
+feasible.
+
+Review saved plans with the user to identify which deviations feel too slow,
+too fast, or acceptable for the modeled scenario. Turn those cases into
+repeatable fixtures and revisit the presets with those fixtures. Choose
+defaults after the benchmark and feedback rounds.
