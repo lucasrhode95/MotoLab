@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="motorcycle" width="500" height="250" viewBox="0 0 500 250"
+     role="img" aria-labelledby="motorcycle-title">
+  <title id="motorcycle-title">Side view of a classic single-cylinder motorcycle</title>
+  <style>
+    svg.motorcycle { color-scheme: light dark; }
+    .bike-part {
+      --edge: light-dark(#424d52, #b0b9bd);
+      --body: light-dark(#dbe2e1, #3b454a);
+      --metal: light-dark(#f1f4f3, #262e33);
+      --rubber: light-dark(#626c70, #434d52);
+      fill: none;
+      stroke: var(--edge);
+      stroke-width: 2.3;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    #engine:target ~ .engine,
+    #drivetrain:target ~ .drivetrain,
+    #chassis:target ~ .chassis,
+    [data-highlight="engine"] > .engine,
+    [data-highlight="drivetrain"] > .drivetrain,
+    [data-highlight="chassis"] > .chassis {
+      --edge: light-dark(#086b5d, #81dfc2);
+      --body: light-dark(#a9dfcf, #24574d);
+      --metal: light-dark(#e4f5ed, #293e3c);
+      --rubber: light-dark(#668c84, #375a52);
+    }
+    .bike-part .body { fill: var(--body); }
+    .bike-part .metal { fill: var(--metal); }
+    .bike-part .rubber { fill: var(--rubber); }
+    .bike-part .detail { stroke-width: 1.6; }
+  </style>
+
+  <!-- Fragment identifiers also expose standalone highlighted views. -->
+  <g id="engine"/>
+  <g id="drivetrain"/>
+  <g id="chassis"/>
+
+  <g class="bike-part chassis">
+    <!-- Wheels, brakes, and hubs. -->
+    <circle class="rubber" cx="105" cy="184" r="48"/>
+    <circle class="metal" cx="105" cy="184" r="36"/>
+    <circle class="detail" cx="105" cy="184" r="31"/>
+    <path class="body" d="M101 173l-1-20h10l-1 20 18-10 5 8-17 13 17 13-5 8-18-10 1 20h-10l1-20-18 10-5-8 17-13-17-13 5-8z"/>
+    <circle class="metal" cx="105" cy="184" r="10"/>
+
+    <circle class="rubber" cx="394" cy="182" r="50"/>
+    <circle class="metal" cx="394" cy="182" r="39"/>
+    <circle class="detail" cx="394" cy="182" r="34"/>
+    <path class="body" d="M390 170l-1-22h10l-1 22 19-11 5 9-18 14 18 14-5 9-19-11 1 22h-10l1-22-19 11-5-9 18-14-18-14 5-9z"/>
+    <circle class="metal" cx="394" cy="182" r="16"/>
+    <circle class="detail" cx="394" cy="182" r="11"/>
+
+    <!-- Swingarm, frame cradle, rear shock, and front fork. -->
+    <path class="body" d="M103 179l87-22 3 11-88 22z"/>
+    <path class="body" d="M151 113l59 5 91-31 6 13-78 31-35 31-12-8 21-24-51-6z"/>
+    <path class="body" d="M298 96l10 6-17 42q-3 8-3 17v5q0 15-14 17h-67q-15 0-21-14l-7-16 10-4 7 16q3 7 12 7h65q5 0 5-7v-5q0-10 4-21z"/>
+    <path class="metal" d="M151 117l8 4-24 53-8-4z"/>
+    <path class="detail" d="M149 125l13 6m-17 2 13 6m-17 2 13 6m-17 2 13 6m-17 2 13 6"/>
+    <circle class="metal" cx="155" cy="119" r="4"/>
+    <circle class="metal" cx="131" cy="172" r="4"/>
+    <circle class="metal" cx="188" cy="160" r="5"/>
+    <path class="metal" d="M306 91l6-5 56 66-6 5z"/>
+    <path class="body" d="M357 150l9-7 34 37q2 5-3 8l-5 1z"/>
+    <circle class="metal" cx="394" cy="182" r="4"/>
+    <path class="body" d="M299 90l18-14 7 8-18 14z"/>
+    <path class="body" d="M310 104l18-14 5 6-18 14z"/>
+    <path class="body" d="M347 148q17-25 47-27 24 0 42 16l-4 6q-18-14-38-14-26 1-42 24z"/>
+    <path class="detail" d="M358 146l8 9"/>
+  </g>
+
+  <g class="bike-part drivetrain">
+    <!-- Gearbox output, chain guard, final drive, and chain runs. -->
+    <path class="body" d="M190 143q13-10 29-6l10 14-7 17-26 4-13-10z"/>
+    <path class="detail" d="M192 149l14-4 12 4 3 7-7 8-18 2"/>
+    <path class="metal" d="M106 172l93-18q8-1 10 6t-6 9l-93 28q-12 3-17-8-4-13 13-17z"/>
+    <path class="detail" d="M110 192l92-26"/>
+    <circle class="body" cx="105" cy="184" r="13"/>
+    <circle class="metal" cx="105" cy="184" r="5"/>
+    <circle class="detail" cx="201" cy="161" r="7"/>
+    <path class="body" d="M128 167l62-17 11 4-71 19z"/>
+  </g>
+
+  <g class="bike-part engine">
+    <!-- Air-cooled cylinder, crankcase and intake. -->
+    <path class="body" d="M198 124l23-8 10 6-2 14-20 4-11-7z"/>
+    <path class="metal" d="M224 143l5-28 29-5 7 7-3 30z"/>
+    <path class="body" d="M229 115l2-9 23-4 8 7-2 6z"/>
+    <path class="detail" d="M224 121l42-3m-43 10 43-4m-44 11 43-5m-44 12 42-5"/>
+    <path class="body" d="M219 142l41-4q16 4 18 15t-8 20l-33 2q-18-1-24-12-4-9 6-21z"/>
+    <ellipse class="metal" cx="247" cy="156" rx="15" ry="12"/>
+    <path class="detail" d="M241 156h12m-13 5h8m13-13 5 4"/>
+
+    <!-- Header and muffler, joined beneath the engine. -->
+    <path class="metal" d="M262 126q17 1 24 12 8 13 4 27-3 13-17 16l-67 10-2-6 67-13q11-2 12-15 2-19-22-25z"/>
+    <path class="body" d="M121 190l86-8q8 1 8 7t-6 8l-86 10q-9-1-9-8t7-9z"/>
+    <path class="detail" d="M126 195l75-8m-77 16-1-9"/>
+  </g>
+
+  <g class="bike-part chassis">
+    <!-- Rear fender, saddle, tank and side cover. -->
+    <path class="body" d="M58 151q13-27 39-37 26-10 55 3l-3 8q-24-10-47-4-24 7-38 34z"/>
+    <path class="metal" d="M63 146l-12 1-2 8 10 2z"/>
+    <path class="rubber" d="M95 111q18-12 42-10l26 8q11 3 27-1l10 5q-7 9-25 10l-32-11q-25-4-45 4z"/>
+    <path class="body" d="M187 108q13-19 42-26 31-7 54 1l18 10q3 4-2 8l-26 13q-19 8-44 5l-31-2q-8-1-11-9z"/>
+    <path class="detail" d="M200 108q37 7 72-2l20-9"/>
+    <path class="metal" d="M254 79l16 1-1 4-16-1z"/>
+    <path class="body" d="M158 123l35 2 13 11-29 15-17-10z"/>
+    <path class="detail" d="M173 131l17 2"/>
+    <path class="detail" d="M210 170h17l6 6h10"/>
+
+    <!-- Handlebar, mirror, gauge and round headlight. -->
+    <path class="metal" d="M312 79l-10-17q-4-7-12-8l-19-1 1-5 20 1q11 1 16 11l12 15z"/>
+    <path class="rubber" d="M274 46l-22-2q-4 0-4 4l1 4 25 1z"/>
+    <path class="detail" d="M301 55l12-18 10-2"/>
+    <path class="metal" d="M320 29q13-4 19 1l1 4q-8 5-19 3z"/>
+    <path class="metal" d="M313 72l8-5 12 4-1 7-12 4z"/>
+    <path class="body" d="M326 91l11-5 1 6-12 6z"/>
+    <path class="body" d="M335 83q7-10 17-6l3 4v18l-3 4q-11 2-17-7z"/>
+    <path class="metal" d="M354 78q7 2 7 12t-7 12z"/>
+    <path class="detail" d="M326 99l16 1"/>
+    <ellipse class="metal" cx="344" cy="101" rx="5" ry="3"/>
+  </g>
+</svg>

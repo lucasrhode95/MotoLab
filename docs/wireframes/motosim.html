@@ -60,25 +60,15 @@
     <div class="heading"><h2>Vehicle profiles</h2><button type="button" id="ms-new">New profile</button></div>
     <div class="fields"><label>Profile<select id="ms-profile"><option>Haojue Chopper Road 150</option></select></label><span id="ms-builtin">Built-in profile</span></div>
     <div class="vehicle-layout">
-      <figure class="bike-drawing" data-active-part="engine">
-        <svg viewBox="0 0 360 180" role="img" aria-label="Side-view motorcycle schematic highlighting the engine, frame, wheels, and drivetrain">
-          <g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-            <circle class="chassis" cx="73" cy="132" r="34"/><circle class="chassis" cx="291" cy="132" r="34"/>
-            <circle cx="73" cy="132" r="23"/><circle cx="291" cy="132" r="23"/>
-            <path class="chassis" d="M73 132 122 80 183 137 225 77 291 132M73 132h110M122 80l103-3M225 77l-12-23 18-24h23M223 73l77 65M121 80 97 73 66 83M58 92q15-7 34 0M248 99q34-28 70 3"/>
-            <path class="tank" d="M142 76q19-29 59-21l25 16-19 15h-62z"/>
-            <path class="engine" d="M144 107l20-19h27l14 12-10 30h-51zM150 105h46m-46 7h43m-45 7h41"/>
-            <path d="M113 75h-12l-13-12h45l19 12"/>
-            <path class="drive" d="M175 132l-16 13H83M159 145h53l32-17"/>
-          </g>
-        </svg>
+      <figure class="bike-drawing">
+        <img class="motorcycle" src="motorcycle.svg#engine" width="500" height="250" alt="Side view of a classic motorcycle with the engine highlighted">
         <div class="actions" aria-label="Motorcycle sections">
-          <button type="button" data-part="engine" aria-pressed="true">Engine</button><button type="button" data-part="drive" aria-pressed="false">Drivetrain</button><button type="button" data-part="chassis" aria-pressed="false">Chassis</button>
+          <button type="button" data-part="engine" aria-pressed="true">Engine</button><button type="button" data-part="drivetrain" aria-pressed="false">Drivetrain</button><button type="button" data-part="chassis" aria-pressed="false">Chassis</button>
         </div>
       </figure>
       <div class="vehicle-form">
         <div data-part-view="engine"><h3>Engine</h3><label>Displacement (cm³)<input type="number" value="149" readonly></label><label>Maximum power (kW)<input type="number" value="8.3" step="0.1" readonly></label><small>Source: Haojue owner’s manual</small></div>
-        <div data-part-view="drive" hidden><h3>Drivetrain</h3><label>Primary reduction<input type="number" value="3.333" step="0.001" readonly></label><label>Final reduction<input type="number" value="3" step="0.001" readonly></label></div>
+        <div data-part-view="drivetrain" hidden><h3>Drivetrain</h3><label>Primary reduction<input type="number" value="3.333" step="0.001" readonly></label><label>Final reduction<input type="number" value="3" step="0.001" readonly></label></div>
         <div data-part-view="chassis" hidden><h3>Chassis</h3><label>Mass in running order (kg)<input type="number" value="128" readonly></label><label>Wheelbase (m)<input type="number" value="1.285" step="0.001" readonly></label></div>
         <div id="ms-profile-edit" hidden><label>Profile name<input id="ms-profile-name"></label></div>
         <div class="actions"><button type="button" class="main" id="ms-save" disabled>Save changes</button><small id="ms-profile-status" role="status"></small></div>
@@ -196,10 +186,7 @@
   #motosim-wireframes dialog p{margin:8px 0 12px}
   #motosim-wireframes .vehicle-layout{display:grid;grid-template-columns:1.3fr 1fr;gap:18px}
   #motosim-wireframes .bike-drawing,#motosim-wireframes .vehicle-form,#motosim-wireframes .result-body{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}
-  #motosim-wireframes .bike-drawing svg{display:block;width:100%;height:auto}
-  #motosim-wireframes .bike-drawing .tank{fill:var(--panel)}
-  #motosim-wireframes [data-active-part=engine] .engine{fill:var(--wash);stroke:var(--accent)}
-  #motosim-wireframes [data-active-part=chassis] .chassis,#motosim-wireframes [data-active-part=drive] .drive{stroke:var(--accent);stroke-width:5}
+  #motosim-wireframes .bike-drawing .motorcycle{display:block;width:100%;height:auto}
   #motosim-wireframes .vehicle-form>div{display:grid;gap:8px}
   #motosim-wireframes #ms-profile-edit{margin-top:13px}
   #motosim-wireframes .result-body{min-height:125px;display:flex;align-items:center;justify-content:center;gap:10px}
@@ -725,7 +712,16 @@
   all("[data-part]").forEach((button) => button.addEventListener("click", () => {
     all("[data-part]").forEach((choice) => choice.setAttribute("aria-pressed", String(choice === button)));
     all("[data-part-view]").forEach((panel) => { panel.hidden = panel.dataset.partView !== button.dataset.part; });
-    find(".bike-drawing").dataset.activePart = button.dataset.part;
+    const drawing = find(".bike-drawing .motorcycle");
+    const part = button.dataset.part;
+    const description = `Side view of a classic motorcycle with the ${part} highlighted`;
+    if (drawing.localName === "svg") {
+      drawing.dataset.highlight = part;
+      drawing.querySelector("title").textContent = description;
+    } else {
+      drawing.src = `motorcycle.svg#${part}`;
+      drawing.alt = description;
+    }
   }));
   const profile = find("#ms-profile");
   const profileInputs = all("[data-part-view] input");
