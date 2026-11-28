@@ -393,6 +393,12 @@ def test_default_grid_preserves_speed_resolution_on_15_km_route(vehicle):
     assert result["solver"]["speed_step_mps"] == 0.5
 
 
+def test_a_creeping_start_can_use_clutch_slip(vehicle):
+    result = solve(read_route("flat.json"), vehicle, Settings(start_speed_mps=0.5))
+    assert result["feasible"] and result["summary"]["launch_rpm"] is not None
+    assert result["rpm_trace"][0]["speed_mps"] == 0.5
+
+
 @pytest.mark.parametrize("fixture", ["flat", "hills", "uphill", "downhill"])
 def test_solver_persists_selected_transitions(fixture, vehicle):
     route = read_route(f"{fixture}.json")

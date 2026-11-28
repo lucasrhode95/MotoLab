@@ -1079,7 +1079,7 @@ class RouteModel:
         edges = self.segment(
             *self.segments[index],
             pair=(np.array([[v0]]), np.array([[v1]])),
-            starting=index == 0,
+            starting=index == 0 and self.settings.start_speed_mps == 0,
         )
         option = self.launch_option(gear)
         previous_option = self.launch_option(previous_gear)
@@ -1112,7 +1112,10 @@ class RouteModel:
         transition_count = 0
         reachable = np.zeros((len(self.stations), size), dtype=bool)
         reachable[0, self.source] = True
-        if self.settings.start_speed_mps == 0:
+        if (
+            self.settings.start_speed_mps * self.rpm_factors[0]
+            < self.vehicle.engine.idle_rpm
+        ):
             starts = self.launch_node(
                 np.arange(len(self.launch_rpms)), self.source % self.speed_count
             )
@@ -1169,7 +1172,9 @@ class RouteModel:
                 )
             )
             transition_count += len(active_nodes)
-            block = template(*segment, starting=index == 0)
+            block = template(
+                *segment, starting=index == 0 and self.settings.start_speed_mps == 0
+            )
             candidates = [
                 replace(
                     block,
@@ -1357,7 +1362,7 @@ def plan_result(model, rows):
         delay = 0.0
         sync_time = phase.sync_s if phase else 0.0
         heat = phase.heat_j if phase else 0.0
-        if launch and index == 0:
+        if launch and index == 0 and model.settings.start_speed_mps == 0:
             delay, _ = model.spin_up(launch_rpm, loads.density)
         if clutch and not launch and mode != previous_mode:
             delay, _, heat, sync_time = map(
