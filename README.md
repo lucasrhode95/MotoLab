@@ -26,6 +26,7 @@ read-only runs. **Use settings as draft** restores the inputs of a selected run
 for editing. **Route** has a switch for the speed graph. Leave the travel-time
 goal blank to run Economy without an arrival target. Starting fuel is optional.
 New drafts request 10 L and use up to the selected vehicle's tank capacity.
+Deleting a project moves its draft and saved runs to `outputs/deleted-projects/`.
 
 Data lives in `outputs/` in the working directory. The server binds to
 loopback, and simulations use the bundled local solvers.

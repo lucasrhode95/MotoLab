@@ -17,8 +17,8 @@ See the [roadmap](roadmap.md) for scope and acceptance criteria.
 
 ## System boundaries
 
-The application runs local batch simulations of routes. The first release
-supports hand-authored routes. A future importer produces the same route input.
+The application runs local batch simulations on hand-authored and imported
+routes using the same route model.
 Python owns the physics, simulation, optimization, and application services.
 React and TypeScript own configuration and visualization.
 A Python caller must be able to run a scenario in-process using local inputs,
@@ -291,7 +291,7 @@ profile for each field across the whole route. Store explicit overrides at
 their distances and allow each graph to add further values at an existing
 distance.
 
-| Property | Proposed MVP semantics |
+| Property | Route semantics |
 | --- | --- |
 | Elevation, temperature, humidity, longitudinal wind | Linear interpolation between resolved values |
 | Explicit pressure | Linear if a valid series is supplied. Otherwise use the atmosphere model where pressure is absent, following a documented normalization rule |
