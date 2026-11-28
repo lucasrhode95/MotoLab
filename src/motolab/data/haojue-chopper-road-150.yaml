@@ -37,7 +37,7 @@ chassis:
   rear_share: 0.55
   cg_height_m: 0.59
   drag_area_m2: 0.65
-  rolling_coefficient: 0.015
+  rolling_coefficient: 0.0165
   grip_coefficient: 0.75
   brake_limit_mps2: 6
 fuel:
@@ -74,6 +74,6 @@ sources: |-
 
   Starts from the 3.50-16 rear tire nominal geometry with a small loaded-radius allowance.
 
-  Drag area represents upright rider posture. Rolling resistance, grip, braking capacity, drivetrain efficiency and shift delay are provisional.
+  Drag area represents upright rider posture. Rolling resistance was increased modestly after observed coastdown in simulation; it remains unmeasured. Grip, braking capacity, drivetrain efficiency and shift delay are also provisional.
 
   Density and lower heating value assume Brazilian regular gasoline with about 30% ethanol by volume, using a mass-weighted mixing rule. Historical test blend and ambient reference conditions are unverified.
