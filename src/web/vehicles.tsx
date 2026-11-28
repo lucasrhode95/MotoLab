@@ -51,14 +51,14 @@ const carburetor: FuelSystem = { kind: "carburetor", part_load_equivalence: 1.08
 const injection: FuelSystem = { kind: "injection", part_load_equivalence: 1, idle_equivalence: 1,
   full_load_equivalence: 1.1, fuel_cut_rpm: 2000 };
 const blank: Vehicle = {
-  schema_version: 2, name: "", market: "",
+  schema_version: 2, name: "", description: "",
   engine: { displacement_cc: 150, idle_rpm: 1500, redline_rpm: 9500, peak_power: null, peak_torque: null, samples: [],
     fuel_system: carburetor, indicated_efficiency: 0.32, closed_pumping_mep_bar: 0.8, crank_inertia_kg_m2: 0.006, accessory_power_w: 100,
     friction: { constant_bar: 0.6, per_krpm_bar: 0.1, per_krpm2_bar: 0.012 } },
   drivetrain: { primary_ratio: 3.3, final_ratio: 3, gears: [3, 1.9, 1.45, 1.17, 0.96], efficiency: 0.91, shift_time_s: 0.35, click_time_s: 0.25, clutch_capacity_nm: 16 },
   chassis: { reference_mass_kg: 125, mass_basis: "running_order", reference_fuel_l: 0, operating_fluids_kg: 0,
     tank_l: 9, wheel_inertia_kg_m2: 0.7, wheel_radius_m: 0.28, rear_share: 0.55, cg_height_m: 0.59, wheelbase_m: 1.285, drag_area_m2: 0.65, rolling_coefficient: 0.015, grip_coefficient: 0.75, brake_limit_mps2: 6 },
-  fuel: { name: "Reference gasoline blend (assumed)", density_kg_l: 0.755, lower_heating_value_mj_kg: 38.4 }, provenance: {},
+  fuel: { name: "Reference gasoline blend (assumed)", density_kg_l: 0.755, lower_heating_value_mj_kg: 38.4 }, sources: "",
 };
 
 export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, dirty }: {
@@ -120,7 +120,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
             <option key={record.id} value={record.id}>{"vehicle" in record ? record.vehicle.name : "Profile with invalid YAML"}</option>)}
           {creating && <option value="new" disabled>Unsaved profile</option>}
         </select></Field>
-        {readOnly && vehicle?.market && <small>{vehicle.market}</small>}
+        {readOnly && vehicle?.description && <small className="free-text">{vehicle.description}</small>}
         <div className="bike"><img src={`${motorcycle}#${area}`} alt={`Motorcycle schematic highlighting its ${area}`} /></div>
         <div className="part-buttons" aria-label="Vehicle areas">{sections.map(section =>
           <button key={section.key} aria-pressed={section.key === area} onClick={() => setArea(section.key)}>{section.label}</button>)}</div>
@@ -131,7 +131,9 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
           <span className="muted">{snapshot ? "Saved snapshot" : profile?.builtin && !creating ? "Built-in profile" : "Custom profile"}</span></div>
         {!readOnly && <div className="form-grid">
           <Field label="Profile name" help="The motorcycle name shown in the profile list and saved with the run."><input value={vehicle.name} maxLength={80} onChange={e => { setForm({ ...vehicle, name: e.target.value }); edit(true); }} /></Field>
-          <Field label="Market or model year" help="Optional reference information to distinguish regional or model-year variants."><input value={vehicle.market} onChange={e => { setForm({ ...vehicle, market: e.target.value }); edit(true); }} /></Field>
+          <Field label="Description"><textarea rows={2} maxLength={2000} value={vehicle.description} onChange={e => {
+            setForm({ ...vehicle, description: e.target.value }); edit(true);
+          }} /></Field>
         </div>}
         {area === "engine" && <>
           <div className="peak-row">
@@ -226,10 +228,13 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
               change={value => { if (value !== null) patch("chassis", { [key]: value }); }} />;
           })}</div>
         </>}
-        {Object.keys(vehicle.provenance).length > 0 && <details><summary>Sources and estimates</summary>
-          {!(profile?.builtin && !snapshot && !creating) && <p>Source notes describe the original values. Custom edits may differ.</p>}
-          {Object.entries(vehicle.provenance).map(([key, note]) => <p key={key}><strong>{note.kind}</strong> · {note.note}
-            {/^https?:\/\//.test(note.reference) && <> <a href={note.reference} target="_blank" rel="noreferrer">Source</a></>}</p>)}</details>}
+        {readOnly ? vehicle.sources && <div className="vehicle-sources">
+          <h3>Sources</h3>
+          <p className="free-text">{vehicle.sources.split(/(https?:\/\/[^\s<>"']+)/g).map((part, index) => index % 2
+            ? <a key={index} href={part} target="_blank" rel="noreferrer">{part}</a> : part)}</p>
+        </div> : <Field label="Sources"><textarea rows={4} maxLength={20000} value={vehicle.sources} onChange={e => {
+          setForm({ ...vehicle, sources: e.target.value }); edit(true);
+        }} /></Field>}
         {!readOnly && <div className="actions"><button className="primary" disabled={!dirty || busy || !vehicle.name.trim()} onClick={() => void save()}>Save changes</button>
           {dirty && <button disabled={busy} onClick={() => {
             setForm(null); setCreating(false); setRatios(savedGears(source)); setError(""); edit(false);

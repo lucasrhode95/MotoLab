@@ -86,12 +86,13 @@ function valueAt(series: Series, position: number) {
 /** Extra labelled values shown in a chart's hover readout. */
 export type Detail = { label: string; value: string };
 
-export function Chart({ title, unit, help, series, range, ticks, length, cursor, move, clear, pointerDown, actions, children, zoom, details, highlight }: {
+export function Chart({ title, unit, help, series, range, ticks, length, cursor, move, clear, pointerDown, actions, children, zoom, details, highlight, disabled, headingAction }: {
   title: string; unit: string; series: Series[]; range: [number, number]; length: number; cursor: number | null;
   help?: string;
   move: (fraction: number) => void; clear: () => void;
   pointerDown?: (event: PointerEvent<HTMLDivElement>) => void; actions?: ReactNode; children?: ReactNode; ticks?: number[];
   zoom?: Zoom;
+  disabled?: boolean; headingAction?: ReactNode;
   /** Readout rows for the hovered position, after the series values. */
   details?: (position: number) => Detail[];
   /** Span to shade around the hovered position, in axis units. */
@@ -104,7 +105,7 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
   const plot = useRef<HTMLDivElement>(null);
   const [band, setBand] = useState<[number, number] | null>(null);
   const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
+  zoomRef.current = disabled ? undefined : zoom;
   useEffect(() => {
     // React registers wheel listeners as passive, so preventDefault needs a native listener.
     const element = plot.current;
@@ -128,7 +129,7 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
     element.addEventListener("wheel", wheel, { passive: false });
     return () => element.removeEventListener("wheel", wheel);
   }, []);
-  const selectDown = zoom && !pointerDown ? (event: PointerEvent<HTMLDivElement>) => {
+  const selectDown = !disabled && zoom && !pointerDown ? (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || !event.isPrimary || event.pointerType === "touch") return;
     const start = fraction(event);
     setBand([start, start]);
@@ -146,16 +147,17 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
   };
   const svgY = (value: number) => 100 * (high - value) / (high - low);
   const labels = ticks ?? [high, (high + low) / 2, low];
-  const readouts = cursor === null ? [] : series.flatMap(line => {
+  const readouts = cursor === null || disabled ? [] : series.flatMap(line => {
     const value = valueAt(line, cursor);
     return value === undefined ? [] : [{ ...line, value }];
   });
   const extra = cursor === null || !details ? [] : details(cursor);
   const shaded = cursor === null || !highlight ? null : highlight(cursor);
-  return <section className="chart">
+  return <section className={`chart${disabled ? " chart-disabled" : ""}`}>
     <div className="chart-head">
       <div className="chart-title">
-        <h3>{title} <span>{unit}</span></h3>
+        <h3>{title}</h3>
+        {headingAction}
         {help && <Info label={title} help={help} />}
       </div>
       {series.length > 1 && <div className="legend">{series.map(s => <span key={s.key}><i style={{ color: s.color, borderTopStyle: s.dash ? "dashed" : "solid" }} />{s.label}</span>)}</div>}
@@ -163,10 +165,11 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
     </div>
     <div className="chart-row">
       <div className="ticks" aria-hidden="true">{labels.map(value => <span key={value} style={{ top: `${svgY(value)}%` }}>{number(value, 1)}</span>)}</div>
-      <div ref={plot} className={`plot ${pointerDown ? "editable" : ""} ${selectDown ? "zoomable" : ""}`} aria-label={`${title} chart`}
-        onPointerDown={pointerDown ?? selectDown} onPointerMove={event => { move(at(fraction(event))); selectMove(event); }}
+      <div ref={plot} className={`plot ${pointerDown ? "editable" : ""} ${selectDown ? "zoomable" : ""}`} aria-label={`${title} chart`} aria-disabled={disabled || undefined}
+        onPointerDown={disabled ? undefined : pointerDown ?? selectDown} onPointerMove={disabled ? undefined : event => { move(at(fraction(event))); selectMove(event); }}
         onPointerUp={selectUp} onPointerCancel={() => setBand(null)} onPointerLeave={clear}
-        onDoubleClick={zoom && !pointerDown ? zoom.reset : undefined}>
+        onDoubleClick={!disabled && zoom && !pointerDown ? zoom.reset : undefined}>
+        {unit && <span className="chart-unit">{unit}</span>}
         <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
           {[0, 250, 500, 750, 1000].map(x => <line key={x} className="gridline" x1={x} x2={x} y1="0" y2="100" />)}
           {labels.map(value => <line key={value} className="gridline" x1="0" x2="1000" y1={svgY(value)} y2={svgY(value)} />)}
@@ -182,7 +185,7 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
             return <path key={line.key} d={path} className="series" stroke={line.color} strokeDasharray={line.dash ? "5 4" : undefined} />;
           })}
         </svg>
-        {cursor !== null && <>
+        {cursor !== null && !disabled && <>
           <div className="crosshair" style={{ left: `${percentIn(cursor, view)}%` }} />
           {shaded && <div className="phase-band" style={{
             left: `${Math.max(0, percentIn(shaded[0], view))}%`,

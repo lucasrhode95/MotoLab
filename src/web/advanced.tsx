@@ -1,20 +1,19 @@
-import { Check, Field, Numeric } from "./inputs";
+import { Field, Numeric } from "./inputs";
 import { objectiveLabel } from "./model";
 import type { Objective, Settings } from "./model";
 
 const numericHelp = {
   payload_kg: "Combined mass of the rider, passengers, and cargo. The motorcycle and starting fuel are counted separately.",
-  initial_fuel_l: "Fuel in the tank at the start. It adds to the starting mass and limits how long the motorcycle can run.",
   below_weight: "How strongly the optimizer avoids speeds below the route minimum. Larger values make a shortfall more costly.",
   above_weight: "How strongly the optimizer avoids speeds above the route maximum. Larger values make an excess more costly.",
   reference_weight: "How strongly the optimizer follows the route's average speed. Larger values make deviations in either direction more costly.",
 };
 
-export function Advanced({ settings, readonly, update }: {
-  settings: Settings; readonly: boolean; update: (settings: Settings) => void;
+export function Advanced({ settings, readonly, tankCapacity, update }: {
+  settings: Settings; readonly: boolean; tankCapacity?: number; update: (settings: Settings) => void;
 }) {
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => update({ ...settings, [key]: value });
-  const numeric = (key: "payload_kg" | "initial_fuel_l" | "below_weight" | "above_weight" | "reference_weight", label: string, min: number, max: number, disable = false) =>
+  const numeric = (key: "payload_kg" | "below_weight" | "above_weight" | "reference_weight", label: string, min: number, max: number, disable = false) =>
     <Numeric label={label} help={numericHelp[key]} value={settings[key]} min={min} max={max} disabled={readonly || disable} change={v => { if (v !== null) set(key, v); }} />;
   return <div className="workspace advanced">
     <div className="page-heading"><h2>Simulation (advanced)</h2></div>
@@ -55,7 +54,11 @@ export function Advanced({ settings, readonly, update }: {
         <Numeric label="Comfortable launch acceleration (m/s²)" help="Optional acceleration limit during launch slip. Leave blank to use the vehicle limits."
           min={0.1} max={20} step={0.1} value={settings.launch_max_accel_mps2} dismiss disabled={readonly}
           change={v => set("launch_max_accel_mps2", v)} />
-        <div className="form-grid">{numeric("payload_kg", "Rider and cargo (kg)", 0, 350)}{numeric("initial_fuel_l", "Starting fuel (L)", 0.001, 80)}</div>
+        <div className="form-grid">{numeric("payload_kg", "Rider and cargo (kg)", 0, 350)}<Numeric label="Starting fuel (L)" help="Leave blank to omit fuel mass and the fuel budget. Values above the tank capacity use the full tank."
+          value={settings.initial_fuel_l} min={0.001} max={80} dismiss disabled={readonly}
+          change={v => set("initial_fuel_l", v)} /></div>
+        {tankCapacity !== undefined && (settings.initial_fuel_l ?? 0) > tankCapacity &&
+          <small>The simulation uses the {tankCapacity} L tank capacity.</small>}
       </section>
       <section className="panel controls">
         <h3>Objective</h3>
@@ -68,15 +71,12 @@ export function Advanced({ settings, readonly, update }: {
         <Numeric label="Clutch cycle penalty (mL)" help="Fuel-equivalent cost of each declutch and re-engage, standing for rider effort and clutch wear. The physics already charges engagement time and slip energy. 0 optimizes fuel alone; about 0.1 mL roughly halves the clutch cycles of pulse and glide for about 2% more fuel; around 1 mL removes declutched gliding."
           value={settings.clutch_penalty_ml} min={0} max={50} disabled={readonly}
           change={v => { if (v !== null) set("clutch_penalty_ml", v); }} />
-        <Check label="Use route speed targets and time goal" help="Apply the route's speed profile and its optional Economy arrival goal. Turning this off hides both inputs in Route and keeps their values for later."
-          checked={settings.use_route_targets} disabled={readonly} change={v => set("use_route_targets", v)} />
-        <small>The switch applies to the entire run. A route can omit its speed profile.</small>
       </section>
       <section className="panel controls">
         <h3>Speed penalties</h3>
-        {numeric("below_weight", "Below minimum", 0, 10000, !settings.use_route_targets)}
-        {numeric("above_weight", "Above maximum", 0, 10000, !settings.use_route_targets)}
-        {numeric("reference_weight", "Deviation from average", 0, 10000, !settings.use_route_targets)}
+        {numeric("below_weight", "Below minimum", 0, 10000, !settings.use_speed_targets)}
+        {numeric("above_weight", "Above maximum", 0, 10000, !settings.use_speed_targets)}
+        {numeric("reference_weight", "Deviation from average", 0, 10000, !settings.use_speed_targets)}
         <small>Provisional weights. The cost grows with the severity and duration of the deviation.</small>
       </section>
     </div>

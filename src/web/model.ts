@@ -4,15 +4,16 @@ export type SpeedField = "min_speed_mps" | "reference_speed_mps" | "max_speed_mp
 export type Field = SpeedField | "elevation_m" | "temperature_k" | "headwind_mps" | "pressure_pa";
 export type Conditions = Partial<Record<Field, number | null>>;
 export type Point = Conditions & { distance_m: number };
+export type Track = [number, number, number][];
 export type Route = {
   schema_version: 1;
-  name: string;
+  name?: string | null;
   length_m: number;
   time_goal_s?: number | null;
   defaults: Conditions;
   points: Point[];
   source?: string;
-  track?: [number, number, number][];
+  track?: Track;
 };
 export type Settings = {
   objective: Objective;
@@ -28,15 +29,15 @@ export type Settings = {
   clutch_penalty_ml: number;
   continuous_speeds: "auto" | "on" | "off";
   payload_kg: number;
-  initial_fuel_l: number;
-  use_route_targets: boolean;
+  initial_fuel_l: number | null;
+  use_speed_targets: boolean;
   fuel_weight: number;
   below_weight: number;
   above_weight: number;
   reference_weight: number;
 };
 export type Draft = { route: Route; vehicle_id: string; settings: Settings };
-export type Project = { id: string; name: string; created_at: string };
+export type Project = { id: string; name: string; created_at: string; vehicle_name: string | null };
 export type Run = {
   id: string; number: number; status: Stage; objective: Objective; created_at: string; message: string | null;
 };
@@ -53,7 +54,7 @@ export type FuelSystem = {
 export type Vehicle = {
   schema_version: 2;
   name: string;
-  market: string;
+  description: string;
   engine: {
     displacement_cc: number; idle_rpm: number; redline_rpm: number; fuel_system: FuelSystem;
     indicated_efficiency: number; closed_pumping_mep_bar: number; crank_inertia_kg_m2: number; accessory_power_w: number;
@@ -72,10 +73,10 @@ export type Vehicle = {
     rear_share: number; cg_height_m: number; wheelbase_m: number;
   };
   fuel: { name: string; density_kg_l: number; lower_heating_value_mj_kg: number };
-  provenance: Record<string, { kind: string; reference: string; note: string }>;
+  sources: string;
 };
 export type Profile = { id: string; builtin: boolean; vehicle: Vehicle; error?: never } | { id: string; error: string };
-export type RunRequest = { draft: Draft; vehicle: Vehicle; assumptions: string[]; effective_route: Route };
+export type RunRequest = { draft: Draft; vehicle: Vehicle; assumptions: string[]; effective_route: Route; effective_settings: { initial_fuel_l: number | null } };
 export type RunInfo = { status: Run; request: RunRequest };
 export type Sample = {
   distance_m: number; time_s: number; speed_mps: number; gear: number; fuel_kg: number;

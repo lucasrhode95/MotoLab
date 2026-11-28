@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { Balloon } from "./inputs";
+import { RouteMap } from "./routemap";
 import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Detail, Series, View } from "./chart";
 import { isPending, number, objectiveLabel, runPath } from "./model";
@@ -10,13 +12,24 @@ function elapsed(value: number) {
 }
 
 /** Converts a position between the distance and time axes along the plan. */
-function convert(samples: Sample[], position: number, toTime: boolean) {
-  const from = (s: Sample) => toTime ? s.distance_m : s.time_s;
-  const to = (s: Sample) => toTime ? s.time_s : s.distance_m;
-  const index = samples.findIndex(sample => from(sample) >= position);
-  if (index <= 0) return index === 0 ? to(samples[0]) : to(samples.at(-1)!);
+function convert(samples: Pick<Sample, "distance_m" | "time_s" | "speed_mps">[], position: number, toTime: boolean) {
+  const from = (s: typeof samples[number]) => toTime ? s.distance_m : s.time_s;
+  const to = (s: typeof samples[number]) => toTime ? s.time_s : s.distance_m;
+  let low = 0, high = samples.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (from(samples[middle]) < position) low = middle + 1;
+    else high = middle;
+  }
+  const index = low;
+  if (index === 0) return to(samples[0]);
+  if (index === samples.length) return to(samples.at(-1)!);
   const [a, b] = [samples[index - 1], samples[index]];
   const share = from(b) === from(a) ? 0 : (position - from(a)) / (from(b) - from(a));
+  if (!toTime && a.speed_mps + b.speed_mps > 0) {
+    const distanceShare = share * (2 * a.speed_mps + share * (b.speed_mps - a.speed_mps)) / (a.speed_mps + b.speed_mps);
+    return a.distance_m + distanceShare * (b.distance_m - a.distance_m);
+  }
   return to(a) + share * (to(b) - to(a));
 }
 
@@ -87,12 +100,12 @@ export function Results({ project, run, result, edit }: { project: Project; run?
   if (isPending(run.status)) return <div className="workspace empty-state"><div className="panel" role="status">
     <h2><span className="spinner" />{run.status === "queued" ? "Simulation queued" : "Computing riding plan"}</h2>
     <p>Run {run.number} · {objectiveLabel[run.objective]}</p>
-    <a href={`${href}/route`}>Download route</a>
+    <a href={`${href}/route`}>Export as JSON</a>
   </div></div>;
   if (run.status !== "completed") return <div className="workspace empty-state"><div className="panel">
     <h2>{run.status === "infeasible" ? "No feasible riding plan" : run.status === "interrupted" ? "Simulation interrupted" : "Simulation failed"}</h2>
     <p>{run.message ?? result?.reason}</p>
-    <div className="actions"><a href={`${href}/route`}>Download route</a>{result && <a href={`${href}/result`} download="motolab-result.json">Download result</a>}</div>
+    <div className="actions"><a href={`${href}/route`}>Export as JSON</a>{result && <a href={`${href}/result`} download="motolab-result.json">Download result</a>}</div>
   </div></div>;
   if (!result?.summary || !result.telemetry) return <div className="workspace empty-state"><div className="panel" role="status"><h2>Loading saved result</h2></div></div>;
   const { summary, goal, speed_tracking: tracking, telemetry, shifts } = result;
@@ -151,17 +164,20 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     ]],
     ["Fuel used", "mL", fit(fuelSeries, yTicks(summary.fuel_l * 1000)), fuelSeries],
   ];
+  const track = result.request.effective_route.track;
+  const mapDistance = cursor === null ? null : byTime ? convert(rpmTrace.length ? rpmTrace : telemetry, cursor, false) : cursor;
   return <div className="workspace split">
-    <aside className="panel controls">
+    <aside className="workspace-sidebar">
+      <section className="panel controls">
       <div><span className="section-label">Run {run.number} · {objectiveLabel[run.objective]}</span><h2>Riding plan</h2></div>
       <span className="status completed">Completed</span>
-      {result.solver && <details><summary>{result.solver.status === "optimal" ? "Optimal on solver grid" : "Feasible solver plan"}</summary>
+      {result.solver && <Balloon label="Solver details" trigger={result.solver.status === "optimal" ? "Optimal on solver grid" : "Feasible solver plan"}>
         <p>{result.solver.name}{result.solver.control_intervals === undefined ? "" : ` · ${number(result.solver.control_intervals, 0)} control intervals`}</p>
         {result.solver.status === "feasible" && result.solver.objective !== undefined && result.solver.best_bound !== undefined && <p>
           Score {number(result.solver.objective, 4)} · Lower bound {number(result.solver.best_bound, 4)}
         </p>}
         {result.solver.detail && <p>{result.solver.detail}</p>}
-      </details>}
+      </Balloon>}
       <dl className="stats">
         <div><dt>Travel time</dt><dd>{elapsed(summary.travel_time_s)}</dd></div>
         <div><dt>Fuel used</dt><dd>{number(summary.fuel_l * 1000)} mL</dd></div>
@@ -178,20 +194,25 @@ export function Results({ project, run, result, edit }: { project: Project; run?
         {summary.acceleration_to_50_kph_s !== null && <div><dt>First 50 km/h</dt><dd>{number(summary.acceleration_to_50_kph_s)} s</dd></div>}
       </dl>
       {goal && <p>{goal.difference_s > 0 ? `${elapsed(goal.difference_s)} over` : `${elapsed(-goal.difference_s)} under`} the {elapsed(goal.target_s)} goal.</p>}
-      {tracking && <details><summary>Speed tracking</summary><dl className="stats diagnostics">
+      {tracking && <Balloon label="Speed tracking" trigger="Speed tracking"><dl className="stats diagnostics">
         <div><dt>Below minimum</dt><dd>{number(tracking.below_s)} s</dd></div>
         <div><dt>Largest shortfall</dt><dd>{number(tracking.max_below_mps * 3.6)} km/h</dd></div>
         <div><dt>Above maximum</dt><dd>{number(tracking.above_s)} s</dd></div>
         <div><dt>Largest excess</dt><dd>{number(tracking.max_above_mps * 3.6)} km/h</dd></div>
         <div><dt>Average-speed error (RMSE)</dt><dd>{number(tracking.reference_rmse_mps * 3.6)} km/h</dd></div>
-      </dl></details>}
-      <details><summary>Gear changes ({shifts?.length ?? 0})</summary>
+      </dl></Balloon>}
+      <Balloon label="Gear changes" trigger={`Gear changes (${shifts?.length ?? 0})`}>
         {shifts?.length ? <div className="shift-list"><table><thead><tr><th>Distance</th><th>Time</th><th>Gear</th></tr></thead>
           <tbody>{shifts.map(shift => <tr key={shift.time_s}><td>{number(shift.distance_m / 1000, 3)} km</td>
             <td>{number(shift.time_s)} s</td><td>{shift.gear}</td></tr>)}</tbody></table></div> : <p>No shifts in this plan.</p>}
-      </details>
-      <details><summary>Model assumptions</summary><ul>{result.request.assumptions.map(item => <li key={item}>{item}</li>)}</ul></details>
-      <div className="actions"><a href={`${href}/route`}>Download route</a><a href={`${href}/result`} download="motolab-result.json">Download result</a></div>
+      </Balloon>
+      <Balloon label="Model assumptions" trigger="Model assumptions"><ul>{result.request.assumptions.map(item => <li key={item}>{item}</li>)}</ul></Balloon>
+      <div className="actions"><a href={`${href}/route`}>Export as JSON</a><a href={`${href}/result`} download="motolab-result.json">Download result</a></div>
+      </section>
+      <section className="panel map-panel">
+        <h2>Map</h2>
+        {track?.length ? <RouteMap label="Results route map" track={track} distance={mapDistance} /> : <p>This route has no map track.</p>}
+      </section>
     </aside>
     <div className="panel charts-panel">
       <div className="chart-toolbar"><h2>Simulation traces</h2>
