@@ -220,8 +220,8 @@ These fixed-route checkpoints run offline with SciPy and OR-Tools' bundled SCIP.
 - [x] **ENG-03** Share one warm engine core across fuel systems and add an
   electronic fuel-injection profile with overrun fuel cut-off and altitude
   compensation. Migrate schema 1 vehicle profiles.
-- [x] **SIM-05** Include wheel and crank inertia, the clutch re-engagement
-  energy, and free gear selection while declutched.
+- [x] **SIM-05** Include wheel and crank inertia, clutch re-engagement
+  energy, and timed sequential gear selection while declutched.
 - [x] **OPT-07** Add a hard travel-time limit, a finish at the starting speed,
   a configurable speed grid, and multi-interval glide edges. Document grid
   convergence and the pulse-and-glide study.

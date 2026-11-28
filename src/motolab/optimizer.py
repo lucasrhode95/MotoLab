@@ -19,8 +19,8 @@ from .physics import (
 from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
-MODEL_VERSION = "spatial-physics-v2"
-OPTIMIZER_VERSION = "spatial-path-v2"
+MODEL_VERSION = "spatial-physics-v3"
+OPTIMIZER_VERSION = "spatial-path-v3"
 SHIFT_COST_S = 0.25
 STOP_SPEED = 0.35
 MAX_TRANSITIONS = 8_000_000
@@ -135,9 +135,8 @@ class Tracking:
 class RouteModel:
     """Layered speed graph over route stations.
 
-    Each layer holds one node per speed for every engaged gear plus one
-    declutched state. Gear selection is free while declutched, so a glide can
-    end in any gear.
+    Each layer records speed, selected gear, and clutch state. Shifts step
+    through the gearbox and each click consumes time.
     """
 
     def __init__(
@@ -245,12 +244,12 @@ class RouteModel:
         self.speeds = np.unique(np.round(np.r_[powered_speeds, extras], 9))
         self.speed_count = len(self.speeds)
         self.gear_count = len(self.ratios)
-        self.declutched = self.gear_count
-        self.layer_size = (self.gear_count + 1) * self.speed_count
+        self.physical_nodes = 2 * self.gear_count * self.speed_count
+        self.layer_size = self.physical_nodes + self.gear_count * self.speed_count
         start_speed_index = int(
             np.argmin(abs(self.speeds - self.settings.start_speed_mps))
         )
-        self.source = self.node(self.initial_gear - 1, start_speed_index)
+        self.source = self.node(self.initial_gear, start_speed_index)
         self.sink = len(self.stations) * self.layer_size
         self.v0, self.v1 = np.broadcast_arrays(
             self.speeds[:, None], self.speeds[None, :]
@@ -482,30 +481,33 @@ class RouteModel:
                     if not len(start):
                         continue
                     picked = (start, mode, column)
-                    head_state = np.where(mode == 0, self.declutched, mode - 1)
-                    heads = (
-                        self.node(head_state, target[picked]) + (start + k + 1) * size
-                    )
                     values = [
                         (totals[2] + cost)[picked],
                         (totals[0] + duration)[picked],
                         (totals[1] + fuel)[picked],
                     ]
-                    for source in range(self.gear_count + 1):
-                        chosen = (mode == 0) | (mode - 1 == source)
-                        zeros = np.zeros(int(chosen.sum()))
-                        blocks.append(
-                            Edges(
-                                self.node(source, column[chosen])
-                                + start[chosen] * size,
-                                heads[chosen],
-                                *(value[chosen] for value in values),
-                                zeros,
-                                zeros,
-                                zeros,
-                                np.full(len(zeros), k + 1),
+                    end_speed_index = target[picked]
+                    for gear in range(1, self.gear_count + 1):
+                        for source, head_mode in ((0, -gear), (gear, gear)):
+                            chosen = mode == source
+                            local = (
+                                self.coast_node(gear, column[chosen])
+                                if source == 0
+                                else self.node(gear, column[chosen])
                             )
-                        )
+                            zeros = np.zeros(int(chosen.sum()))
+                            blocks.append(
+                                Edges(
+                                    local + start[chosen] * size,
+                                    self.node(head_mode, end_speed_index[chosen])
+                                    + (start[chosen] + k + 1) * size,
+                                    *(value[chosen] for value in values),
+                                    zeros,
+                                    zeros,
+                                    zeros,
+                                    np.full(len(zeros), k + 1),
+                                )
+                            )
             road = self.road_arrays(index)
             alive &= ~road["ends"] & np.isfinite(natural)
             natural = np.where(alive, natural, speed)
@@ -524,7 +526,7 @@ class RouteModel:
     def expand_glide(self, start, span, v0, v1, gear):
         """Per-interval rows of a glide edge, recomputed as during the build."""
         rows, speed = [], np.array([v0])
-        mode = 0 if gear is None else gear
+        mode = max(0, gear)
         for k in range(span):
             index = start + k
             end = np.array([v1]) if k == span - 1 else self.natural(index, speed, mode)
@@ -546,14 +548,19 @@ class RouteModel:
             speed = end
         return rows
 
-    def node(self, state, speed_index):
-        """State is a zero-based engaged gear, or ``declutched``."""
+    def node(self, mode, speed_index):
+        """A positive gear is coupled and a negative gear is declutched."""
+        state = np.abs(mode) - 1 + (mode < 0) * self.gear_count
         return state * self.speed_count + speed_index
 
+    def coast_node(self, gear, speed_index):
+        """Both clutch states can enter the same unpowered transition."""
+        return self.physical_nodes + self.node(gear, speed_index)
+
     def decode(self, node):
-        """Return speed and the engaged gear, which is None while declutched."""
+        """Return speed and the signed gear mode."""
         state, speed_index = divmod(int(node) % self.layer_size, self.speed_count)
-        gear = None if state == self.declutched else state + 1
+        gear = state + 1 if state < self.gear_count else -(state - self.gear_count + 1)
         return float(self.speeds[speed_index]), gear
 
     def engagement(self, gear, v0, prior):
@@ -642,53 +649,67 @@ class RouteModel:
         base_cost = (tracking + self.time_weight * duration) / self.time_scale
         blocks = []
         valid_open = allowed & (force <= 0)
-        rows, cols = np.nonzero(valid_open)
+        coast_rows, coast_cols = np.nonzero(valid_open)
         coast_fuel = idle_flow * duration
         coast_costs = base_cost + self.fuel_weight * coast_fuel / self.fuel_scale
-        for from_state in range(self.gear_count + 1):
-            blocks.append(
-                Edges(
-                    self.node(from_state, rows),
-                    self.node(self.declutched, cols),
-                    coast_costs[rows, cols],
-                    duration[rows, cols],
-                    coast_fuel[rows, cols],
-                    np.zeros(len(rows)),
-                    -force[rows, cols],
-                    np.zeros(len(rows)),
-                    np.ones(len(rows)),
-                )
-            )
         for gear in range(1, self.gear_count + 1):
+            for prior in range(1, self.gear_count + 1):
+                clicks = abs(gear - prior)
+                keep = (
+                    duration[coast_rows, coast_cols]
+                    >= clicks * vehicle.drivetrain.shift_time_s
+                    if clicks
+                    else slice(None)
+                )
+                r, c = coast_rows[keep], coast_cols[keep]
+                costs = coast_costs[r, c] + clicks * SHIFT_COST_S / self.time_scale
+                zeros = np.zeros(len(r))
+                blocks.append(
+                    Edges(
+                        self.coast_node(prior, r),
+                        self.node(-gear, c),
+                        costs,
+                        duration[r, c],
+                        coast_fuel[r, c],
+                        zeros,
+                        -force[r, c],
+                        zeros,
+                        np.ones(len(r)),
+                    )
+                )
             ratio = self.wheel_torque_ratios[gear - 1]
             factor = self.rpm_factors[gear - 1]
             rpm = mean_speed * factor
-            launch = rpm < engine.idle_rpm if gear == 1 else np.zeros_like(rpm, bool)
-            rpm = np.where(launch, self.launch_rpm, rpm)
+            launch = (v0 * factor < self.launch_rpm) & (v1 > v0) & (gear == 1)
+            rpm = np.where(launch, np.maximum(rpm, self.launch_rpm), rpm)
             full = self.engine.limits(rpm, density)[1]
             # Damp high-RPM drive near the governor.
             governor = np.clip((engine.redline_rpm - rpm) / 150, 0, 1)
-            # Torque that accelerates the crank with the gearbox, absent in a slipping launch.
-            crank_torque = np.where(
-                launch, 0.0, self.crank_inertia * ratio * acceleration
+            # The crank only accelerates with the wheel after the clutch locks.
+            speed_square_gain = v1**2 - v0**2
+            coupled_share = np.divide(
+                np.maximum(0, v1**2 - (self.launch_rpm / factor) ** 2),
+                speed_square_gain,
+                out=np.ones_like(acceleration),
+                where=launch,
             )
+            crank_torque = self.crank_inertia * ratio * acceleration * coupled_share
             usable_rpm = (
                 (v0 * factor <= engine.redline_rpm)
                 & (v1 * factor <= engine.redline_rpm)
                 & ((rpm >= 1.15 * engine.idle_rpm) | (force <= 0) | (gear == 1))
             )
-            modes = [(gear - 1, False), (self.declutched, None)]
-            modes += [
-                (prior - 1, prior)
-                for prior in (gear - 1, gear + 1)
-                if 1 <= prior <= self.gear_count
+            modes = [gear, -gear] + [
+                prior for prior in (gear - 1, gear + 1) if 1 <= prior <= self.gear_count
             ]
-            for from_state, prior in modes:
-                if prior is False:
+            for prior in modes:
+                if prior == gear:
                     delay = work = 0.0
                 else:
-                    delay, work, _, _ = self.engagement(gear, v0, prior)
-                shifting = prior not in (False, None)
+                    delay, work, _, _ = self.engagement(
+                        gear, v0, prior if prior > 0 else None
+                    )
+                shifting = prior > 0 and prior != gear
                 engaged = np.maximum(0, duration - delay)
                 share = np.divide(
                     engaged, duration, out=np.zeros_like(duration), where=duration > 0
@@ -723,7 +744,7 @@ class RouteModel:
                 net_drive = drive * share_rc - work_rc / length
                 brakes = np.maximum(0, net_drive - force[rows, cols])
                 keep = brakes <= brake_capacity + 1e-9
-                if prior is None:
+                if prior < 0:
                     # Braking through re-engagement matches braking declutched
                     # and engaging in the next interval, so omit it to bound the graph.
                     keep &= brakes <= 1e-9
@@ -737,14 +758,14 @@ class RouteModel:
                 )
                 if shifting:
                     costs = costs + SHIFT_COST_S / self.time_scale
-                elif prior is None:
+                elif prior < 0:
                     # Re-engaging after a declutched glide completes one clutch
                     # cycle: a rider-effort and wear cost, like a start-up cost.
                     costs = costs + self.clutch_penalty / self.fuel_scale
                 blocks.append(
                     Edges(
-                        self.node(from_state, rows[keep]),
-                        self.node(gear - 1, cols[keep]),
+                        self.node(prior, rows[keep]),
+                        self.node(gear, cols[keep]),
                         costs[keep],
                         duration_rc[keep],
                         fuel[keep],
@@ -759,14 +780,19 @@ class RouteModel:
     def replay(self, index, v0, v1, previous_gear, gear):
         """Exact physics of one interval between any two speeds.
 
-        Gears are None when declutched. Returns a plan row followed by the
+        Gears are negative when declutched. Returns a plan row followed by the
         interval's objective cost, or None if the transition is infeasible.
         """
         edges = self.segment(
             *self.segments[index], pair=(np.array([[v0]]), np.array([[v1]]))
         )
-        state = self.declutched if gear is None else gear - 1
-        prior = self.declutched if previous_gear is None else previous_gear - 1
+        state = self.node(gear, 0) // self.speed_count
+        tail = (
+            self.node(previous_gear, 0)
+            if gear > 0
+            else self.coast_node(abs(previous_gear), 0)
+        )
+        prior = tail // self.speed_count
         size = self.speed_count
         match = np.flatnonzero(
             (edges.tails // size == prior) & (edges.heads // size == state)
@@ -797,8 +823,30 @@ class RouteModel:
                 raise GridTooLarge(
                     "The optimization grid is too large. Increase the distance or speed step, or shorten the route."
                 )
-            if not reachable[index].any():
+            active_nodes = np.flatnonzero(reachable[index, : self.physical_nodes])
+            if not len(active_nodes):
                 continue
+            # Share each unpowered edge between coupled and already-open
+            # sources. The auxiliary node only has outgoing coast edges.
+            coast_nodes = self.physical_nodes + active_nodes % (
+                size - self.physical_nodes
+            )
+            reachable[index, coast_nodes] = True
+            zeros = np.zeros(len(active_nodes))
+            blocks.append(
+                Edges(
+                    active_nodes + index * size,
+                    coast_nodes + index * size,
+                    zeros,
+                    zeros,
+                    zeros,
+                    zeros,
+                    zeros,
+                    zeros,
+                    zeros,
+                )
+            )
+            transition_count += len(active_nodes)
             block = template(*segment)
             candidates = [
                 replace(
@@ -850,16 +898,21 @@ def path_rows(model, edges, path):
     """Per-interval rows of a solver path, expanding multi-interval glides.
 
     A row is (interval, v0, v1, previous gear, gear, duration, fuel, load,
-    brake force, drive force); a gear of None means declutched.
+    brake force, drive force); a negative gear means declutched.
     """
     size = model.layer_size
     rows, node = [], model.source
+    coast_origin = None
     for edge in path[:-1]:
         tail, head = int(edges.tails[edge]), int(edges.heads[edge])
         start, span = tail // size, int(edges.span[edge])
         if tail != node or head // size != start + span:
             raise RuntimeError("The solver returned a discontinuous route plan.")
-        v0, previous_gear = model.decode(tail)
+        if span == 0:
+            coast_origin, node = tail, head
+            continue
+        v0, previous_gear = model.decode(tail if coast_origin is None else coast_origin)
+        coast_origin = None
         v1, engaged_gear = model.decode(head)
         if span == 1:
             rows.append(
@@ -900,9 +953,8 @@ def plan_result(model, rows):
     energy = dict.fromkeys(
         ("drive_j", "aero_j", "rolling_j", "grade_j", "brake_j"), 0.0
     )
-    plan, telemetry, shifts = [], [], []
+    plan, telemetry, rpm_trace, shifts = [], [], [], []
     peak_speed = model.settings.start_speed_mps
-    selected_gear = model.initial_gear
     if len(rows) != len(model.segments) or [row[0] for row in rows] != list(
         range(len(model.segments))
     ):
@@ -912,8 +964,8 @@ def plan_result(model, rows):
             index,
             v0,
             v1,
-            previous_gear,
-            engaged_gear,
+            previous_mode,
+            mode,
             duration,
             mass,
             load,
@@ -921,8 +973,16 @@ def plan_result(model, rows):
             drive,
         ) = row
         left, right = model.stations[index : index + 2]
-        clutch = engaged_gear is not None
-        gear = engaged_gear if clutch else selected_gear
+        clutch = mode > 0
+        gear = abs(mode)
+        previous_gear = abs(previous_mode)
+        clicks = abs(gear - previous_gear)
+        if (
+            clutch and clicks > 1
+        ) or clicks * vehicle.drivetrain.shift_time_s > duration:
+            raise RuntimeError(
+                "The selected route plan has an infeasible sequential gear change."
+            )
         road = model.route.at((left + right) / 2)
         length, mid_speed = right - left, (v0 + v1) / 2
         loads = road_loads(road, vehicle, mid_speed, model.mass)
@@ -932,39 +992,86 @@ def plan_result(model, rows):
         )
         factor = model.rpm_factors[gear - 1]
         rpm = max(engine.idle_rpm, mid_speed * factor) if clutch else engine.idle_rpm
-        launch = clutch and gear == 1 and v0 * factor < engine.idle_rpm
-        slip_duration = heat = 0.0
-        if launch and v1 > v0:
-            slip_duration = duration * min(
-                1, (engine.idle_rpm / factor - v0) / (v1 - v0)
+        launch = clutch and gear == 1 and v0 * factor < model.launch_rpm and v1 > v0
+        delay = sync_time = heat = 0.0
+        if clutch and mode != previous_mode:
+            delay, _, heat, sync_time = map(
+                float,
+                model.engagement(
+                    gear, v0, previous_mode if previous_mode > 0 else None
+                ),
             )
+        lock_time = delay
+        if launch:
+            lock_time = max(
+                delay, duration * (model.launch_rpm / factor - v0) / (v1 - v0)
+            )
+            launch_slip = max(0, min(duration, lock_time) - delay)
             closed, full = model.engine.limits(model.launch_rpm, loads.density)
             launch_torque = max(0.0, float(closed + load * (full - closed)))
-            heat = (
+            slip_start = (v0 + (v1 - v0) * delay / duration) * factor
+            slip_end = min(model.launch_rpm, v1 * factor)
+            heat += (
                 launch_torque
-                * max(0, model.launch_rpm - (v0 * factor + engine.idle_rpm) / 2)
+                * max(0, model.launch_rpm - (slip_start + slip_end) / 2)
                 * RPM_TO_RAD_S
-                * slip_duration
+                * launch_slip
             )
             rpm = max(rpm, model.launch_rpm)
-        if clutch and engaged_gear != previous_gear:
-            prior = previous_gear  # None when re-engaging from declutched.
-            _, _, sync_heat, sync_time = model.engagement(gear, v0, prior)
-            slip_duration = min(duration, slip_duration + float(sync_time))
-            heat += float(sync_heat)
+        else:
+            launch_slip = 0.0
+        slip_duration = min(duration, sync_time + launch_slip)
         slip_s += slip_duration
         slip_j += heat
-        if gear != selected_gear:
-            delay = vehicle.drivetrain.shift_time_s if previous_gear else 0.0
-            acceleration = (v1 - v0) / duration
+        acceleration = (v1 - v0) / duration
+
+        def position(offset):
+            if offset == duration:
+                return right
+            return left + v0 * offset + 0.5 * acceleration * offset**2
+
+        direction = 1 if gear > previous_gear else -1
+        for click, next_gear in enumerate(
+            range(previous_gear + direction, gear + direction, direction), 1
+        ):
+            shift_time = click * vehicle.drivetrain.shift_time_s
             shifts.append(
                 {
-                    "distance_m": left + v0 * delay + 0.5 * acceleration * delay**2,
-                    "time_s": time + delay,
-                    "gear": gear,
+                    "distance_m": position(shift_time),
+                    "time_s": time + shift_time,
+                    "gear": next_gear,
                 }
             )
-            selected_gear = gear
+
+        def interval_rpm(offset):
+            if not clutch:
+                return engine.idle_rpm
+            floor = model.launch_rpm if launch else engine.idle_rpm
+            return max(floor, (v0 + acceleration * offset) * factor)
+
+        rpm_points = []
+        if delay:
+            free_start = (
+                max(engine.idle_rpm, v0 * model.rpm_factors[previous_mode - 1])
+                if previous_mode > 0
+                else engine.idle_rpm
+            )
+            rpm_points.append((0.0, free_start, False))
+        rpm_points.append((delay, interval_rpm(delay), clutch and delay >= lock_time))
+        if delay < lock_time < duration:
+            rpm_points.append((lock_time, interval_rpm(lock_time), True))
+        rpm_points.append(
+            (duration, interval_rpm(duration), clutch and duration >= lock_time)
+        )
+        for offset, point_rpm, locked in rpm_points:
+            rpm_trace.append(
+                {
+                    "distance_m": position(offset),
+                    "time_s": time + offset,
+                    "rpm": point_rpm,
+                    "clutch": locked,
+                }
+            )
         if acceleration_to_50 is None and v0 < 50 / 3.6 <= v1:
             acceleration_to_50 = time + duration * (50 / 3.6 - v0) / (v1 - v0)
         peak_speed = max(peak_speed, v1)
@@ -993,6 +1100,7 @@ def plan_result(model, rows):
                 "speed_mps": v0,
                 "fuel_kg": fuel,
                 **controls,
+                "rpm": rpm_points[0][1],
             }
         )
         plan.append(
@@ -1022,6 +1130,7 @@ def plan_result(model, rows):
             "time_s": time,
             "speed_mps": finish_speed,
             "fuel_kg": fuel,
+            "rpm": rpm_trace[-1]["rpm"],
         }
     )
     kinetic_delta = (
@@ -1034,6 +1143,7 @@ def plan_result(model, rows):
         "reason": None,
         "plan": plan,
         "telemetry": telemetry,
+        "rpm_trace": rpm_trace,
         "shifts": shifts,
         "summary": {
             "distance_m": model.route.length,

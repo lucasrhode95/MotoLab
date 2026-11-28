@@ -13,7 +13,7 @@ from motolab.domain import (
     Vehicle,
     normalize_route,
 )
-from motolab.optimizer import RouteModel, Tracking, solve
+from motolab.optimizer import SHIFT_COST_S, RouteModel, Tracking, solve
 from motolab.physics import (
     AIR_REFERENCE,
     EngineModel,
@@ -270,6 +270,20 @@ def test_clutch_engagement_energy(vehicle):
     )
 
 
+def test_declutched_gear_clicks_require_time_and_add_cost(vehicle):
+    route = read_route("flat.json")
+    model = RouteModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
+    staying = model.replay(0, 9.0, 8.0, 1, -1)
+    shifting = model.replay(0, 9.0, 8.0, 1, -5)
+    assert shifting[0][5:7] == staying[0][5:7]
+    assert shifting[1] - staying[1] == pytest.approx(
+        4 * SHIFT_COST_S / model.time_scale
+    )
+    assert model.replay(0, 30.0, 27.0, -1, -2) is not None
+    assert model.replay(0, 30.0, 27.0, -1, -5) is None
+    assert model.replay(0, 8.0, 7.0, -1, 5) is None
+
+
 @pytest.mark.parametrize("fixture", ["flat", "hills", "uphill", "downhill"])
 def test_solver_persists_selected_transitions(fixture, vehicle):
     route = read_route(f"{fixture}.json")
@@ -302,6 +316,16 @@ def test_solver_persists_selected_transitions(fixture, vehicle):
         assert 0 <= left["brake"] <= 1 + 1e-9
         assert 0 <= left["load"] <= 1
     assert telemetry[-1]["fuel_kg"] == summary["fuel_kg"]
+    gears = [telemetry[0]["gear"], *(shift["gear"] for shift in solution["shifts"])]
+    assert all(abs(a - b) == 1 for a, b in zip(gears, gears[1:]))
+    if fixture == "flat":
+        launch, lock, coupled, following = solution["rpm_trace"][:4]
+        assert launch["rpm"] == lock["rpm"] == 1.5 * vehicle.engine.idle_rpm
+        assert not launch["clutch"] and lock["clutch"]
+        assert 0 < lock["distance_m"] < coupled["distance_m"] == following["distance_m"]
+        assert coupled["rpm"] == pytest.approx(
+            plan[0]["end_speed_mps"] * rpm_per_mps(vehicle)[0]
+        )
 
 
 def test_solver_reaches_stopped_finish(vehicle):

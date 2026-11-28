@@ -101,12 +101,16 @@ cold that narrowed when warm.
   energy balance includes aerodynamic, rolling, grade, drive and braking work
   and the kinetic energy of the wheels. The model omits rollback, cold start,
   lateral and pitch dynamics, and thermal effects.
-- Declutched intervals idle and the selected gear is free: a glide can end in
-  any gear. Clutch engagement brings the crank from its free speed `ω₀` to
+- Declutched intervals idle and retain the selected gear. One control
+  interval can contain several sequential clicks if their total shift time
+  fits. Each click incurs a cost and appears in the gear trace. A multi-interval
+  natural glide holds its selected gear. Clutch engagement brings the crank from its free speed `ω₀` to
   the gearbox speed `ω`. The wheels supply `J·ω·(ω − ω₀)`, of which
   `½J·(ω − ω₀)²` is slip heat. After a gear change the crank starts from the
   previous gear's speed, slowed by friction and pumping during the shift
-  delay. First gear may slip at low speed during launch.
+  delay. First gear slips at the launch RPM until the gearbox catches up.
+  The engine trace samples the start of launch, clutch lock and the coupled
+  endpoint. At a clutch boundary, separate samples show each side.
 - The editable route step aligns authored breakpoints. The control grid
   preserves those effective breakpoints and uses a nominal interval at least
   as large as the chosen step, 12.5 m, the route length divided by 1,000,
@@ -117,8 +121,8 @@ cold that narrowed when warm.
 ## Solver model
 
 The optimizer maps route conditions, vehicle parameters and settings to a
-directed acyclic graph. A node records the station, speed and either the
-engaged gear or the declutched state. Each edge represents an allowed
+directed acyclic graph. A node records the station, speed, selected gear and
+whether the clutch is engaged. Each edge represents an allowed
 transition, with predicted time, fuel, and objective cost. For a distance
 interval `ds`, the required acceleration is `(v_end² - v_start²) / (2 ds)`.
 The necessary wheel force follows from effective mass times acceleration

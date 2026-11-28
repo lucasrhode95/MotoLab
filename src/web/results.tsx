@@ -133,7 +133,9 @@ export function Results({ project, run, result, edit }: { project: Project; run?
   };
   const fit = (series: Series[], fallback: number[]) => zoom.zoomed ? fitTicks(series, zoom.view, fallback) : fallback;
   const speedSeries = [data("v", "Speed", 0, s => s.speed_mps * 3.6)];
-  const rpmSeries = [data("rpm", "RPM", 2, s => s.rpm)];
+  const rpmTrace = result.rpm_trace ?? [];
+  const rpmSeries: Series[] = [{ key: "rpm", label: "RPM", color: chartColors[2],
+    values: rpmTrace.map(sample => [x(sample), sample.rpm]) }];
   const fuelSeries = [data("fuel", "Accumulated fuel", 3, s => s.fuel_kg / density * 1000)];
   // Gear and control percentages keep fixed scales; continuous traces rescale to the zoomed view.
   const charts: [string, string, number[], Series[]][] = [
@@ -143,7 +145,8 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     ["Controls", "%", [0, 50, 100], [
       data("load", "Engine load", 0, s => { const load = s.load ?? s.throttle; return load === undefined ? undefined : load * 100; }, true),
       data("brk", "Brake", 2, s => s.brake === undefined ? undefined : s.brake * 100, true),
-      { ...data("clutch", "Clutch fully engaged", 3, s => s.clutch === undefined ? undefined : Number(s.clutch) * 100, true), dash: true },
+      { key: "clutch", label: "Clutch fully engaged", color: chartColors[3], step: true, dash: true,
+        values: rpmTrace.map(sample => [x(sample), Number(sample.clutch) * 100]) },
     ]],
     ["Fuel used", "mL", fit(fuelSeries, yTicks(summary.fuel_l * 1000)), fuelSeries],
   ];

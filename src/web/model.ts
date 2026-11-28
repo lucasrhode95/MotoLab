@@ -99,6 +99,7 @@ export type Result = {
   } | null;
   goal?: { target_s: number; difference_s: number } | null;
   telemetry?: Sample[];
+  rpm_trace?: (Pick<Sample, "distance_m" | "time_s"> & { rpm: number; clutch: boolean })[];
   shifts?: { time_s: number; distance_m: number; gear: number }[];
 };
 export const objectiveLabel: Record<Objective, string> = { economy: "Economy", performance: "Performance", balanced: "Balanced" };

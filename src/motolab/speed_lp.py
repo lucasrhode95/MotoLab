@@ -258,9 +258,9 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
     injected = model.engine.injected
 
     def mode(row):
-        """Graph mode of a row: None declutched, or (gear, fuel cut)."""
+        """Engine mode: None declutched, or (gear, fuel cut)."""
         gear = row[4]
-        if gear is None:
+        if gear < 0:
             return None
         return gear, injected and row[6] == 0
 
@@ -330,6 +330,9 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
         if current is None:
             solver.Add(mass * acceleration + resist == -brake)
             solver.Add(fuel >= idle * time)
+            clicks = abs(abs(row[3]) - abs(row[4]))
+            if clicks:
+                solver.Add(time >= clicks * vehicle.drivetrain.shift_time_s)
         else:
             gear, cut = current
             fit = cached_fit(model, gear, groups[k])
@@ -367,10 +370,10 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
                     / model.clutch_torque_limit,
                 )
                 delay = sync + (
-                    vehicle.drivetrain.shift_time_s if previous is not None else 0.0
+                    vehicle.drivetrain.shift_time_s if previous > 0 else 0.0
                 )
                 lost = min(1.0, delay * quick / length) * fit.peak
-                if previous is not None:
+                if previous > 0:
                     solver.Add(time >= SHIFT_MIN_S)
                 else:
                     solver.Add(brake == 0)  # The graph omits braking re-engagements.
