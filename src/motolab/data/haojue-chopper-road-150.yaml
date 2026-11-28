@@ -17,6 +17,7 @@ engine:
   friction: {constant_bar: 0.6, per_krpm_bar: 0.10, per_krpm2_bar: 0.012}
   closed_pumping_mep_bar: 0.8
   crank_inertia_kg_m2: 0.006
+  accessory_power_w: 100
 drivetrain:
   primary_ratio: 3.333
   final_ratio: 3.000
@@ -63,6 +64,9 @@ provenance:
     kind: estimated
     reference: https://doi.org/10.4271/890836
     note: Willans-type mean-effective-pressure model. Friction follows the quadratic speed form of Patton, Nitschke and Heywood with coefficients chosen for a small air-cooled single. Closed-throttle pumping, indicated efficiency and carburetor equivalence ratios are typical literature values. No Haojue part-load, overrun, idle-fuel or reference-fuel measurements were used.
+  accessory_load:
+    kind: estimated
+    note: Mechanical power for the alternator with the headlight always on. Small motorcycles usually use shunt regulators, which load the stator near full output whatever the electrical demand. Unmeasured.
   rotating_inertia:
     kind: estimated
     note: Crank, flywheel rotor and clutch inertia referred to the crankshaft, scaled from published 125 cc flywheel measurements. Wheel inertia sums both spoked wheels with tyres.

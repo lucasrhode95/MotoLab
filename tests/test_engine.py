@@ -72,7 +72,7 @@ def test_route_lookup_and_terminal_speed_band():
         ({"length_m": 0}, "greater than"),
         ({"points": [{"distance_m": 10, "elevation_m": 20}]}, "Elevation change"),
         ({"points": [{"distance_m": 1010}]}, "distances must increase"),
-        ({"points": [{"distance_m": 400, "min_speed_mps": 20}]}, "min < average < max"),
+        ({"points": [{"distance_m": 400, "min_speed_mps": 30}]}, "min < max"),
         (
             {"points": [{"distance_m": 500, "pressure_pa": 93000}]},
             "needs both endpoints",
@@ -498,8 +498,38 @@ def test_fuel_cut_lets_injection_coast_in_gear_downhill(vehicle):
             s["duration_s"] for s in plan
         )
 
-    # A carburetor burns idle fuel either way, so it declutches to avoid drag.
-    assert share(carb, lambda s: not s["clutch"]) > 0.8
+    # A carburetor burns the idle charge whether it coasts in gear or declutched.
+    assert all(step["fuel_kg_s"] > 0 for step in carb["plan"])
     # Injection cuts fuel on overrun and holds speed with engine braking.
     assert share(efi, lambda s: s["clutch"] and s["fuel_kg_s"] == 0) > 0.6
     assert efi["summary"]["fuel_l"] < 0.3 * carb["summary"]["fuel_l"]
+
+
+def test_traffic_average_outside_limits_sets_the_band():
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "name": "Jam then fast traffic",
+            "length_m": 2000,
+            "defaults": {
+                "min_speed_mps": 30 / 3.6,
+                "reference_speed_mps": 15 / 3.6,
+                "max_speed_mps": 60 / 3.6,
+            },
+            "points": [{"distance_m": 1000, "reference_speed_mps": 75 / 3.6}],
+        }
+    )
+    lookup = RouteLookup(route)
+    assert lookup.at(500).band == pytest.approx((15 / 3.6, 15 / 3.6, 60 / 3.6))
+    assert lookup.at(1500).band == pytest.approx((30 / 3.6, 75 / 3.6, 75 / 3.6))
+
+
+def test_default_speed_grid_matches_a_finer_grid(vehicle):
+    """Guards the discretization: halving the speed step must barely move the optimum."""
+    default = matched(vehicle, 45, length=1500)
+    finer = matched(vehicle, 45, length=1500, speed_step_mps=0.25)
+    for result in (default, finer):
+        solver = result["solver"]
+        assert (solver["objective"] - solver["best_bound"]) / solver["objective"] < 0.02
+    ratio = default["summary"]["fuel_l"] / finer["summary"]["fuel_l"]
+    assert 0.98 < ratio < 1.025

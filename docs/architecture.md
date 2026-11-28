@@ -295,7 +295,7 @@ distance.
 | --- | --- |
 | Elevation, temperature, humidity, longitudinal wind | Linear interpolation between resolved values |
 | Explicit pressure | Linear if a valid series is supplied. Otherwise use the atmosphere model where pressure is absent, following a documented normalization rule |
-| Optional minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. An authored profile defines a preferred band and cruising target for the whole route. Validate `0 ≤ min < average < max` for the resolved profile. |
+| Optional minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. An authored profile defines a preferred band and cruising target for the whole route. Validate `0 ≤ min < max` for the resolved profile. The average is the expected traffic speed and may lie outside the limits, as in a jam or where traffic exceeds the posted limit. Traffic sets the pace: the effective band stretches to include the average. |
 | Surface | Piecewise constant. Supply as an optional field when the model supports it. |
 | Elevation-derived grade | Use the current elevation segment and the terminal segment at the endpoint. Expose any percent-grade convention explicitly |
 | Coordinates, curvature, other geometry | Optional when relevant. Establish semantics alongside geographic ingestion |

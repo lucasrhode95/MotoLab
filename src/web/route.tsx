@@ -31,7 +31,7 @@ const measurementHelp: Record<Field, string> = {
   headwind_mps: "Wind along the route. Positive values blow against the motorcycle. Negative values are a tailwind.",
   pressure_pa: "Local atmospheric pressure in hectopascals. An explicit pressure series overrides the estimate from altitude.",
 };
-const speedHelp = "The dashed lines mark the preferred speed band. Sustained departures cost more than short transients, such as accelerating from a stop. The solid line sets the cruising target. The switch in Simulation (advanced) controls the speed targets and the optional Economy time goal.";
+const speedHelp = "The dashed lines mark the preferred speed band. Sustained departures cost more than short transients, such as accelerating from a stop. The solid line is the average traffic speed and sets the cruising target. It may lie outside the band, as in a jam or where traffic exceeds the limit; the band then stretches to include it, so riding with traffic is not penalized. The switch in Simulation (advanced) controls the speed targets and the optional Economy time goal.";
 const ui = (field: Field, value: number) => field.endsWith("_mps") ? value * 3.6 : field === "temperature_k" ? value - 273.15 : field === "pressure_pa" ? value / 100 : value;
 const si = (field: Field, value: number) => field.endsWith("_mps") ? value / 3.6 : field === "temperature_k" ? value + 273.15 : field === "pressure_pa" ? value * 100 : value;
 const rounded = (value: number) => Number(value.toFixed(6));

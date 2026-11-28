@@ -190,9 +190,14 @@ class EngineModel:
         )
 
     def fmep(self, rpm):
+        """Mechanical friction plus the accessory drive, as a mean effective pressure."""
         friction = self.engine.friction
-        krpm = np.asarray(rpm) / 1000
-        return 1e5 * (
+        rpm = np.asarray(rpm)
+        krpm = rpm / 1000
+        accessory = self.engine.accessory_power_w / (
+            np.maximum(rpm, 1.0) * RPM_TO_RAD_S * self.mep_to_torque
+        )
+        return accessory + 1e5 * (
             friction.constant_bar
             + friction.per_krpm_bar * krpm
             + friction.per_krpm2_bar * krpm**2

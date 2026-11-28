@@ -16,6 +16,7 @@ const parameterHelp = {
   displacement_cc: "Swept volume of all cylinders. It converts mean effective pressures to torque for the friction, pumping and fuel model.",
   indicated_efficiency: "Share of the fuel's energy turned into work on the pistons before friction and pumping losses. Small air-cooled engines are typically 0.30–0.35.",
   closed_pumping_mep_bar: "Pumping loss with the throttle closed, as a mean effective pressure. It falls toward zero at full load and sets much of the light-load fuel penalty and engine braking.",
+  accessory_power_w: "Mechanical power the crankshaft supplies to the alternator, ignition and lights whenever it turns. Small motorcycles with always-on headlights and shunt regulators draw roughly 80–150 W.",
   crank_inertia_kg_m2: "Rotating inertia of the crankshaft, flywheel and clutch referred to the crankshaft. It adds to acceleration effort in gear and to clutch re-engagement work.",
   friction_constant: "Constant term of the friction mean effective pressure, in bar.",
   friction_linear: "Friction mean effective pressure added per 1,000 RPM, in bar.",
@@ -47,7 +48,7 @@ const injection: FuelSystem = { kind: "injection", part_load_equivalence: 1, idl
 const blank: Vehicle = {
   schema_version: 2, name: "", market: "",
   engine: { displacement_cc: 150, idle_rpm: 1500, redline_rpm: 9500, peak_power: null, peak_torque: null, samples: [],
-    fuel_system: carburetor, indicated_efficiency: 0.32, closed_pumping_mep_bar: 0.8, crank_inertia_kg_m2: 0.006,
+    fuel_system: carburetor, indicated_efficiency: 0.32, closed_pumping_mep_bar: 0.8, crank_inertia_kg_m2: 0.006, accessory_power_w: 100,
     friction: { constant_bar: 0.6, per_krpm_bar: 0.1, per_krpm2_bar: 0.012 } },
   drivetrain: { primary_ratio: 3.3, final_ratio: 3, gears: [3, 1.9, 1.45, 1.17, 0.96], efficiency: 0.91, shift_time_s: 0.35 },
   chassis: { reference_mass_kg: 125, mass_basis: "running_order", reference_fuel_l: 0, operating_fluids_kg: 0,
@@ -166,7 +167,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
             {([
               ["displacement_cc", "Displacement (cm³)", 20, 3000], ["idle_rpm", "Warm idle (RPM)", 400, 4000],
               ["redline_rpm", "Maximum RPM", 401, 24000], ["indicated_efficiency", "Indicated efficiency", 0.15, 0.5],
-              ["closed_pumping_mep_bar", "Closed-throttle pumping (bar)", 0, 1], ["crank_inertia_kg_m2", "Crank inertia (kg·m²)", 0.0001, 1],
+              ["closed_pumping_mep_bar", "Closed-throttle pumping (bar)", 0, 1], ["crank_inertia_kg_m2", "Crank inertia (kg·m²)", 0.0001, 1], ["accessory_power_w", "Alternator and lights (W)", 0, 5000],
             ] as const).map(([key, label, min, max]) => <Numeric key={key} label={label} help={parameterHelp[key]} value={vehicle.engine[key]} min={min} max={max} disabled={readOnly}
               change={value => { if (value !== null) patch("engine", { [key]: value }); }} />)}
             {([

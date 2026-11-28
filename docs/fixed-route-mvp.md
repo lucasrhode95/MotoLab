@@ -42,7 +42,7 @@ air charge `x` (1 at full load) and torque `T = bmep · V_d / 4π`:
 ```text
 imep_full(rpm, ρ) = (bmep_full_catalog(rpm) + fmep(rpm)) · ρ / ρ_ref
 bmep(x)           = x · imep_full − fmep(rpm) − pmep_closed · (1 − x)
-fmep(rpm)         = a + b · krpm + c · krpm²                (bar)
+fmep(rpm)         = a + b · krpm + c · krpm² + P_accessory / (ω · V_d / 4π)
 fuel              = x · imep_full · V_d · rpm / 120 / (η_i · LHV) · φ(x)
 ```
 
@@ -53,17 +53,22 @@ fuel              = x · imep_full · V_d · rpm / 120 / (η_i · LHV) · φ(x)
   The Haojue coefficients (0.6, 0.10, 0.012 bar) and 0.8 bar closed-throttle
   pumping are estimates for a small air-cooled single.
   [SAE 890836](https://doi.org/10.4271/890836).
+- The alternator, ignition and lights draw a constant accessory power
+  (100 W, estimated) whenever the crankshaft turns. Small motorcycles with
+  always-on headlights usually use shunt regulators, which load the stator
+  near full output regardless of electrical demand. The catalog peaks are
+  taken as net ratings with this load connected.
 - A closed throttle is choked, so it passes a constant air mass flow: the
   idle charge at idle RPM. That charge sets the lowest fired torque at every
   speed. Idle fuel follows from friction, pumping and efficiency with no
-  separate constant (about 0.12 L/h for the Haojue).
+  separate constant (about 0.16 L/h for the Haojue).
 - Fuel burns at a constant gross indicated efficiency `η_i` (0.32) with the
   fuel's lower heating value (38.4 MJ/kg for Brazilian E30 gasoline by a mass
   mixing rule). The equivalence ratio `φ` is supplied by the fuel system.
   Fuel beyond stoichiometric adds no torque.
 - Light load is inefficient for the physical reason it is in a throttled
   engine: friction and pumping take a larger share. The Haojue carburetor
-  map has its lowest BSFC near 90% load, about 380 g/kWh with E30.
+  map has its lowest BSFC near 90% load, about 390 g/kWh with E30.
 - Brake specific fuel consumption, part-load mixture, idle fuel and engine
   braking remain unvalidated against Haojue measurements.
 
@@ -75,13 +80,14 @@ fuel              = x · imep_full · V_d · rpm / 120 / (η_i · LHV) · φ(x)
 | Idle and near-closed throttle | 1.15 | 1.00 |
 | Full load | 1.15 | 1.10 |
 | Thin air | Fixed jets meter by volume, so `φ` rises by √(ρ_jet/ρ) | Compensated |
-| Closed throttle in gear | Keeps burning the idle charge: idle fuel flow, about −2 N·m at 5,000 RPM | Cuts fuel above 2,000 RPM: zero flow, about −2.5 N·m at 5,000 RPM |
+| Closed throttle in gear | Keeps burning the idle charge: idle fuel flow, about −2.1 N·m at 5,000 RPM | Cuts fuel above 2,000 RPM: zero flow, about −2.75 N·m at 5,000 RPM |
 
 The difference that matters most for strategy is overrun. A carburetted
 motorcycle burns idle fuel whether it coasts in gear or declutched, so it
-prefers declutched glides that avoid engine braking. Injection makes in-gear
+glides declutched on level road to avoid engine braking; where braking is
+needed anyway, either costs the same fuel. Injection makes in-gear
 coasting free, which wins whenever braking is needed anyway, for example on a
-speed-limited descent. Warm, injection is about 8% more economical in steady
+speed-limited descent. Warm, injection is about 9% more economical in steady
 cruise on this profile. A 125 cc dynamometer comparison found a 12–17% gap
 cold that narrowed when warm.
 [SAE 2012-32-0067](https://doi.org/10.4271/2012-32-0067).
@@ -165,6 +171,10 @@ combines the two costs using the selected fuel weight. Each objective adds
 0.25 seconds of equivalent cost per completed gear change and duration-
 weighted quadratic deviations below the minimum, above the maximum, and
 from the average. The average deviation uses speed clamped to the band.
+The average is the expected traffic speed and may lie outside the authored
+limits, for example in a jam or where traffic exceeds the posted limit.
+Traffic sets the pace: the effective band then stretches to include the
+average, so riding with traffic carries no band penalty.
 The provisional weights are 22 for below, 55 for above, and 5 for average
 deviation. A rolling finish must meet the minimum of the final traversed
 section when targets are enabled. The global switch removes speed and
@@ -181,12 +191,12 @@ fuel, a standing start, and a rolling finish. These are model predictions.
 
 | Route | Targets | Objective | Time (s) | Fuel (mL) | Finish (km/h) |
 | --- | --- | --- | ---: | ---: | ---: |
-| Flat, 1 km | On | Economy | 80.1 | 20.6 | 37.8 |
-| Flat, 1 km | On | Balanced | 76.8 | 22.5 | 41.4 |
-| Flat, 1 km | On | Performance | 73.6 | 29.8 | 52.2 |
-| Hills, 4.5 km | On | Economy | 367.4 | 88.7 | 32.4 |
-| Hills, 4.5 km | Off | Economy | 663.9 | 58.2 | 21.6 |
-| Downhill, 1 km | Off | Economy | 70.5 | 2.4 | 77.4 |
+| Flat, 1 km | On | Economy | 80.1 | 21.5 | 37.8 |
+| Flat, 1 km | On | Balanced | 76.8 | 23.4 | 41.4 |
+| Flat, 1 km | On | Performance | 73.6 | 30.7 | 52.2 |
+| Hills, 4.5 km | On | Economy | 366.5 | 92.9 | 32.4 |
+| Hills, 4.5 km | Off | Economy | 637.5 | 65.9 | 21.6 |
+| Downhill, 1 km | Off | Economy | 70.5 | 3.3 | 77.4 |
 
 ## Riding strategy study
 
@@ -196,12 +206,12 @@ is the best gear at constant speed. Solver gaps were below 2%.
 
 | Average | Carburetor steady | Carburetor optimal | Gain | Declutched | Speed swing | Injection steady | Injection optimal | Gain |
 | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
-| 30 km/h | 70.7 km/L | 81.4 km/L | +15% | 65% | 22–38 km/h | 77.1 km/L | 89.7 km/L | +16% |
-| 40 km/h | 57.2 km/L | 67.0 km/L | +17% | 60% | 31–45 km/h | 62.3 km/L | 72.7 km/L | +17% |
-| 50 km/h | 46.2 km/L | 52.3 km/L | +13% | 53% | 41–63 km/h | 50.3 km/L | 56.7 km/L | +13% |
-| 60 km/h | 37.5 km/L | 40.9 km/L | +9% | 44% | 52–70 km/h | 40.9 km/L | 44.2 km/L | +8% |
-| 70 km/h | 30.8 km/L | 32.0 km/L | +4% | 31% | 59–79 km/h | 33.6 km/L | 34.6 km/L | +3% |
-| 80 km/h | 25.7 km/L | ≈ steady | 0% | 0% | — | 28.0 km/L | ≈ steady | 0% |
+| 30 km/h | 64.7 km/L | 73.3 km/L | +13% | 64% | 23–38 km/h | 70.4 km/L | 81.0 km/L | +15% |
+| 40 km/h | 54.1 km/L | 62.6 km/L | +16% | 60% | 31–45 km/h | 58.9 km/L | 67.7 km/L | +15% |
+| 50 km/h | 44.5 km/L | 50.1 km/L | +13% | 53% | 41–63 km/h | 48.5 km/L | 54.2 km/L | +12% |
+| 60 km/h | 36.6 km/L | 39.7 km/L | +9% | 44% | 52–70 km/h | 39.8 km/L | 43.0 km/L | +8% |
+| 70 km/h | 30.3 km/L | 31.4 km/L | +4% | 31% | 59–79 km/h | 33.0 km/L | 34.0 km/L | +3% |
+| 80 km/h | 25.4 km/L | ≈ steady | 0% | 0% | — | 27.7 km/L | ≈ steady | 0% |
 
 Pulse and glide, a pulse in top gear near 80–90% load followed by a
 declutched glide, beats steady cruise at low and medium speed. Its advantage
@@ -217,12 +227,63 @@ Grid convergence on a 2 km version at 40 and 50 km/h, carburetor:
 
 | Speed step | 40 km/h, 25 m | 50 km/h, 25 m |
 | --- | ---: | ---: |
-| 1.0 m/s | 64.3 km/L | 50.2 km/L |
-| 0.5 m/s (default) | 66.4 km/L | 52.0 km/L |
-| 0.25 m/s | 66.8 km/L | 52.4 km/L |
+| 1.0 m/s | 60.3 km/L | 48.2 km/L |
+| 0.5 m/s (default) | 61.7 km/L | 49.9 km/L |
+| 0.25 m/s | 62.6 km/L | 49.9 km/L |
 
 A 1 m/s grid understates the optimum by 3–4%. The 0.5 m/s default is within
-about 1% of the 0.25 m/s grid at roughly a quarter of the graph size.
+about 1.5% of the 0.25 m/s grid at roughly a quarter of the graph size. A
+regression test fails if halving the default step moves the optimum by more
+than about 2%.
+
+### Why convergence needed care
+
+The physics converges easily; the discretized optimizer is the sensitive
+part. Two effects dominated:
+
+1. **Unpowered riding has no continuous control.** Under power, any end
+   speed can be reached exactly by choosing the load. A glide or overrun
+   only decelerates at its natural rate, so a single-interval edge can land
+   on a grid speed only by braking off the difference. That loss looked like
+   physics but was an artefact. Multi-interval glide edges remove most of it.
+2. **A hard time limit makes the problem non-convex.** Plans come in
+   families (steady, or pulse-and-glide with a given amplitude), and
+   travel time jumps between families. A single price on time cannot reach
+   every time in between, so the adapter blends plans along the route and
+   searches their union exactly. The remaining difference to the
+   Lagrangian lower bound is reported as the solver gap and was below 2% in
+   these studies.
+
+A continuous refinement stage, such as direct collocation started from the
+graph plan, would remove the speed grid altogether. It would also add a
+nonlinear solver and its own convergence settings, so it is not used yet.
+
+## How optimistic are these numbers?
+
+Steady cruise at 40 km/h, carburetor, against plausible pessimistic values
+for each uncertain input:
+
+| Assumption | 40 km/h | 60 km/h |
+| --- | ---: | ---: |
+| Current profile | 54.1 km/L | 36.6 km/L |
+| Rolling resistance 0.015 → 0.020 | −6% | −4% |
+| Drag area 0.65 → 0.72 m² | −3% | −5% |
+| Drivetrain efficiency 0.91 → 0.86 | −3% | −3% |
+| Indicated efficiency 0.32 → 0.29 | −9% | −9% |
+| Friction constant 0.6 → 0.8 bar | −5% | −3% |
+| Alternator and lights 100 → 150 W | −3% | −1% |
+| All together | 40.6 km/L (−25%) | 28.0 km/L (−23%) |
+
+Pulse and glide keeps its advantage with all pessimistic values, at a smaller
+size: +10% instead of +14% at 40 km/h and +4% instead of +8% at 60 km/h on a
+2 km version. The absolute economy could therefore be up to about a quarter
+optimistic, and the relative strategy ranking is the more robust result.
+These figures are also for warm, steady, traffic-free riding without stops,
+so they are not comparable with fill-up averages from everyday use. A few
+measurements would narrow the range, in order of influence: fuel flow at
+steady speed in top gear (indicated efficiency and friction), a coastdown in
+neutral (drag and rolling resistance), idle fuel flow, and a coastdown in
+gear (engine braking).
 
 ## File layout
 

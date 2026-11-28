@@ -98,6 +98,8 @@ class Engine(Input):
     friction: FrictionMep = Field(default_factory=FrictionMep)
     closed_pumping_mep_bar: Annotated[float, Field(ge=0, le=1.0)] = 0.8
     crank_inertia_kg_m2: Annotated[float, Field(gt=0, le=1)] = 0.006
+    # Alternator, ignition and lights drawn from the crankshaft whenever it turns.
+    accessory_power_w: Annotated[float, Field(ge=0, le=5000)] = 100
 
 
 class Drivetrain(Input):
@@ -327,23 +329,32 @@ class RouteLookup:
             for distance in sorted(
                 {x for field in SPEED_FIELDS for x in self.series[field].x}
             ):
-                minimum, average, maximum = self.band_at(distance)
-                if not minimum < average < maximum:
+                minimum, _, maximum = self.authored_band_at(distance)
+                if not minimum < maximum:
                     raise ValueError(
-                        f"Speed limits must satisfy min < average < max at {distance:g} m"
+                        f"Speed limits must satisfy min < max at {distance:g} m"
                     )
         self.knots = sorted(
             {x for series in self.series.values() for x in series.x if x > 0}
             | {self.length}
         )
 
+    def authored_band_at(self, distance: float):
+        return tuple(
+            self.series[field].at(distance, linear=False)[0] for field in SPEED_FIELDS
+        )
+
     def band_at(self, distance: float):
-        if self.has_speed:
-            return tuple(
-                self.series[field].at(distance, linear=False)[0]
-                for field in SPEED_FIELDS
-            )
-        return None
+        """Effective (min, average, max) speeds at a distance.
+
+        Traffic sets the pace: an average outside the authored limits, such as
+        a jam below the minimum or flow above the limit, stretches the band to
+        include it, so riding with traffic carries no band penalty.
+        """
+        if not self.has_speed:
+            return None
+        minimum, average, maximum = self.authored_band_at(distance)
+        return min(minimum, average), average, max(maximum, average)
 
     def at(self, distance_m: float) -> LocalRoad:
         if not 0 <= distance_m <= self.length:
