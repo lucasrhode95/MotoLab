@@ -17,8 +17,7 @@ or newer.
 
 ```shell
 npm ci
-npm run build
-uv run --locked motolab serve
+uv run --locked python -m motolab
 ```
 
 Open [MotoLab](http://127.0.0.1:8000) and choose **New project**. The default
@@ -27,10 +26,8 @@ read-only runs. **Use settings as draft** restores the inputs of a selected run
 for editing. In **Simulation (advanced)**, turn off the global speed/time
 switch to optimize without those targets.
 
-The default data directory is `outputs/` in the working directory. Set
-`--data-dir` before the subcommand to use a different directory. The server
-binds to loopback. No external API, cloud service, or commercial solver is
-required to run a simulation.
+Data lives in `outputs/` in the working directory. The server binds to
+loopback, and simulations use the bundled local solvers.
 
 ## Build a route from the map
 
@@ -40,11 +37,7 @@ road path and typical speeds, and Open-Meteo for elevation and the weather
 forecast along the way, then replaces the draft route. Both services are free
 and need no account; this step needs an internet connection, and the
 simulation stays offline. The route and the raw provider responses are kept
-in `outputs/imports/`. From the command line:
-
-```shell
-uv run --locked motolab import --from=-23.5505,-46.6333 --to=-23.6236,-46.5755 --depart now --out my-route.json
-```
+in `outputs/imports/`.
 
 Speed limits and live traffic are not imported yet: the speed band is
 estimated from typical road speeds (average), with half of it as the minimum
@@ -59,29 +52,14 @@ environment. Select **MotoLab** in the Run widget. The shared run
 configuration builds the frontend and opens [MotoLab](http://127.0.0.1:8000)
 in your default browser once the local server is listening.
 
-## Run and inspect results from the command line
-
-```shell
-uv run --locked motolab run --fixture hills --objective economy --time-goal-min 6
-uv run --locked motolab run --route my-route.json --vehicle my-bike.yaml --no-targets
-uv run --locked motolab run --fixture flat --objective economy --no-targets --start-kmh 40 --finish start_speed --max-time-min 1.5
-uv run --locked motolab show path/to/result.json
-```
-
-The run command prints the saved result path. `show` reads the summary and
-solver status from that file. MotoLab saves the solver-selected plan directly.
-Clutch slip during launch and re-engagement is approximated in the model.
-Use a different data directory for CLI writes while the server is open, or
-stop the server first.
-
 ## Model and development
 
 The engine is a shared warm four-stroke model with a carburetor or electronic
 fuel-injection fuel system, chosen in the vehicle profile. Fuel predictions use
 estimated friction, pumping and efficiency parameters and have yet to be
-validated against a Haojue dynamometer or road dataset. The third command
-above compares riding strategies fairly: a hard time limit fixes the average
-speed and the finish speed matches the start. SciPy solves the route path model,
+validated against a Haojue dynamometer or road dataset. To compare strategies at the same
+average and endpoint speeds, set a hard time limit and choose **Match starting
+speed** as the finish in Simulation (advanced). SciPy solves the route path model,
 OR-Tools supplies SCIP when trip-wide constraints require a mixed-integer
 solve, and GLOP refines speeds continuously on long routes. An optimal
 result is optimal on the modeled grid. The model notes cover the

@@ -1,6 +1,6 @@
 # Fixed-route MVP model and benchmarks
 
-The CLI and local API use the same route-wide optimization model and save the
+The local API uses the same route-wide optimization model and save the
 selected transitions with speed, gear, clutch, engine load, braking, fuel and
 time. The result includes the exact route, vehicle and settings used.
 
@@ -366,4 +366,4 @@ outputs/
 A completed or infeasible run has a result file. Failed and interrupted runs
 retain their request, route and status. The server loads the saved result
 after restart, and marks runs interrupted if their worker stopped before
-writing a result. The CLI can inspect the saved summary with `motolab show`.
+writing a result. Open saved results from the project in the application.

@@ -21,9 +21,6 @@ dependencies = [
     "uvicorn>=0.34,<1",
 ]
 
-[project.scripts]
-motolab = "motolab.__main__:main"
-
 [tool.setuptools.package-data]
 motolab = ["data/*.yaml", "data/*.json"]
 
