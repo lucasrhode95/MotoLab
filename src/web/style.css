@@ -123,6 +123,9 @@ button.delete-project:hover { color: var(--danger); }
 .workspace-sidebar { display: flex; flex-direction: column; gap: .65rem; min-width: 0; }
 .map-panel { flex: 1; min-height: 13rem; display: flex; flex-direction: column; gap: .55rem; }
 .map-panel .map-holder { flex: 1; min-height: 12rem; height: auto; }
+.results-sidebar .map-panel { flex: none; }
+.riding-plan summary h2 { display: inline; margin-inline-start: .2rem; }
+.riding-plan .controls { margin-top: .82rem; }
 .charts-panel { display: flex; flex-direction: column; gap: .55rem; }
 .chart-toolbar label { display: flex; flex-wrap: wrap; align-items: center; }
 .chart-toolbar select { width: auto; }

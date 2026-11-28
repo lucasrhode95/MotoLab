@@ -167,52 +167,55 @@ export function Results({ project, run, result, edit }: { project: Project; run?
   const track = result.request.effective_route.track;
   const mapDistance = cursor === null ? null : byTime ? convert(rpmTrace.length ? rpmTrace : telemetry, cursor, false) : cursor;
   return <div className="workspace split">
-    <aside className="workspace-sidebar">
-      <section className="panel controls">
-      <div><span className="section-label">Run {run.number} · {objectiveLabel[run.objective]}</span><h2>Riding plan</h2></div>
-      <span className="status completed">Completed</span>
-      {result.solver && <Balloon label="Solver details" trigger={result.solver.status === "optimal" ? "Optimal on solver grid" : "Feasible solver plan"}>
-        <p>{result.solver.name}{result.solver.control_intervals === undefined ? "" : ` · ${number(result.solver.control_intervals, 0)} control intervals`}</p>
-        {result.solver.status === "feasible" && result.solver.objective !== undefined && result.solver.best_bound !== undefined && <p>
-          Score {number(result.solver.objective, 4)} · Lower bound {number(result.solver.best_bound, 4)}
-        </p>}
-        {result.solver.detail && <p>{result.solver.detail}</p>}
-      </Balloon>}
-      <dl className="stats">
-        <div><dt>Travel time</dt><dd>{elapsed(summary.travel_time_s)}</dd></div>
-        <div><dt>Fuel used</dt><dd>{number(summary.fuel_l * 1000)} mL</dd></div>
-        <div><dt>Consumption</dt><dd>{number(summary.fuel_l * 100000 / summary.distance_m, 2)} L/100 km</dd></div>
-        <div><dt>Fuel economy</dt><dd>{summary.fuel_l > 0 ? `${number(summary.distance_m / 1000 / summary.fuel_l, 2)} km/L` : "—"}</dd></div>
-        <div><dt>Average speed</dt><dd>{summary.travel_time_s > 0 ? `${number(summary.distance_m / summary.travel_time_s * 3.6)} km/h` : "—"}</dd></div>
-        <div><dt>Peak speed</dt><dd>{number(summary.max_speed_mps * 3.6)} km/h</dd></div>
-        <div><dt>Finish speed</dt><dd>{number(summary.finish_speed_mps * 3.6)} km/h</dd></div>
-        {summary.declutched_time_s !== undefined && <div><dt>Declutched (gliding)</dt><dd>{number(100 * summary.declutched_time_s / summary.travel_time_s)}% of time</dd></div>}
-        {summary.clutch_engagements !== undefined && <div><dt>Clutch cycles</dt><dd>{summary.clutch_engagements} ({number(summary.clutch_engagements / summary.travel_time_s * 60)}/min)</dd></div>}
-        <div><dt>Clutch slip time</dt><dd>{number(summary.clutch_slip_s, 2)} s</dd></div>
-        {summary.launch_rpm !== null && <div><dt>Launch RPM</dt><dd>{number(summary.launch_rpm, 0)} RPM</dd></div>}
-        <div><dt>Clutch slip energy</dt><dd>{number(summary.clutch_slip_j / 1000, 2)} kJ</dd></div>
-        {summary.acceleration_to_50_kph_s !== null && <div><dt>First 50 km/h</dt><dd>{number(summary.acceleration_to_50_kph_s)} s</dd></div>}
-      </dl>
-      {goal && <p>{goal.difference_s > 0 ? `${elapsed(goal.difference_s)} over` : `${elapsed(-goal.difference_s)} under`} the {elapsed(goal.target_s)} goal.</p>}
-      {tracking && <Balloon label="Speed tracking" trigger="Speed tracking"><dl className="stats diagnostics">
-        <div><dt>Below minimum</dt><dd>{number(tracking.below_s)} s</dd></div>
-        <div><dt>Largest shortfall</dt><dd>{number(tracking.max_below_mps * 3.6)} km/h</dd></div>
-        <div><dt>Above maximum</dt><dd>{number(tracking.above_s)} s</dd></div>
-        <div><dt>Largest excess</dt><dd>{number(tracking.max_above_mps * 3.6)} km/h</dd></div>
-        <div><dt>Average-speed error (RMSE)</dt><dd>{number(tracking.reference_rmse_mps * 3.6)} km/h</dd></div>
-      </dl></Balloon>}
-      <Balloon label="Gear changes" trigger={`Gear changes (${shifts?.length ?? 0})`}>
-        {shifts?.length ? <div className="shift-list"><table><thead><tr><th>Distance</th><th>Time</th><th>Gear</th></tr></thead>
-          <tbody>{shifts.map(shift => <tr key={shift.time_s}><td>{number(shift.distance_m / 1000, 3)} km</td>
-            <td>{number(shift.time_s)} s</td><td>{shift.gear}</td></tr>)}</tbody></table></div> : <p>No shifts in this plan.</p>}
-      </Balloon>
-      <Balloon label="Model assumptions" trigger="Model assumptions"><ul>{result.request.assumptions.map(item => <li key={item}>{item}</li>)}</ul></Balloon>
-      <div className="actions"><a href={`${href}/route`}>Export as JSON</a><a href={`${href}/result`} download="motolab-result.json">Download result</a></div>
-      </section>
+    <aside className="workspace-sidebar results-sidebar">
       <section className="panel map-panel">
         <h2>Map</h2>
         {track?.length ? <RouteMap label="Results route map" track={track} distance={mapDistance} /> : <p>This route has no map track.</p>}
       </section>
+      <details className="panel riding-plan">
+        <summary><h2>Riding plan</h2></summary>
+        <div className="controls">
+          <span className="section-label">Run {run.number} · {objectiveLabel[run.objective]}</span>
+          <span className="status completed">Completed</span>
+          {result.solver && <Balloon label="Solver details" trigger={result.solver.status === "optimal" ? "Optimal on solver grid" : "Feasible solver plan"}>
+            <p>{result.solver.name}{result.solver.control_intervals === undefined ? "" : ` · ${number(result.solver.control_intervals, 0)} control intervals`}</p>
+            {result.solver.status === "feasible" && result.solver.objective !== undefined && result.solver.best_bound !== undefined && <p>
+              Score {number(result.solver.objective, 4)} · Lower bound {number(result.solver.best_bound, 4)}
+            </p>}
+            {result.solver.detail && <p>{result.solver.detail}</p>}
+          </Balloon>}
+          <dl className="stats">
+            <div><dt>Travel time</dt><dd>{elapsed(summary.travel_time_s)}</dd></div>
+            <div><dt>Fuel used</dt><dd>{number(summary.fuel_l * 1000)} mL</dd></div>
+            <div><dt>Consumption</dt><dd>{number(summary.fuel_l * 100000 / summary.distance_m, 2)} L/100 km</dd></div>
+            <div><dt>Fuel economy</dt><dd>{summary.fuel_l > 0 ? `${number(summary.distance_m / 1000 / summary.fuel_l, 2)} km/L` : "—"}</dd></div>
+            <div><dt>Average speed</dt><dd>{summary.travel_time_s > 0 ? `${number(summary.distance_m / summary.travel_time_s * 3.6)} km/h` : "—"}</dd></div>
+            <div><dt>Peak speed</dt><dd>{number(summary.max_speed_mps * 3.6)} km/h</dd></div>
+            <div><dt>Finish speed</dt><dd>{number(summary.finish_speed_mps * 3.6)} km/h</dd></div>
+            {summary.declutched_time_s !== undefined && <div><dt>Declutched (gliding)</dt><dd>{number(100 * summary.declutched_time_s / summary.travel_time_s)}% of time</dd></div>}
+            {summary.clutch_engagements !== undefined && <div><dt>Clutch cycles</dt><dd>{summary.clutch_engagements} ({number(summary.clutch_engagements / summary.travel_time_s * 60)}/min)</dd></div>}
+            <div><dt>Clutch slip time</dt><dd>{number(summary.clutch_slip_s, 2)} s</dd></div>
+            {summary.launch_rpm !== null && <div><dt>Launch RPM</dt><dd>{number(summary.launch_rpm, 0)} RPM</dd></div>}
+            <div><dt>Clutch slip energy</dt><dd>{number(summary.clutch_slip_j / 1000, 2)} kJ</dd></div>
+            {summary.acceleration_to_50_kph_s !== null && <div><dt>First 50 km/h</dt><dd>{number(summary.acceleration_to_50_kph_s)} s</dd></div>}
+          </dl>
+          {goal && <p>{goal.difference_s > 0 ? `${elapsed(goal.difference_s)} over` : `${elapsed(-goal.difference_s)} under`} the {elapsed(goal.target_s)} goal.</p>}
+          {tracking && <Balloon label="Speed tracking" trigger="Speed tracking"><dl className="stats diagnostics">
+            <div><dt>Below minimum</dt><dd>{number(tracking.below_s)} s</dd></div>
+            <div><dt>Largest shortfall</dt><dd>{number(tracking.max_below_mps * 3.6)} km/h</dd></div>
+            <div><dt>Above maximum</dt><dd>{number(tracking.above_s)} s</dd></div>
+            <div><dt>Largest excess</dt><dd>{number(tracking.max_above_mps * 3.6)} km/h</dd></div>
+            <div><dt>Average-speed error (RMSE)</dt><dd>{number(tracking.reference_rmse_mps * 3.6)} km/h</dd></div>
+          </dl></Balloon>}
+          <Balloon label="Gear changes" trigger={`Gear changes (${shifts?.length ?? 0})`}>
+            {shifts?.length ? <div className="shift-list"><table><thead><tr><th>Distance</th><th>Time</th><th>Gear</th></tr></thead>
+              <tbody>{shifts.map(shift => <tr key={shift.time_s}><td>{number(shift.distance_m / 1000, 3)} km</td>
+                <td>{number(shift.time_s)} s</td><td>{shift.gear}</td></tr>)}</tbody></table></div> : <p>No shifts in this plan.</p>}
+          </Balloon>
+          <Balloon label="Model assumptions" trigger="Model assumptions"><ul>{result.request.assumptions.map(item => <li key={item}>{item}</li>)}</ul></Balloon>
+          <div className="actions"><a href={`${href}/route`}>Export as JSON</a><a href={`${href}/result`} download="motolab-result.json">Download result</a></div>
+        </div>
+      </details>
     </aside>
     <div className="panel charts-panel">
       <div className="chart-toolbar"><h2>Simulation traces</h2>
