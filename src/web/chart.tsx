@@ -1,6 +1,45 @@
+import { useEffect, useRef, useState } from "react";
 import type { PointerEvent, ReactNode } from "react";
 import { Info } from "./inputs";
 import { bounds, number } from "./model";
+
+/** Visible horizontal window, in route distance or time units. */
+export type View = [number, number];
+export type Zoom = {
+  view: View; length: number; zoomed: boolean;
+  set: (view: View, forLength?: number) => void;
+  zoomAt: (center: number, factor: number) => void;
+  pan: (delta: number) => void;
+  reset: () => void;
+};
+
+/** One shared horizontal zoom for a stack of charts. */
+export function useZoom(length: number): Zoom {
+  const [state, setState] = useState<{ length: number; view: View }>({ length, view: [0, length] });
+  // A new length (another route or axis) shows everything unless a view was set for it.
+  const view: View = state.length === length ? state.view : [0, length];
+  const clampView = ([start, end]: View, total: number): View => {
+    const span = bounds(end - start, Math.min(total, Math.max(total / 5000, 1e-6)), total);
+    const left = bounds(start, 0, total - span);
+    return [left, left + span];
+  };
+  const set = (next: View, forLength = length) => setState({ length: forLength, view: clampView(next, forLength) });
+  return {
+    view, length, zoomed: view[1] - view[0] < length * 0.999, set,
+    zoomAt: (center, factor) => {
+      const [start, end] = view;
+      const span = (end - start) * factor;
+      const share = (center - start) / (end - start);
+      set([center - share * span, center + (1 - share) * span]);
+    },
+    pan: delta => set([view[0] + delta, view[1] + delta]),
+    reset: () => set([0, length]),
+  };
+}
+
+/** Horizontal position of a value inside the view, as a percentage. */
+export const percentIn = (position: number, [start, end]: View) => 100 * (position - start) / (end - start);
+export const visibleIn = (position: number, [start, end]: View) => position >= start && position <= end;
 
 export type Series = {
   key: string;
@@ -44,13 +83,60 @@ function valueAt(series: Series, position: number) {
   return value + (next - value) * (position - start) / (end - start);
 }
 
-export function Chart({ title, unit, help, series, range, ticks, length, cursor, move, clear, pointerDown, actions, children }: {
+export function Chart({ title, unit, help, series, range, ticks, length, cursor, move, clear, pointerDown, actions, children, zoom }: {
   title: string; unit: string; series: Series[]; range: [number, number]; length: number; cursor: number | null;
   help?: string;
   move: (fraction: number) => void; clear: () => void;
   pointerDown?: (event: PointerEvent<HTMLDivElement>) => void; actions?: ReactNode; children?: ReactNode; ticks?: number[];
+  zoom?: Zoom;
 }) {
   const [low, high] = range;
+  const view: View = zoom?.view ?? [0, length];
+  const span = view[1] - view[0];
+  const at = (share: number) => view[0] + share * span;
+  const plot = useRef<HTMLDivElement>(null);
+  const [band, setBand] = useState<[number, number] | null>(null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  useEffect(() => {
+    // React registers wheel listeners as passive, so preventDefault needs a native listener.
+    const element = plot.current;
+    if (!element) return;
+    const wheel = (event: WheelEvent) => {
+      const current = zoomRef.current;
+      if (!current) return;
+      const box = element.getBoundingClientRect();
+      const [start, end] = current.view;
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        const share = bounds((event.clientX - box.left) / box.width, 0, 1);
+        current.zoomAt(start + share * (end - start), Math.exp(bounds(event.deltaY, -60, 60) * 0.01));
+      } else if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+        if (!current.zoomed) return;
+        event.preventDefault();
+        const delta = event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX;
+        current.pan(delta / box.width * (end - start));
+      }
+    };
+    element.addEventListener("wheel", wheel, { passive: false });
+    return () => element.removeEventListener("wheel", wheel);
+  }, []);
+  const selectDown = zoom && !pointerDown ? (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !event.isPrimary || event.pointerType === "touch") return;
+    const start = fraction(event);
+    setBand([start, start]);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  } : undefined;
+  const selectMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (band) setBand([band[0], fraction(event)]);
+  };
+  const selectUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (!band || !zoom) return;
+    const end = fraction(event);
+    const width = event.currentTarget.getBoundingClientRect().width;
+    setBand(null);
+    if (Math.abs(end - band[0]) * width >= 6) zoom.set([at(Math.min(band[0], end)), at(Math.max(band[0], end))]);
+  };
   const svgY = (value: number) => 100 * (high - value) / (high - low);
   const labels = ticks ?? [high, (high + low) / 2, low];
   const readouts = cursor === null ? [] : series.flatMap(line => {
@@ -68,15 +154,17 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
     </div>
     <div className="chart-row">
       <div className="ticks" aria-hidden="true">{labels.map(value => <span key={value} style={{ top: `${svgY(value)}%` }}>{number(value, 1)}</span>)}</div>
-      <div className={`plot ${pointerDown ? "editable" : ""}`} aria-label={`${title} chart`}
-        onPointerDown={pointerDown} onPointerMove={event => move(fraction(event) * length)} onPointerLeave={clear}>
+      <div ref={plot} className={`plot ${pointerDown ? "editable" : ""} ${selectDown ? "zoomable" : ""}`} aria-label={`${title} chart`}
+        onPointerDown={pointerDown ?? selectDown} onPointerMove={event => { move(at(fraction(event))); selectMove(event); }}
+        onPointerUp={selectUp} onPointerCancel={() => setBand(null)} onPointerLeave={clear}
+        onDoubleClick={zoom && !pointerDown ? zoom.reset : undefined}>
         <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
           {[0, 250, 500, 750, 1000].map(x => <line key={x} className="gridline" x1={x} x2={x} y1="0" y2="100" />)}
           {labels.map(value => <line key={value} className="gridline" x1="0" x2="1000" y1={svgY(value)} y2={svgY(value)} />)}
           {series.map(line => {
             let prior = 0;
             const path = line.values.map(([position, value], index) => {
-              const x = 1000 * position / length;
+              const x = 1000 * (position - view[0]) / span;
               const y = svgY(value);
               const command = index === 0 ? `M ${x} ${y}` : line.step ? `L ${x} ${prior} L ${x} ${y}` : `L ${x} ${y}`;
               prior = y;
@@ -86,23 +174,80 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
           })}
         </svg>
         {cursor !== null && <>
-          <div className="crosshair" style={{ left: `${100 * cursor / length}%` }} />
-          {readouts.length > 0 && <div className={`chart-readout ${cursor / length > 0.5 ? "look-left" : ""}`}
-            style={{ left: `${100 * cursor / length}%` }} aria-hidden="true">
+          <div className="crosshair" style={{ left: `${percentIn(cursor, view)}%` }} />
+          {readouts.length > 0 && <div className={`chart-readout ${percentIn(cursor, view) > 50 ? "look-left" : ""}`}
+            style={{ left: `${percentIn(cursor, view)}%` }} aria-hidden="true">
             {readouts.map(line => <div key={line.key}>
               <span className="readout-dot" style={{ background: line.color }} />
               <span>{line.label}</span><strong>{number(line.value, 2)}{unit ? ` ${unit}` : ""}</strong>
             </div>)}
           </div>}
         </>}
+        {band && <div className="zoom-band" style={{ left: `${100 * Math.min(...band)}%`, width: `${100 * Math.abs(band[1] - band[0])}%` }} />}
         {children}
       </div>
     </div>
   </section>;
 }
 
-export function Axis({ length, cursor, duration = false }: { length: number; cursor: number | null; duration?: boolean }) {
+export function Axis({ length, cursor, duration = false, view = [0, length] }: {
+  length: number; cursor: number | null; duration?: boolean; view?: View;
+}) {
   const format = (point: number) => duration ? `${number(point)} s` : `${number(point / 1000, 3)} km`;
-  return <div className="axis"><span>0 {duration ? "s" : "km"}</span>
-    <span>{cursor === null ? format(length / 2) : format(cursor)}</span><span>{format(length)}</span></div>;
+  return <div className="axis"><span>{view[0] === 0 ? `0 ${duration ? "s" : "km"}` : format(view[0])}</span>
+    <span>{cursor === null ? format((view[0] + view[1]) / 2) : format(cursor)}</span><span>{format(view[1])}</span></div>;
+}
+
+/** Zoom buttons and a usage hint for a chart toolbar. */
+export function ZoomControls({ zoom, select = true }: { zoom: Zoom; select?: boolean }) {
+  const center = (zoom.view[0] + zoom.view[1]) / 2;
+  return <div className="zoom-controls">
+    <small>{select ? "Drag across a chart to zoom. " : ""}Ctrl + scroll or pinch zooms, Shift + scroll pans.</small>
+    <div className="zoom-buttons" role="group" aria-label="Chart zoom">
+      <button type="button" aria-label="Zoom out" disabled={!zoom.zoomed} onClick={() => zoom.zoomAt(center, 2)}>−</button>
+      <button type="button" aria-label="Zoom in" onClick={() => zoom.zoomAt(center, 0.5)}>+</button>
+      <button type="button" disabled={!zoom.zoomed} onClick={zoom.reset}>Reset zoom</button>
+    </div>
+  </div>;
+}
+
+/** Overview of the whole axis with a draggable, resizable window. */
+export function ZoomBar({ zoom }: { zoom: Zoom }) {
+  const track = useRef<HTMLDivElement>(null);
+  const [start, end] = zoom.view;
+  function grab(event: PointerEvent<HTMLElement>, mode: "move" | "left" | "right") {
+    event.stopPropagation();
+    if (event.button !== 0 || !track.current) return;
+    const width = track.current.getBoundingClientRect().width;
+    const origin = event.clientX;
+    const initial = zoom.view;
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const moved = (current: globalThis.PointerEvent) => {
+      const delta = (current.clientX - origin) / width * zoom.length;
+      if (mode === "move") zoom.set([initial[0] + delta, initial[1] + delta]);
+      else if (mode === "left") zoom.set([Math.min(initial[0] + delta, initial[1]), initial[1]]);
+      else zoom.set([initial[0], Math.max(initial[1] + delta, initial[0])]);
+    };
+    const done = () => {
+      target.removeEventListener("pointermove", moved);
+      target.removeEventListener("pointerup", done);
+      target.removeEventListener("pointercancel", done);
+    };
+    target.addEventListener("pointermove", moved);
+    target.addEventListener("pointerup", done);
+    target.addEventListener("pointercancel", done);
+  }
+  return <div className="zoom-bar" ref={track} aria-hidden="true" onPointerDown={event => {
+    if (event.button !== 0) return;
+    const share = fraction(event);
+    const half = (end - start) / 2;
+    zoom.set([share * zoom.length - half, share * zoom.length + half]);
+  }}>
+    <div className="zoom-window" style={{ left: `${100 * start / zoom.length}%`, width: `${100 * (end - start) / zoom.length}%` }}
+      onPointerDown={event => grab(event, "move")}>
+      <span className="zoom-handle left" onPointerDown={event => grab(event, "left")} />
+      <span className="zoom-handle right" onPointerDown={event => grab(event, "right")} />
+    </div>
+  </div>;
 }

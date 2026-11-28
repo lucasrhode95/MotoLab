@@ -1,12 +1,45 @@
 import { useState } from "react";
-import { Axis, Chart, chartColors } from "./chart";
-import type { Series } from "./chart";
+import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
+import type { Series, View } from "./chart";
 import { isPending, number, objectiveLabel, runPath } from "./model";
 import type { Project, Result, Run, Sample } from "./model";
 
 function elapsed(value: number) {
   const seconds = Math.round(value);
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+/** Converts a position between the distance and time axes along the plan. */
+function convert(samples: Sample[], position: number, toTime: boolean) {
+  const from = (s: Sample) => toTime ? s.distance_m : s.time_s;
+  const to = (s: Sample) => toTime ? s.time_s : s.distance_m;
+  const index = samples.findIndex(sample => from(sample) >= position);
+  if (index <= 0) return index === 0 ? to(samples[0]) : to(samples.at(-1)!);
+  const [a, b] = [samples[index - 1], samples[index]];
+  const share = from(b) === from(a) ? 0 : (position - from(a)) / (from(b) - from(a));
+  return to(a) + share * (to(b) - to(a));
+}
+
+/** Three evenly spaced round ticks covering the values visible in a zoomed view. */
+function fitTicks(series: Series[], [start, end]: View, fallback: number[]) {
+  let low = Infinity;
+  let high = -Infinity;
+  for (const line of series) line.values.forEach(([x, y], i, values) => {
+    // Include the neighbours just outside the view so edge segments stay inside the plot.
+    if (x >= start && x <= end || values[i + 1]?.[0] > start && x < start || values[i - 1]?.[0] < end && x > end) {
+      low = Math.min(low, y);
+      high = Math.max(high, y);
+    }
+  });
+  if (!Number.isFinite(low)) return fallback;
+  const spread = Math.max(high - low, Math.abs(high) * 0.02, 1e-6);
+  const magnitude = 10 ** Math.floor(Math.log10(spread / 2));
+  for (const factor of [1, 2, 2.5, 5, 10, 20]) {
+    const step = factor * magnitude;
+    const first = Math.floor(low / step) * step;
+    if (first + 2 * step >= high) return [first, first + step, first + 2 * step];
+  }
+  return fallback;
 }
 
 function yTicks(max: number) {
@@ -18,6 +51,8 @@ function yTicks(max: number) {
 export function Results({ project, run, result, edit }: { project: Project; run?: Run; result?: Result; edit: () => void }) {
   const [cursor, setCursor] = useState<number | null>(null);
   const [byTime, setByTime] = useState(false);
+  const summaryLength = result?.summary ? (byTime ? result.summary.travel_time_s : result.summary.distance_m) : 1;
+  const zoom = useZoom(summaryLength);
   if (!run) return <div className="workspace empty-state"><div className="panel">
     <h2>No simulation results yet</h2><p>Set up a fixed route and run a simulation to see a riding plan here.</p>
     <button className="primary" onClick={edit}>Open route settings</button>
@@ -46,16 +81,21 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     key: "gear", label: "Gear", color: chartColors[1], step: true,
     values: [[0, telemetry[0].gear], ...(shifts ?? []).map(shift => [x(shift), shift.gear] as [number, number]), [length, telemetry.at(-1)!.gear]],
   };
+  const fit = (series: Series[], fallback: number[]) => zoom.zoomed ? fitTicks(series, zoom.view, fallback) : fallback;
+  const speedSeries = [data("v", "Speed", 0, s => s.speed_mps * 3.6)];
+  const rpmSeries = [data("rpm", "RPM", 2, s => s.rpm)];
+  const fuelSeries = [data("fuel", "Accumulated fuel", 3, s => s.fuel_kg / density * 1000)];
+  // Gear and control percentages keep fixed scales; continuous traces rescale to the zoomed view.
   const charts: [string, string, number[], Series[]][] = [
-    ["Speed", "km/h", yTicks(summary.max_speed_mps * 3.6), [data("v", "Speed", 0, s => s.speed_mps * 3.6)]],
+    ["Speed", "km/h", fit(speedSeries, yTicks(summary.max_speed_mps * 3.6)), speedSeries],
     ["Gear", "", [...result.request.vehicle.drivetrain.gears.keys()].map(i => i + 1).filter((_, i, gears) => gears.length <= 6 || i % 2 === 0 || i === gears.length - 1), [gear]],
-    ["Engine speed", "RPM", yTicks(result.request.vehicle.engine.redline_rpm), [data("rpm", "RPM", 2, s => s.rpm)]],
+    ["Engine speed", "RPM", fit(rpmSeries, yTicks(result.request.vehicle.engine.redline_rpm)), rpmSeries],
     ["Controls", "%", [0, 50, 100], [
       data("load", "Engine load", 0, s => { const load = s.load ?? s.throttle; return load === undefined ? undefined : load * 100; }, true),
       data("brk", "Brake", 2, s => s.brake === undefined ? undefined : s.brake * 100, true),
       { ...data("clutch", "Clutch fully engaged", 3, s => s.clutch === undefined ? undefined : Number(s.clutch) * 100, true), dash: true },
     ]],
-    ["Fuel used", "mL", yTicks(summary.fuel_l * 1000), [data("fuel", "Accumulated fuel", 3, s => s.fuel_kg / density * 1000)]],
+    ["Fuel used", "mL", fit(fuelSeries, yTicks(summary.fuel_l * 1000)), fuelSeries],
   ];
   return <div className="workspace split">
     <aside className="panel controls">
@@ -99,16 +139,27 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     </aside>
     <div className="panel charts-panel">
       <div className="chart-toolbar"><h2>Simulation traces</h2>
-        <label>Horizontal axis<select value={byTime ? "time" : "distance"} onChange={event => { setCursor(null); setByTime(event.target.value === "time"); }}>
+        <label>Horizontal axis<select value={byTime ? "time" : "distance"} onChange={event => {
+          const toTime = event.target.value === "time";
+          setCursor(null);
+          if (zoom.zoomed) {
+            // Keep the same stretch of the ride in view on the other axis.
+            const view = zoom.view.map(position => convert(telemetry, position, toTime)) as View;
+            zoom.set(view, toTime ? summary.travel_time_s : summary.distance_m);
+          }
+          setByTime(toTime);
+        }}>
           <option value="distance">Distance</option><option value="time">Time</option>
-        </select></label></div>
+        </select></label>
+        <ZoomControls zoom={zoom} /></div>
       <div className="graph-stack">{charts.map(([name, unit, ticks, series]) => <Chart key={name} title={name} unit={unit} series={series} ticks={ticks}
         range={[ticks[0] - (name === "Gear" ? .25 : 0), ticks.at(-1)! + (name === "Gear" ? .25 : 0)]} length={length}
-        cursor={cursor} move={setCursor} clear={() => setCursor(null)}>
-        {name === "Gear" && shifts?.map(shift => <span key={shift.time_s} className="shift-marker" style={{ left: `${100 * (byTime ? shift.time_s : shift.distance_m) / length}%` }}
+        cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}>
+        {name === "Gear" && shifts?.filter(shift => visibleIn(byTime ? shift.time_s : shift.distance_m, zoom.view)).map(shift => <span key={shift.time_s} className="shift-marker" style={{ left: `${percentIn(byTime ? shift.time_s : shift.distance_m, zoom.view)}%` }}
           title={`Shift to gear ${shift.gear} at ${number(shift.distance_m / 1000, 3)} km`} />)}
       </Chart>)}</div>
-      <Axis length={length} cursor={cursor} duration={byTime} />
+      <Axis length={length} cursor={cursor} duration={byTime} view={zoom.view} />
+      <ZoomBar zoom={zoom} />
     </div>
   </div>;
 }

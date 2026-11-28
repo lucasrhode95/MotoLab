@@ -121,7 +121,19 @@ dialog::backdrop { background: #080e14a3; }
 .ticks span { position: absolute; right: 0; transform: translateY(-50%); }
 .plot { position: relative; background: #12202a; min-height: 3.85rem; user-select: none; }
 .plot.editable { cursor: crosshair; touch-action: pan-y; }
-.plot svg { position: absolute; height: 100%; width: 100%; inset: 0; overflow: visible; }
+.plot svg { position: absolute; height: 100%; width: 100%; inset: 0; overflow: visible; clip-path: inset(-4px 0); }
+.plot.zoomable { cursor: col-resize; }
+.zoom-band { position: absolute; inset-block: 0; z-index: 2; background: color-mix(in srgb, var(--accent) 18%, transparent); border-inline: 1px solid var(--accent); pointer-events: none; }
+.zoom-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .7rem; margin-left: auto; }
+.zoom-buttons { display: flex; gap: .3rem; }
+@media (pointer: coarse) { .zoom-controls small { display: none; } }
+.zoom-buttons button { min-width: 2.2rem; }
+.zoom-bar { position: relative; height: 1.35rem; margin-left: 3.88rem; border: 1px solid var(--divider); border-radius: .3rem; background: #12202a; cursor: pointer; touch-action: none; }
+.zoom-window { position: absolute; inset-block: -1px; min-width: 10px; border: 1px solid var(--accent); border-radius: .3rem; background: var(--accent-muted); cursor: grab; touch-action: none; }
+.zoom-window:active { cursor: grabbing; }
+.zoom-handle { position: absolute; inset-block: 0; width: 10px; cursor: ew-resize; touch-action: none; }
+.zoom-handle.left { left: -5px; }
+.zoom-handle.right { right: -5px; }
 .gridline { stroke: var(--grid); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .series { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .crosshair { position: absolute; inset-block: 0; width: 0; z-index: 1; border-left: 1px dashed #dbe9ef; pointer-events: none; }
@@ -185,6 +197,7 @@ button.marker:hover, button.marker.selected { background: var(--marker); }
 @media (max-width: 410px) {
   .chart-row { grid-template-columns: 2.6rem minmax(0, 1fr); gap: .25rem; }
   .axis { padding-left: 2.85rem; }
+  .zoom-bar { margin-left: 2.85rem; }
   .peak-row { grid-template-columns: 1fr 1fr; }
   .project-bar, .page-heading { align-items: flex-start; }
 }

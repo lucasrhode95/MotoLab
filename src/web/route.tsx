@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, PointerEvent } from "react";
-import { Axis, Chart, chartColors, chartRange } from "./chart";
+import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Series } from "./chart";
 import { Field as InputField, Numeric } from "./inputs";
 import { api, bounds, downloadRoute, number } from "./model";
@@ -111,6 +111,7 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
 }) {
   const { route, settings } = draft;
   const [cursor, setCursor] = useState<number | null>(null);
+  const zoom = useZoom(route.length_m);
   const [selection, select] = useState<Selection | null>(null);
   const [preview, setPreview] = useState<{ group: Group; original: number; distance: number } | null>(null);
   const [error, setError] = useState("");
@@ -254,10 +255,11 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
       hovered: (marker?.dataset.field as Field | undefined) ?? group.fields[0],
     };
     plot.setPointerCapture(event.pointerId);
+    const [start, end] = zoom.view;
     const distanceAt = (clientX: number, box: DOMRect) => {
-      if (clientX <= box.left) return 0;
-      if (clientX >= box.right) return route.length_m;
-      return bounds(rounded(route.length_m * (clientX - box.left) / box.width), 0, route.length_m);
+      if (clientX <= box.left) return start;
+      if (clientX >= box.right) return end;
+      return bounds(rounded(start + (end - start) * (clientX - box.left) / box.width), 0, route.length_m);
     };
     const up = (current: globalThis.PointerEvent) => {
       const item = gesture.current;
@@ -345,8 +347,9 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
       <div className="chart-toolbar"><div><h2>Route profile</h2>{!readonly && <small>Click to add or edit. Drag to move. Use ← and → to nudge a selected point.</small>}</div>
         {!readonly && <button ref={addButton} onClick={event => {
           const box = event.currentTarget.getBoundingClientRect();
-          addPoint(rounded(cursor ?? route.length_m / 2), { x: box.left, y: box.bottom });
+          addPoint(rounded(cursor ?? (zoom.view[0] + zoom.view[1]) / 2), { x: box.left, y: box.bottom });
         }}>Add point</button>}
+        <ZoomControls zoom={zoom} select={false} />
       </div>
       {error && !selection && <p role="alert" className="error">{error}</p>}
       <div className="graph-stack">
@@ -361,20 +364,22 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
           return <Chart key={group.title} title={group.title} unit={group.unit} series={series} range={range} length={route.length_m}
             help={isSpeed ? speedHelp : undefined}
             cursor={cursor} move={setCursor} clear={() => { if (!gesture.current) setCursor(null); }}
-            pointerDown={readonly ? undefined : event => down(event, group, range)}>
+            pointerDown={readonly ? undefined : event => down(event, group, range)} zoom={zoom}>
             {!readonly && route.points.flatMap(point => group.fields.flatMap((field, i) => {
               if (point[field] == null) return [];
               const distance = preview?.group === group && preview.original === point.distance_m ? preview.distance : point.distance_m;
+              if (!visibleIn(distance, zoom.view)) return [];
               return <button type="button" className={`marker ${selection?.group === group && selection.original === point.distance_m ? "selected" : ""}`}
                 key={`${point.distance_m}:${field}`} data-distance={point.distance_m} data-field={field}
-                style={{ left: `${100 * distance / route.length_m}%`, top: `${100 * (range[1] - ui(field, point[field]!)) / (range[1] - range[0])}%`, "--marker": series[i].color } as React.CSSProperties}
+                style={{ left: `${percentIn(distance, zoom.view)}%`, top: `${100 * (range[1] - ui(field, point[field]!)) / (range[1] - range[0])}%`, "--marker": series[i].color } as React.CSSProperties}
                 aria-label={`Edit ${group.names?.[i] ?? group.title} at ${number(point.distance_m, 3)} m`}
                 onClick={event => { if (event.detail === 0) openPoint(group, point.distance_m); }} />;
             }))}
           </Chart>;
         })}
       </div>
-      <Axis length={route.length_m} cursor={cursor} />
+      <Axis length={route.length_m} cursor={cursor} view={zoom.view} />
+      <ZoomBar zoom={zoom} />
       {selection && !readonly && <form ref={pointForm} tabIndex={-1} aria-labelledby="point-editor-title"
         className={`point-editor panel${adding ? " add-point" : ""}`} onSubmit={savePoint} style={panelStyle}>
         <div className="heading"><h3 id="point-editor-title">{adding ? "Add point" : "Edit point"}</h3>
