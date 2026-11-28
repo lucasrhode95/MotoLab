@@ -72,6 +72,8 @@ export function Results({ project, run, result, edit }: { project: Project; run?
         <div><dt>Travel time</dt><dd>{elapsed(summary.travel_time_s)}</dd></div>
         <div><dt>Fuel used</dt><dd>{number(summary.fuel_l * 1000)} mL</dd></div>
         <div><dt>Consumption</dt><dd>{number(summary.fuel_l * 100000 / summary.distance_m, 2)} L/100 km</dd></div>
+        <div><dt>Fuel economy</dt><dd>{summary.fuel_l > 0 ? `${number(summary.distance_m / 1000 / summary.fuel_l, 2)} km/L` : "—"}</dd></div>
+        <div><dt>Average speed</dt><dd>{summary.travel_time_s > 0 ? `${number(summary.distance_m / summary.travel_time_s * 3.6)} km/h` : "—"}</dd></div>
         <div><dt>Peak speed</dt><dd>{number(summary.max_speed_mps * 3.6)} km/h</dd></div>
         <div><dt>Finish speed</dt><dd>{number(summary.finish_speed_mps * 3.6)} km/h</dd></div>
         <div><dt>Clutch slip time</dt><dd>{number(summary.clutch_slip_s, 2)} s</dd></div>
