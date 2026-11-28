@@ -7,10 +7,10 @@ from typing import Annotated
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AwareDatetime, Field, ValidationError
+from pydantic import AwareDatetime, Field, StringConstraints, ValidationError
 
 from .domain import Draft, Input, Name, Route, Vehicle
-from .route_import import Place, import_route, preview_route
+from .route_import import Place, import_route, preview_route, search_places
 from .storage import Store, Worker, read_json, route_data
 
 
@@ -31,6 +31,13 @@ class RouteEndpoints(Input):
         return Place(self.start.latitude, self.start.longitude), Place(
             self.end.latitude, self.end.longitude
         )
+
+
+class AddressSearch(Input):
+    query: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)
+    ]
+    near: Coordinates | None = None
 
 
 class RouteImport(RouteEndpoints):
@@ -147,6 +154,15 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     @app.post("/api/routes/validate")
     def validate_route(route: Route):
         return route_data(route)
+
+    @app.post("/api/routes/search")
+    def find_address(request: AddressSearch):
+        near = request.near
+        return {
+            "matches": search_places(
+                request.query, Place(near.latitude, near.longitude) if near else None
+            )
+        }
 
     @app.post("/api/routes/preview")
     def preview(request: RouteEndpoints):

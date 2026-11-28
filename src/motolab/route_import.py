@@ -28,6 +28,7 @@ from .domain import Route
 OSRM_URL = "https://router.project-osrm.org/route/v1/driving/"
 ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
+GEOCODER_URL = "https://photon.komoot.io/api/"
 USER_AGENT = "MotoLab route import"
 EARTH_RADIUS_M = 6_371_000.0
 ELEVATION_BATCH = 100  # Open-Meteo accepts up to 100 points per elevation call.
@@ -73,6 +74,43 @@ def fetch_json(url, params):
 class Place:
     latitude: float
     longitude: float
+
+
+@lru_cache(maxsize=128)
+def search_places(query: str, near: Place | None):
+    """Return readable addresses from Photon in MotoLab coordinate order."""
+    params = {"q": query, "limit": 5}
+    if near is not None:
+        params.update(lat=near.latitude, lon=near.longitude)
+    reply = fetch_json(GEOCODER_URL, params)
+    try:
+        matches = []
+        for feature in reply["features"]:
+            longitude, latitude = feature["geometry"]["coordinates"]
+            if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+                continue
+            fields = feature["properties"]
+            street = " ".join(
+                str(fields[field])
+                for field in ("street", "housenumber")
+                if fields.get(field)
+            )
+            parts = [
+                fields.get("name"),
+                street,
+                fields.get("district"),
+                fields.get("city"),
+                fields.get("county"),
+                fields.get("state"),
+                fields.get("postcode"),
+                fields.get("country"),
+            ]
+            label = ", ".join(dict.fromkeys(str(part) for part in parts if part))
+            if label:
+                matches.append({"label": label, "lat": latitude, "lng": longitude})
+        return matches
+    except (KeyError, TypeError, ValueError) as error:
+        raise ImportFailed("Address search returned an unreadable response.") from error
 
 
 def haversine(lat1, lon1, lat2, lon2):

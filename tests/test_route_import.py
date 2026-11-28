@@ -2,7 +2,9 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 
+from motolab.api import create_app
 from motolab.domain import RouteLookup, Settings
 from motolab.optimizer import solve
 from motolab.route_import import (
@@ -20,6 +22,48 @@ from motolab.route_import import (
 from motolab.storage import BUILTIN, Store
 
 START, END = Place(-23.5000, -46.6000), Place(-23.5000, -46.5800)  # ~2 km east
+
+
+def test_address_search_maps_full_label_and_coordinates(tmp_path, monkeypatch):
+    def fetch(url, params):
+        assert url == "https://photon.komoot.io/api/"
+        assert params == {"q": "Paulista 1578", "lat": -23.6, "lon": -46.6, "limit": 5}
+        return {
+            "features": [
+                {
+                    "geometry": {"coordinates": [-46.65, -23.56]},
+                    "properties": {
+                        "name": "MASP",
+                        "street": "Avenida Paulista",
+                        "housenumber": "1578",
+                        "city": "São Paulo",
+                        "state": "São Paulo",
+                        "country": "Brasil",
+                    },
+                }
+            ]
+        }
+
+    monkeypatch.setattr("motolab.route_import.fetch_json", fetch)
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.post(
+            "/api/routes/search",
+            json={
+                "query": " Paulista 1578 ",
+                "near": {"latitude": -23.6, "longitude": -46.6},
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["matches"] == [
+            {
+                "label": "MASP, Avenida Paulista 1578, São Paulo, Brasil",
+                "lat": -23.56,
+                "lng": -46.65,
+            }
+        ]
+        assert (
+            client.post("/api/routes/search", json={"query": "  "}).status_code == 422
+        )
 
 
 def fake_provider(*, wind_from=90.0, elevation=lambda lat, lon: 700 + 0.0 * lat):
