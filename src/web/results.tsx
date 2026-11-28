@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
-import type { Series, View } from "./chart";
+import type { Detail, Series, View } from "./chart";
 import { isPending, number, objectiveLabel, runPath } from "./model";
 import type { Project, Result, Run, Sample } from "./model";
 
@@ -42,6 +42,32 @@ function fitTicks(series: Series[], [start, end]: View, fallback: number[]) {
   return fallback;
 }
 
+type Phase = { kind: string; start: number; end: number; distance: number; seconds: number; fuel: number };
+
+/** What the rider is doing over one control interval. */
+function riding(sample: Sample) {
+  if (sample.clutch === false) return "Gliding, declutched";
+  if ((sample.brake ?? 0) > 1e-3) return "Braking";
+  if ((sample.load ?? sample.throttle ?? 1) <= 1e-3) return sample.fuel_kg_s === 0 ? "Coasting in gear, fuel cut" : "Coasting in gear";
+  return "Powered";
+}
+
+/** Merges consecutive intervals with the same riding mode into phases. */
+function phases(samples: Sample[], byTime: boolean): Phase[] {
+  const x = (s: Sample) => byTime ? s.time_s : s.distance_m;
+  const result: Phase[] = [];
+  for (let i = 0; i + 1 < samples.length; i++) {
+    const [a, b] = [samples[i], samples[i + 1]];
+    const kind = riding(a);
+    const step = { distance: b.distance_m - a.distance_m, seconds: b.time_s - a.time_s, fuel: b.fuel_kg - a.fuel_kg };
+    const last = result.at(-1);
+    if (last?.kind === kind) {
+      last.end = x(b); last.distance += step.distance; last.seconds += step.seconds; last.fuel += step.fuel;
+    } else result.push({ kind, start: x(a), end: x(b), ...step });
+  }
+  return result;
+}
+
 function yTicks(max: number) {
   const magnitude = 10 ** Math.floor(Math.log10(Math.max(1, max) / 2));
   const step = ([1, 2, 2.5, 5, 10].find(factor => 2 * magnitude * factor >= max) ?? 10) * magnitude;
@@ -80,6 +106,30 @@ export function Results({ project, run, result, edit }: { project: Project; run?
   const gear: Series = {
     key: "gear", label: "Gear", color: chartColors[1], step: true,
     values: [[0, telemetry[0].gear], ...(shifts ?? []).map(shift => [x(shift), shift.gear] as [number, number]), [length, telemetry.at(-1)!.gear]],
+  };
+  const rides = phases(telemetry, byTime);
+  const phaseAt = (position: number) => rides.find(phase => position >= phase.start && position <= phase.end);
+  const sampleAt = (position: number) => {
+    let index = telemetry.findIndex(sample => x(sample) > position) - 1;
+    if (index < 0) index = position <= x(telemetry[0]) ? 0 : telemetry.length - 2;
+    return telemetry[Math.min(index, telemetry.length - 2)];
+  };
+  const economy = (km: number, litres: number) => litres > 1e-9 ? `${number(km / litres)} km/L` : "no fuel";
+  const fuelDetails = (position: number): Detail[] => {
+    const sample = sampleAt(position);
+    const rows: Detail[] = [];
+    if (sample.fuel_kg_s !== undefined) {
+      const litresPerHour = sample.fuel_kg_s / density * 3600;
+      rows.push({ label: "Fuel flow", value: `${number(litresPerHour, 2)} L/h` });
+      rows.push({ label: "Instant economy", value: economy(sample.speed_mps * 3.6, litresPerHour) });
+    }
+    const phase = phaseAt(position);
+    if (phase) {
+      const litres = phase.fuel / density;
+      rows.push({ label: phase.kind, value: `${number(phase.distance)} m · ${number(phase.seconds)} s` });
+      rows.push({ label: "Phase fuel", value: `${number(litres * 1000, 2)} mL · ${economy(phase.distance / 1000, litres)}` });
+    }
+    return rows;
   };
   const fit = (series: Series[], fallback: number[]) => zoom.zoomed ? fitTicks(series, zoom.view, fallback) : fallback;
   const speedSeries = [data("v", "Speed", 0, s => s.speed_mps * 3.6)];
@@ -154,7 +204,9 @@ export function Results({ project, run, result, edit }: { project: Project; run?
         <ZoomControls zoom={zoom} /></div>
       <div className="graph-stack">{charts.map(([name, unit, ticks, series]) => <Chart key={name} title={name} unit={unit} series={series} ticks={ticks}
         range={[ticks[0] - (name === "Gear" ? .25 : 0), ticks.at(-1)! + (name === "Gear" ? .25 : 0)]} length={length}
-        cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}>
+        cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
+        details={name === "Fuel used" ? fuelDetails : undefined}
+        highlight={name === "Fuel used" ? position => { const phase = phaseAt(position); return phase ? [phase.start, phase.end] : null; } : undefined}>
         {name === "Gear" && shifts?.filter(shift => visibleIn(byTime ? shift.time_s : shift.distance_m, zoom.view)).map(shift => <span key={shift.time_s} className="shift-marker" style={{ left: `${percentIn(byTime ? shift.time_s : shift.distance_m, zoom.view)}%` }}
           title={`Shift to gear ${shift.gear} at ${number(shift.distance_m / 1000, 3)} km`} />)}
       </Chart>)}</div>

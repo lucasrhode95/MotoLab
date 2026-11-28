@@ -142,6 +142,9 @@ dialog::backdrop { background: #080e14a3; }
 .chart-readout > div { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .28rem; }
 .chart-readout strong { margin-inline-start: .25rem; font-variant-numeric: tabular-nums; }
 .readout-dot { width: .4rem; height: .4rem; border-radius: 50%; }
+.chart-readout .readout-detail span:nth-child(2) { color: var(--muted); }
+.chart-readout .readout-detail.first { margin-top: .12rem; padding-top: .18rem; border-top: 1px solid var(--divider); }
+.phase-band { position: absolute; inset-block: 0; z-index: 0; background: color-mix(in srgb, var(--accent) 14%, transparent); border-inline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; }
 .axis { display: flex; justify-content: space-between; padding-left: 3.88rem; font-size: .74rem; color: var(--muted); }
 button.marker { position: absolute; z-index: 2; translate: -50% -50%; min-height: 0; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--marker); padding: 0; background: var(--field); cursor: grab; touch-action: none; }
 button.marker::before { content: ""; position: absolute; inset: -5px; border-radius: 50%; }

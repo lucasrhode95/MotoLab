@@ -83,12 +83,19 @@ function valueAt(series: Series, position: number) {
   return value + (next - value) * (position - start) / (end - start);
 }
 
-export function Chart({ title, unit, help, series, range, ticks, length, cursor, move, clear, pointerDown, actions, children, zoom }: {
+/** Extra labelled values shown in a chart's hover readout. */
+export type Detail = { label: string; value: string };
+
+export function Chart({ title, unit, help, series, range, ticks, length, cursor, move, clear, pointerDown, actions, children, zoom, details, highlight }: {
   title: string; unit: string; series: Series[]; range: [number, number]; length: number; cursor: number | null;
   help?: string;
   move: (fraction: number) => void; clear: () => void;
   pointerDown?: (event: PointerEvent<HTMLDivElement>) => void; actions?: ReactNode; children?: ReactNode; ticks?: number[];
   zoom?: Zoom;
+  /** Readout rows for the hovered position, after the series values. */
+  details?: (position: number) => Detail[];
+  /** Span to shade around the hovered position, in axis units. */
+  highlight?: (position: number) => View | null;
 }) {
   const [low, high] = range;
   const view: View = zoom?.view ?? [0, length];
@@ -143,6 +150,8 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
     const value = valueAt(line, cursor);
     return value === undefined ? [] : [{ ...line, value }];
   });
+  const extra = cursor === null || !details ? [] : details(cursor);
+  const shaded = cursor === null || !highlight ? null : highlight(cursor);
   return <section className="chart">
     <div className="chart-head">
       <div className="chart-title">
@@ -175,11 +184,18 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
         </svg>
         {cursor !== null && <>
           <div className="crosshair" style={{ left: `${percentIn(cursor, view)}%` }} />
-          {readouts.length > 0 && <div className={`chart-readout ${percentIn(cursor, view) > 50 ? "look-left" : ""}`}
+          {shaded && <div className="phase-band" style={{
+            left: `${Math.max(0, percentIn(shaded[0], view))}%`,
+            right: `${Math.max(0, 100 - percentIn(shaded[1], view))}%`,
+          }} />}
+          {readouts.length + extra.length > 0 && <div className={`chart-readout ${percentIn(cursor, view) > 50 ? "look-left" : ""}`}
             style={{ left: `${percentIn(cursor, view)}%` }} aria-hidden="true">
             {readouts.map(line => <div key={line.key}>
               <span className="readout-dot" style={{ background: line.color }} />
               <span>{line.label}</span><strong>{number(line.value, 2)}{unit ? ` ${unit}` : ""}</strong>
+            </div>)}
+            {extra.map((row, index) => <div key={row.label} className={index === 0 && readouts.length ? "readout-detail first" : "readout-detail"}>
+              <span /><span>{row.label}</span><strong>{row.value}</strong>
             </div>)}
           </div>}
         </>}
