@@ -45,6 +45,7 @@ export type Series = {
   key: string;
   label: string;
   color: string;
+  opacity?: number;
   dash?: boolean;
   step?: boolean;
   values: [number, number][];
@@ -160,7 +161,7 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
         {headingAction}
         {help && <Info label={title} help={help} />}
       </div>
-      {series.length > 1 && <div className="legend">{series.map(s => <span key={s.key}><i style={{ color: s.color, borderTopStyle: s.dash ? "dashed" : "solid" }} />{s.label}</span>)}</div>}
+      {series.length > 1 && <div className="legend">{series.map(s => <span key={s.key} style={{ opacity: s.opacity ?? 1 }}><i style={{ color: s.color, borderTopStyle: s.dash ? "dashed" : "solid" }} />{s.label}</span>)}</div>}
       {actions}
     </div>
     <div className="chart-row">
@@ -182,7 +183,7 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
               prior = y;
               return command;
             }).join(" ");
-            return <path key={line.key} d={path} className="series" stroke={line.color} strokeDasharray={line.dash ? "5 4" : undefined} />;
+            return <path key={line.key} d={path} className="series" stroke={line.color} opacity={line.opacity} strokeDasharray={line.dash ? "5 4" : undefined} />;
           })}
         </svg>
         {cursor !== null && !disabled && <>

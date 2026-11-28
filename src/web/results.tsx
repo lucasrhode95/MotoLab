@@ -146,14 +146,35 @@ export function Results({ project, run, result, edit }: { project: Project; run?
   };
   const fit = (series: Series[], fallback: number[]) => zoom.zoomed ? fitTicks(series, zoom.view, fallback) : fallback;
   const rpmTrace = result.rpm_trace ?? [];
+  const route = result.request.effective_route;
   const speedSeries: Series[] = [{ key: "v", label: "Speed", color: chartColors[0],
     values: rpmTrace.map(sample => [x(sample), sample.speed_mps * 3.6]) }];
+  const guidelineFields = ["min_speed_mps", "reference_speed_mps", "max_speed_mps"] as const;
+  const guidelineNames = ["Minimum", "Average", "Maximum"];
+  const speedGuidelines: Series[] = guidelineFields.flatMap((field, index) => {
+    const values = new Map<number, number>();
+    const baseline = route.defaults[field];
+    if (baseline != null) values.set(0, baseline * 3.6);
+    for (const point of route.points) {
+      const value = point[field];
+      if (value != null) values.set(point.distance_m, value * 3.6);
+    }
+    if (!values.size) return [];
+    const last = [...values.values()].at(-1)!;
+    if (!values.has(route.length_m)) values.set(route.length_m, last);
+    return [{
+      key: `target-${field}`, label: `${guidelineNames[index]} target`,
+      color: chartColors[index === 1 ? 0 : index === 0 ? 1 : 2], opacity: 0.38,
+      dash: index !== 1, step: true,
+      values: [...values].map(([distance, speed]) => [byTime ? convert(telemetry, distance, true) : distance, speed] as [number, number]),
+    }];
+  });
   const rpmSeries: Series[] = [{ key: "rpm", label: "RPM", color: chartColors[2],
     values: rpmTrace.map(sample => [x(sample), sample.rpm]) }];
   const fuelSeries = [data("fuel", "Accumulated fuel", 3, s => s.fuel_kg / density * 1000)];
   // Gear and control percentages keep fixed scales; continuous traces rescale to the zoomed view.
   const charts: [string, string, number[], Series[]][] = [
-    ["Speed", "km/h", fit(speedSeries, yTicks(summary.max_speed_mps * 3.6)), speedSeries],
+    ["Speed", "km/h", fit([...speedSeries, ...speedGuidelines], yTicks(summary.max_speed_mps * 3.6)), [...speedSeries, ...speedGuidelines]],
     ["Gear", "", [...result.request.vehicle.drivetrain.gears.keys()].map(i => i + 1).filter((_, i, gears) => gears.length <= 6 || i % 2 === 0 || i === gears.length - 1), [gear]],
     ["Engine speed", "RPM", fit(rpmSeries, yTicks(result.request.vehicle.engine.redline_rpm)), rpmSeries],
     ["Controls", "%", [0, 50, 100], [
@@ -164,13 +185,17 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     ]],
     ["Fuel used", "mL", fit(fuelSeries, yTicks(summary.fuel_l * 1000)), fuelSeries],
   ];
-  const track = result.request.effective_route.track;
+  const track = route.track;
   const mapDistance = cursor === null ? null : byTime ? convert(rpmTrace.length ? rpmTrace : telemetry, cursor, false) : cursor;
+  const mapRange: View = byTime
+    ? zoom.view.map(position => convert(telemetry, position, false)) as View
+    : zoom.view;
   return <div className="workspace split">
     <aside className="workspace-sidebar results-sidebar">
       <section className="panel map-panel">
         <h2>Map</h2>
-        {track?.length ? <RouteMap label="Results route map" track={track} distance={mapDistance} /> : <p>This route has no map track.</p>}
+        {track?.length ? <RouteMap label="Results route map" track={track} distance={mapDistance} distanceRange={mapRange} />
+          : <p>This route has no map track.</p>}
       </section>
       <details className="panel riding-plan">
         <summary><h2>Riding plan</h2></summary>
