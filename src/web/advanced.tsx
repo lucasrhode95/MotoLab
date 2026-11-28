@@ -1,0 +1,65 @@
+import { Check, Field, Numeric } from "./inputs";
+import { objectiveLabel } from "./model";
+import type { Objective, Settings } from "./model";
+
+const numericHelp = {
+  payload_kg: "Combined mass of the rider, passengers, and cargo. The motorcycle and starting fuel are counted separately.",
+  initial_fuel_l: "Fuel in the tank at the start. It adds to the starting mass and limits how long the motorcycle can run.",
+  below_weight: "How strongly the optimizer avoids speeds below the route minimum. Larger values make a shortfall more costly.",
+  above_weight: "How strongly the optimizer avoids speeds above the route maximum. Larger values make an excess more costly.",
+  reference_weight: "How strongly the optimizer follows the route's average speed. Larger values make deviations in either direction more costly.",
+};
+
+export function Advanced({ settings, readonly, update }: {
+  settings: Settings; readonly: boolean; update: (settings: Settings) => void;
+}) {
+  const set = <K extends keyof Settings>(key: K, value: Settings[K]) => update({ ...settings, [key]: value });
+  const numeric = (key: "payload_kg" | "initial_fuel_l" | "below_weight" | "above_weight" | "reference_weight", label: string, min: number, max: number, disable = false) =>
+    <Numeric label={label} help={numericHelp[key]} value={settings[key]} min={min} max={max} disabled={readonly || disable} change={v => { if (v !== null) set(key, v); }} />;
+  return <div className="workspace advanced">
+    <div className="page-heading"><h2>Simulation (advanced)</h2></div>
+    <div className="cards">
+      <section className="panel controls">
+        <h3>Spatial grid</h3>
+        <label>Distance step (m)<input aria-label="Distance step slider in meters" type="range" min="5" max="250" step="1" value={settings.step_m} disabled={readonly}
+          onChange={e => set("step_m", Number(e.target.value))} /></label>
+        <Numeric label="Distance step (m)" help="Spacing between points on the simulation grid. Smaller steps preserve more route detail and increase the number of grid points."
+          min={5} max={250} step={1} value={settings.step_m} disabled={readonly}
+          change={v => { if (v !== null) set("step_m", v); }} />
+        <Field label="Engine point placement" help="Decides whether an authored point moves to the nearest, previous, or next simulation grid point. The route editor keeps its original distance."><select value={settings.placement} disabled={readonly} onChange={e => set("placement", e.target.value as Settings["placement"])}>
+          <option value="nearest">Nearest step</option><option value="previous">Previous step</option><option value="next">Next step</option>
+        </select></Field>
+        <small>Interior points snap during simulation. The editor keeps their exact distances. Maximum 20,000 spatial intervals.</small>
+      </section>
+      <section className="panel controls">
+        <h3>Initial and finish state</h3>
+        <Numeric label="Starting speed (km/h)" help="The motorcycle's speed at the beginning of the route. Enter zero for a standing start."
+          value={settings.start_speed_mps * 3.6} min={0} max={288} disabled={readonly}
+          change={v => { if (v !== null) set("start_speed_mps", v / 3.6); }} />
+        <Field label="Finish" help="A rolling finish lets the motorcycle cross the endpoint in motion. A stopped finish makes the optimizer plan to stop there."><select value={settings.finish} disabled={readonly} onChange={e => set("finish", e.target.value as Settings["finish"])}>
+          <option value="rolling">Rolling finish</option><option value="stop">Stopped finish</option>
+        </select></Field>
+        <div className="form-grid">{numeric("payload_kg", "Rider and cargo (kg)", 0, 350)}{numeric("initial_fuel_l", "Starting fuel (L)", 0.001, 80)}</div>
+      </section>
+      <section className="panel controls">
+        <h3>Objective</h3>
+        <Field label="Objective" help="Economy favors lower fuel use. Performance favors shorter travel time. Balanced uses the fuel weight to trade off those two goals."><select value={settings.objective} disabled={readonly} onChange={e => set("objective", e.target.value as Objective)}>
+          {Object.entries(objectiveLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></Field>
+        {settings.objective === "balanced" && <Numeric label="Fuel weight (%)" help="The share of the Balanced score assigned to fuel use. The remaining share goes to travel time."
+          value={settings.fuel_weight * 100} min={0} max={100} disabled={readonly}
+          change={v => { if (v !== null) set("fuel_weight", v / 100); }} />}
+        <Check label="Use route speed targets and time goal" help="Apply the route's speed profile and its optional Economy arrival goal. Turning this off hides both inputs in Route and keeps their values for later."
+          checked={settings.use_route_targets} disabled={readonly} change={v => set("use_route_targets", v)} />
+        <small>The switch applies to the entire run. A route can omit its speed profile.</small>
+      </section>
+      <section className="panel controls">
+        <h3>Speed penalties</h3>
+        {numeric("below_weight", "Below minimum", 0, 10000, !settings.use_route_targets)}
+        {numeric("above_weight", "Above maximum", 0, 10000, !settings.use_route_targets)}
+        {numeric("reference_weight", "Deviation from average", 0, 10000, !settings.use_route_targets)}
+        <small>Provisional weights. The cost grows with the severity and duration of the deviation.</small>
+      </section>
+    </div>
+  </div>;
+}

@@ -1,0 +1,121 @@
+export type Objective = "economy" | "performance" | "balanced";
+export type Stage = "queued" | "running" | "completed" | "infeasible" | "failed" | "interrupted";
+export type SpeedField = "min_speed_mps" | "reference_speed_mps" | "max_speed_mps";
+export type Field = SpeedField | "elevation_m" | "temperature_k" | "headwind_mps" | "pressure_pa";
+export type Conditions = Partial<Record<Field, number | null>>;
+export type Point = Conditions & { distance_m: number };
+export type Route = {
+  schema_version: 1;
+  name: string;
+  length_m: number;
+  time_goal_s?: number | null;
+  defaults: Conditions;
+  points: Point[];
+};
+export type Settings = {
+  objective: Objective;
+  step_m: number;
+  placement: "nearest" | "previous" | "next";
+  start_speed_mps: number;
+  finish: "rolling" | "stop";
+  payload_kg: number;
+  initial_fuel_l: number;
+  use_route_targets: boolean;
+  fuel_weight: number;
+  below_weight: number;
+  above_weight: number;
+  reference_weight: number;
+};
+export type Draft = { route: Route; vehicle_id: string; settings: Settings };
+export type Project = { id: string; name: string; created_at: string };
+export type Run = {
+  id: string; number: number; status: Stage; objective: Objective; created_at: string; message: string | null;
+};
+export type ProjectDetail = { project: Project; draft: Draft; runs: Run[] };
+export type PowerUnit = "cv" | "kW" | "hp";
+export type TorqueUnit = "kgf_m" | "Nm";
+export type Vehicle = {
+  schema_version: 1;
+  name: string;
+  market: string;
+  engine: {
+    idle_rpm: number; redline_rpm: number; idle_fuel_gps: number;
+    base_bsfc_g_kwh: number; overrun_torque_nm: number;
+    peak_power: { value: number; unit: PowerUnit; rpm: number } | null;
+    peak_torque: { value: number; unit: TorqueUnit; rpm: number } | null;
+    samples: { rpm: number; torque_nm?: number | null; power_w?: number | null }[];
+  };
+  drivetrain: {
+    primary_ratio: number; final_ratio: number; gears: number[]; efficiency: number; shift_time_s: number;
+  };
+  chassis: {
+    reference_mass_kg: number; mass_basis: "running_order" | "dry"; reference_fuel_l: number;
+    operating_fluids_kg: number; tank_l: number; wheel_radius_m: number; drag_area_m2: number;
+    rolling_coefficient: number; grip_coefficient: number; brake_limit_mps2: number;
+  };
+  fuel: { name: string; density_kg_l: number };
+  provenance: Record<string, { kind: string; reference: string; note: string }>;
+};
+export type Profile = { id: string; builtin: boolean; vehicle: Vehicle; error?: never } | { id: string; error: string };
+export type RunRequest = { draft: Draft; vehicle: Vehicle; assumptions: string[]; effective_route: Route };
+export type RunInfo = { status: Run; request: RunRequest };
+export type Sample = {
+  distance_m: number; time_s: number; speed_mps: number; gear: number; fuel_kg: number;
+  rpm?: number; throttle?: number; brake?: number; fuel_kg_s?: number; clutch?: boolean;
+};
+export type Result = {
+  request: RunRequest;
+  feasible: boolean;
+  reason: string | null;
+  solver?: {
+    name: string;
+    status: "optimal" | "feasible" | "infeasible";
+    objective?: number;
+    best_bound?: number;
+    control_step_m?: number;
+    detail?: string;
+  };
+  summary?: {
+    distance_m: number; travel_time_s: number; fuel_l: number; max_speed_mps: number;
+    finish_speed_mps: number; acceleration_to_50_kph_s: number | null;
+    clutch_slip_s: number; clutch_slip_j: number;
+  };
+  speed_tracking?: {
+    below_s: number; above_s: number; max_below_mps: number; max_above_mps: number; reference_rmse_mps: number;
+  } | null;
+  goal?: { target_s: number; difference_s: number } | null;
+  telemetry?: Sample[];
+  shifts?: { time_s: number; distance_m: number; gear: number }[];
+};
+export const objectiveLabel: Record<Objective, string> = { economy: "Economy", performance: "Performance", balanced: "Balanced" };
+export const isPending = (stage: Stage) => stage === "queued" || stage === "running";
+export const projectPath = (id: string) => `/projects/${id}`;
+export const runPath = (id: string, run: string) => `${projectPath(id)}/runs/${run}`;
+export const number = (value: number, digits = 1) => new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(value);
+export const bounds = (value: number, low: number, high: number) => Math.min(high, Math.max(value, low));
+
+export async function api<T>(path: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    method, signal, cache: "no-store",
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await response.json();
+  if (!response.ok) {
+    const message = Array.isArray(json.detail)
+      ? json.detail.map((issue: {loc: string[]; msg: string}) => `${issue.loc.slice(1).join(".")} — ${issue.msg}`).join("\n")
+      : json.detail ?? response.statusText;
+    throw new Error(message);
+  }
+  return json as T;
+}
+
+export function downloadRoute(route: Route) {
+  const file = new Blob([JSON.stringify(route, null, 2) + "\n"], { type: "application/json" });
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "motolab-route.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 500);
+}
