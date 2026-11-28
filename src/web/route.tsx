@@ -79,6 +79,22 @@ function editedRoute(route: Route, fields: readonly Field[], original: number | 
   return { ...route, points: [...table.values()].sort((a, b) => a.distance_m - b.distance_m) };
 }
 
+function reversedRoute(route: Route): Route {
+  const reverseWind = (value: number | null | undefined) => value == null ? value : -value;
+  return {
+    ...route,
+    defaults: { ...route.defaults, headwind_mps: reverseWind(route.defaults.headwind_mps) },
+    points: route.points.map(point => ({
+      ...point,
+      distance_m: route.length_m - point.distance_m,
+      ...(point.headwind_mps == null ? {} : { headwind_mps: -point.headwind_mps }),
+    })).sort((left, right) => left.distance_m - right.distance_m),
+    track: route.track?.map(([distance, latitude, longitude]) => [
+      route.length_m - distance, latitude, longitude,
+    ] as [number, number, number]).reverse(),
+  };
+}
+
 function routeError(route: Route) {
   const elevation = fieldSamples(route, "elevation_m");
   for (let i = 1; i < elevation.length; i++) {
@@ -307,6 +323,11 @@ export function RouteEditor({ draft, readonly, change }: {
         <div className="heading"><h2>Route</h2>
           <Balloon label="Route actions" trigger="⋯" className="icon-button" dismissOnAction>
             <div className="balloon-actions">
+              {!readonly && <button type="button" onClick={() => {
+                if (applyRoute(reversedRoute(route))) {
+                  select(null); setCursor(null); setError(""); zoom.reset();
+                }
+              }}>Reverse route direction</button>}
               {!readonly && <button type="button" onClick={() => fileInput.current?.click()}>Import from JSON</button>}
               <button type="button" onClick={() => downloadRoute(route)}>Export as JSON</button>
             </div>
