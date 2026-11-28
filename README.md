@@ -33,10 +33,16 @@ loopback, and simulations use the bundled local solvers.
 
 ## Build a route from the map
 
-In **Route**, choose **Route from map**, click the start and the destination,
-and review the road path preview. Set a departure time for a weather
-forecast, or turn it off. MotoLab uses OSRM for roads and typical speeds and
-Open-Meteo for elevation and weather. Map import needs an internet connection.
+In **Route**, choose **Route from map**. Search for an address or place in the
+**Start** and **Destination** fields, or click the map to pick each endpoint.
+The picker can center on your device with browser permission. Without it, the
+picker opens on the current route, the last area you chose on this browser, or a
+world view. Address searches go to [Photon](https://github.com/komoot/photon)
+when submitted, with an approximate area when available.
+
+Review the road path preview and set a departure time for a weather forecast,
+or turn it off. MotoLab uses OSRM for roads and typical speeds and Open-Meteo
+for elevation and weather. Map import needs an internet connection.
 The route and raw provider responses are kept in `outputs/imports/`. Hover
 over a chart in **Route** or **Results** to mark that location on the map.
 Use **Route actions** to import or export route JSON.

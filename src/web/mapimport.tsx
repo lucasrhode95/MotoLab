@@ -1,9 +1,23 @@
 import { useEffect, useRef, useState } from "react";
+import { AddressSearch } from "./addresssearch";
+import type { Endpoint } from "./addresssearch";
 import { Check, Field } from "./inputs";
 import { api } from "./model";
 import type { Route, Track } from "./model";
 import { RouteMap } from "./routemap";
-import type { Spot } from "./routemap";
+import type { MapView, Spot } from "./routemap";
+
+const locationKey = "motolab.recentRouteArea";
+
+function recentArea(): MapView | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(locationKey) ?? "null");
+    if (value && Number.isFinite(value.lat) && Number.isFinite(value.lng) &&
+      Math.abs(value.lat) <= 90 && Math.abs(value.lng) <= 180)
+      return { lat: value.lat, lng: value.lng, zoom: 9 };
+  } catch { /* Storage can be unavailable. */ }
+  return null;
+}
 
 const localNow = () => {
   const now = new Date();
@@ -16,8 +30,11 @@ export function MapImport({ open, track, close, imported }: {
   open: boolean; track?: Track; close: () => void; imported: (route: Route) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [start, setStart] = useState<Spot | null>(null);
-  const [end, setEnd] = useState<Spot | null>(null);
+  const [start, setStart] = useState<Endpoint | null>(null);
+  const [end, setEnd] = useState<Endpoint | null>(null);
+  const [center, setCenter] = useState<MapView | null>(recentArea);
+  const pendingLocation = useRef<AbortController | null>(null);
+  const [locationStatus, setLocationStatus] = useState("");
   const [departure, setDeparture] = useState(localNow);
   const [weather, setWeather] = useState(true);
   const [preview, setPreview] = useState<Track>();
@@ -29,12 +46,37 @@ export function MapImport({ open, track, close, imported }: {
     start: { latitude: start.lat, longitude: start.lng },
     end: { latitude: end.lat, longitude: end.lng },
   } : null;
+  const hasTrack = !!track?.length;
+
+  function locate(automatic = false) {
+    pendingLocation.current?.abort();
+    const controller = new AbortController();
+    pendingLocation.current = controller;
+    const unavailable = () => {
+      if (!controller.signal.aborted) setLocationStatus(automatic ? "" :
+        "Location is unavailable. Search an address or choose points on the map.");
+    };
+    if (!navigator.geolocation) { unavailable(); return; }
+    if (!automatic) setLocationStatus("Finding your location…");
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      if (controller.signal.aborted) return;
+      const zoom = Math.max(3, Math.min(15, Math.floor(Math.log2(20_000_000 / Math.max(1, coords.accuracy)))));
+      setCenter({ lat: coords.latitude, lng: coords.longitude, zoom });
+      setLocationStatus("");
+    }, unavailable, { timeout: 6000, maximumAge: 300_000 });
+  }
 
   useEffect(() => {
-    if (open) { dialog.current?.showModal(); setError(""); }
-    else buildRequest.current?.abort();
-    return () => buildRequest.current?.abort();
-  }, [open]);
+    if (open) {
+      dialog.current?.showModal();
+      setError(""); setLocationStatus("");
+      if (!hasTrack && !start && !end) locate(true);
+    }
+    return () => {
+      buildRequest.current?.abort();
+      pendingLocation.current?.abort();
+    };
+  }, [open]); // Only center automatically when the picker opens.
 
   useEffect(() => {
     setPreview(undefined);
@@ -67,24 +109,49 @@ export function MapImport({ open, track, close, imported }: {
     }
   }
 
+  function pickEndpoint(which: "start" | "end", endpoint: Endpoint, focus: boolean) {
+    pendingLocation.current?.abort();
+    setLocationStatus("");
+    setPreview(undefined);
+    if (which === "start") setStart(endpoint);
+    else setEnd(endpoint);
+    if (focus) setCenter({ ...endpoint, zoom: 15 });
+    try {
+      localStorage.setItem(locationKey, JSON.stringify({
+        lat: Math.round(endpoint.lat * 10) / 10, lng: Math.round(endpoint.lng * 10) / 10,
+      }));
+    } catch { /* Storage can be unavailable. */ }
+  }
+
+  const near = start ?? end ?? (track?.[0] ? { lat: track[0][1], lng: track[0][2] } : center);
   return <dialog ref={dialog} className="map-dialog" onClose={close}>
     <div className="heading"><h2>Route from the map</h2>
       <button type="button" className="icon-button" aria-label="Close" onClick={() => dialog.current?.close()}>×</button></div>
-    <p className="muted">Click the start, then the destination. A third click starts again.</p>
-    {open && <RouteMap label="Pick route endpoints" track={start ? preview : track} start={start} end={end}
+    {open && <div className="address-fields form-grid">
+      <AddressSearch label="Start" selected={start} near={near} disabled={busy} pick={point => pickEndpoint("start", point, true)} />
+      <AddressSearch label="Destination" selected={end} near={near} disabled={busy} pick={point => pickEndpoint("end", point, true)} />
+    </div>}
+    <div className="heading">
+      <p className="muted">You can also click the map to choose each point.</p>
+      <button type="button" disabled={busy} onClick={() => locate()}>Use my location</button>
+    </div>
+    {locationStatus && <small role="status">{locationStatus}</small>}
+    {open && <RouteMap label="Pick route endpoints" track={start || end ? preview : track} start={start} end={end}
+      center={center} onDrag={() => { pendingLocation.current?.abort(); setLocationStatus(""); }}
       pick={spot => {
         if (busy) return;
-        setPreview(undefined);
-        if (!start || end) { setStart(spot); setEnd(null); }
-        else setEnd(spot);
+        const endpoint = { ...spot, label: `${spot.lat.toFixed(5)}, ${spot.lng.toFixed(5)}` };
+        if (start && end) setEnd(null);
+        pickEndpoint(start && !end ? "end" : "start", endpoint, false);
       }} />}
-    {end && !preview && !previewError && <small role="status">Finding the road path…</small>}
+    {start && end && !preview && !previewError && <small role="status">Finding the road path…</small>}
     {previewError && <p className="error" role="alert">{previewError}</p>}
       <Field label="Departure" help="Selects the forecast hour at each point along the route, from the routing travel times. Forecasts reach about 16 days ahead.">
         <input type="datetime-local" value={departure} disabled={!weather} onChange={e => setDeparture(e.target.value)} /></Field>
     <Check label="Include weather forecast" help="Temperature, air pressure and wind along the route. Without it, the route uses standard air and no wind."
       checked={weather} change={setWeather} />
-    <small>Road path and typical speeds: OpenStreetMap via OSRM. Elevation and weather: Open-Meteo (CC BY 4.0).
+    <small>Address search: <a href="https://github.com/komoot/photon" target="_blank" rel="noreferrer">Photon</a> with OpenStreetMap data.
+      Road path and typical speeds: OpenStreetMap via OSRM. Elevation and weather: Open-Meteo (CC BY 4.0).
       Speed limits and live traffic are not included yet, so the speed band is estimated from typical road speeds.</small>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="actions">

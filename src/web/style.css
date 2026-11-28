@@ -65,6 +65,10 @@ dialog::backdrop { background: #080e14a3; }
 dialog.map-dialog[open] { width: min(60rem, 96vw); display: grid; gap: .7rem; }
 .map-holder { height: min(60vh, 34rem); border-radius: .5rem; border: 1px solid var(--divider); }
 .map-dialog .actions { justify-content: flex-end; }
+.address-search { min-width: 0; align-self: start; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .4rem; }
+.address-search :is(ul, small) { grid-column: 1 / -1; }
+.address-search ul { display: grid; gap: .25rem; margin: 0; padding: 0; list-style: none; max-height: 10rem; overflow: auto; }
+.address-search li button { width: 100%; text-align: left; overflow-wrap: anywhere; }
 .route-source { overflow-wrap: anywhere; }
 
 .shell { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }

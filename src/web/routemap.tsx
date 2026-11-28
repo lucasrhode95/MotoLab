@@ -4,6 +4,7 @@ import "leaflet/dist/leaflet.css";
 import type { Track } from "./model";
 
 export type Spot = { lat: number; lng: number };
+export type MapView = Spot & { zoom: number };
 const emptyTrack: Track = [];
 
 export function valueOnTrack(track: Track, distance: number): Spot {
@@ -22,8 +23,9 @@ export function valueOnTrack(track: Track, distance: number): Spot {
   return { lat: startLat + (lat - startLat) * share, lng: startLng + deltaLng * share };
 }
 
-export function RouteMap({ label = "Route map", track = emptyTrack, distance = null, start, end, pick }: {
-  label?: string; track?: Track; distance?: number | null; start?: Spot | null; end?: Spot | null; pick?: (spot: Spot) => void;
+export function RouteMap({ label = "Route map", track = emptyTrack, distance = null, start, end, pick, center, onDrag }: {
+  label?: string; track?: Track; distance?: number | null; start?: Spot | null; end?: Spot | null;
+  pick?: (spot: Spot) => void; center?: MapView | null; onDrag?: () => void;
 }) {
   const holder = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
@@ -32,21 +34,28 @@ export function RouteMap({ label = "Route map", track = emptyTrack, distance = n
   const marker = useRef<L.CircleMarker | null>(null);
   const onPick = useRef(pick);
   onPick.current = pick;
+  const onDragStart = useRef(onDrag);
+  onDragStart.current = onDrag;
 
   useEffect(() => {
     if (!holder.current) return;
-    const view = L.map(holder.current).setView([-15.8, -47.9], 4);
+    const view = L.map(holder.current).setView([0, 0], 2);
     map.current = view;
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
     }).addTo(view);
     route.current = L.layerGroup().addTo(view);
     picks.current = L.layerGroup().addTo(view);
-    view.on("click", event => onPick.current?.(event.latlng));
+    view.on("click", event => onPick.current?.(view.wrapLatLng(event.latlng)));
+    view.on("dragstart", () => onDragStart.current?.());
     const size = new ResizeObserver(() => view.invalidateSize());
     size.observe(holder.current);
     return () => { size.disconnect(); marker.current = null; view.remove(); };
   }, []);
+
+  useEffect(() => {
+    if (center) map.current?.setView([center.lat, center.lng], center.zoom);
+  }, [center]);
 
   useEffect(() => {
     route.current?.clearLayers();
