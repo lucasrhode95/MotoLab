@@ -382,6 +382,8 @@ class Settings(Input):
     speed_step_mps: Annotated[float, Field(ge=0.1, le=5)] = 0.5
     # Fuel-equivalent cost of each declutch-and-re-engage cycle (effort, wear).
     clutch_penalty_ml: Annotated[float, Field(ge=0, le=50)] = 0
+    # Seconds allowed for the continuous-speed MILP refinement; 0 turns it off.
+    refine_time_limit_s: Annotated[float, Field(ge=0, le=600)] = 0
     payload_kg: Annotated[float, Field(ge=0, le=350)] = 80
     initial_fuel_l: Annotated[float, Field(gt=0, le=80)] = 4
     use_route_targets: bool = True

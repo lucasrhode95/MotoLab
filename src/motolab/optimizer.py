@@ -7,6 +7,7 @@ from math import ceil, sqrt
 import numpy as np
 
 from .domain import RPM_TO_RAD_S, Route, RouteLookup, Settings, Vehicle, normalize_route
+from .milp import refine
 from .physics import (
     EngineModel,
     TorqueCurve,
@@ -287,6 +288,7 @@ class RouteModel:
             ),
             "ends": np.array([seg[4] for seg in self.segments]),
             "banded": np.array([seg[3] is not None for seg in self.segments]),
+            "normal": np.array([seg[1].normal_n for seg in self.segments]),
         }
         for position, key in enumerate(("lower", "target", "upper")):
             self.road[key] = np.array(
@@ -584,7 +586,14 @@ class RouteModel:
         heat = 0.5 * self.crank_inertia * difference**2
         return delay, work, heat, sync_time
 
-    def segment(self, length, loads, headwind, band, ends_route):
+    def segment(self, length, loads, headwind, band, ends_route, pair=None):
+        """Edges of one interval between grid speeds, or between ``pair`` speeds.
+
+        ``pair`` holds broadcast start and end speed arrays, which lets the
+        exact physics evaluate any continuous plan, not only grid speeds.
+        """
+        v0, v1 = (self.v0, self.v1) if pair is None else pair
+        mean_speed = (v0 + v1) / 2
         vehicle = self.vehicle
         engine = vehicle.engine
         density = loads.density
@@ -592,7 +601,7 @@ class RouteModel:
         idle_flow = float(self.engine.idle_fuel(density))
         grip = vehicle.chassis.grip_coefficient * loads.normal_n
         brake_capacity = min(grip, vehicle.chassis.brake_limit_mps2 * self.mass)
-        air_speed = self.mean_speed + headwind
+        air_speed = mean_speed + headwind
         aero_force = (
             0.5
             * loads.density
@@ -600,7 +609,7 @@ class RouteModel:
             * air_speed
             * abs(air_speed)
         )
-        acceleration = (self.v1**2 - self.v0**2) / (2 * length)
+        acceleration = (v1**2 - v0**2) / (2 * length)
         force = (
             self.inertial_mass * acceleration
             + loads.grade_n
@@ -609,9 +618,9 @@ class RouteModel:
         )
         duration = np.divide(
             length,
-            self.mean_speed,
-            out=np.zeros_like(self.mean_speed),
-            where=self.mean_speed > 0,
+            mean_speed,
+            out=np.zeros_like(mean_speed),
+            where=mean_speed > 0,
         )
         allowed = (
             (duration > 0)
@@ -619,12 +628,12 @@ class RouteModel:
             & (force >= -brake_capacity)
         )
         if ends_route and self.settings.finish == "stop":
-            allowed &= self.v1 == STOP_SPEED
+            allowed &= v1 == STOP_SPEED
         elif ends_route:
-            allowed &= self.v1 >= self.finish_min - 1e-8
+            allowed &= v1 >= self.finish_min - 1e-8
         else:
-            allowed &= self.v1 >= 1
-        tracking = self.tracking_cost(self.v0, self.v1, duration, band)
+            allowed &= v1 >= 1
+        tracking = self.tracking_cost(v0, v1, duration, band)
         base_cost = (tracking + self.time_weight * duration) / self.time_scale
         blocks = []
         valid_open = allowed & (force <= 0)
@@ -648,7 +657,7 @@ class RouteModel:
         for gear in range(1, self.gear_count + 1):
             ratio = self.wheel_torque_ratios[gear - 1]
             factor = self.rpm_factors[gear - 1]
-            rpm = self.mean_speed * factor
+            rpm = mean_speed * factor
             launch = rpm < engine.idle_rpm if gear == 1 else np.zeros_like(rpm, bool)
             rpm = np.where(launch, self.launch_rpm, rpm)
             full = self.engine.limits(rpm, density)[1]
@@ -659,8 +668,8 @@ class RouteModel:
                 launch, 0.0, self.crank_inertia * ratio * acceleration
             )
             usable_rpm = (
-                (self.v0 * factor <= engine.redline_rpm)
-                & (self.v1 * factor <= engine.redline_rpm)
+                (v0 * factor <= engine.redline_rpm)
+                & (v1 * factor <= engine.redline_rpm)
                 & ((rpm >= 1.15 * engine.idle_rpm) | (force <= 0) | (gear == 1))
             )
             modes = [(gear - 1, False), (self.declutched, None)]
@@ -673,7 +682,7 @@ class RouteModel:
                 if prior is False:
                     delay = work = 0.0
                 else:
-                    delay, work, _, _ = self.engagement(gear, self.v0, prior)
+                    delay, work, _, _ = self.engagement(gear, v0, prior)
                 shifting = prior not in (False, None)
                 engaged = np.maximum(0, duration - delay)
                 share = np.divide(
@@ -683,9 +692,7 @@ class RouteModel:
                 if shifting:
                     # Leave a complete engagement interval before another
                     # spatial control boundary, especially near a standing start.
-                    valid &= (self.v0 * factor >= 1.15 * engine.idle_rpm) & (
-                        engaged >= 0.35
-                    )
+                    valid &= (v0 * factor >= 1.15 * engine.idle_rpm) & (engaged >= 0.35)
                 required = np.divide(
                     force + work / length,
                     share,
@@ -743,6 +750,30 @@ class RouteModel:
                     )
                 )
         return join_edges(blocks)
+
+    def replay(self, index, v0, v1, previous_gear, gear):
+        """Exact physics of one interval between any two speeds.
+
+        Gears are None when declutched. Returns a plan row followed by the
+        interval's objective cost, or None if the transition is infeasible.
+        """
+        edges = self.segment(
+            *self.segments[index], pair=(np.array([[v0]]), np.array([[v1]]))
+        )
+        state = self.declutched if gear is None else gear - 1
+        prior = self.declutched if previous_gear is None else previous_gear - 1
+        size = self.speed_count
+        match = np.flatnonzero(
+            (edges.tails // size == prior) & (edges.heads // size == state)
+        )
+        if not len(match):
+            return None
+        k = match[np.argmin(edges.costs[match])]
+        row = (index, float(v0), float(v1), previous_gear, gear) + tuple(
+            float(getattr(edges, name)[k])
+            for name in ("time_s", "fuel_kg", "load", "brake_n", "drive_n")
+        )
+        return row, float(edges.costs[k])
 
     def build(self):
         size = self.layer_size
@@ -803,18 +834,12 @@ class RouteModel:
         return join_edges(blocks)
 
 
-def plan_result(model, edges, path):
-    """Serialize the selected edges and derive summaries from those edges."""
-    vehicle, engine = model.vehicle, model.vehicle.engine
-    time = fuel = slip_s = slip_j = 0.0
-    acceleration_to_50 = None
-    tracking = Tracking() if model.targets else None
-    energy = dict.fromkeys(
-        ("drive_j", "aero_j", "rolling_j", "grade_j", "brake_j"), 0.0
-    )
-    plan, telemetry, shifts = [], [], []
-    peak_speed = model.settings.start_speed_mps
-    selected_gear = model.initial_gear
+def path_rows(model, edges, path):
+    """Per-interval rows of a solver path, expanding multi-interval glides.
+
+    A row is (interval, v0, v1, previous gear, gear, duration, fuel, load,
+    brake force, drive force); a gear of None means declutched.
+    """
     size = model.layer_size
     rows, node = [], model.source
     for edge in path[:-1]:
@@ -849,6 +874,23 @@ def plan_result(model, edges, path):
                     + row[3:]
                 )
         node = head
+    if edges.tails[path[-1]] != node or edges.heads[path[-1]] != model.sink:
+        raise RuntimeError("The solver route plan did not reach its terminal state.")
+    return rows
+
+
+def plan_result(model, rows):
+    """Serialize per-interval rows and derive the summaries from them."""
+    vehicle, engine = model.vehicle, model.vehicle.engine
+    time = fuel = slip_s = slip_j = 0.0
+    acceleration_to_50 = None
+    tracking = Tracking() if model.targets else None
+    energy = dict.fromkeys(
+        ("drive_j", "aero_j", "rolling_j", "grade_j", "brake_j"), 0.0
+    )
+    plan, telemetry, shifts = [], [], []
+    peak_speed = model.settings.start_speed_mps
+    selected_gear = model.initial_gear
     if len(rows) != len(model.segments) or [row[0] for row in rows] != list(
         range(len(model.segments))
     ):
@@ -959,9 +1001,7 @@ def plan_result(model, edges, path):
         )
         time += duration
         fuel += mass
-    if edges.tails[path[-1]] != node or edges.heads[path[-1]] != model.sink:
-        raise RuntimeError("The solver route plan did not reach its terminal state.")
-    finish_speed, _ = model.decode(node)
+    finish_speed = rows[-1][2]
     telemetry[0]["gear"] = model.initial_gear
     telemetry.append(
         {
@@ -1016,6 +1056,25 @@ def plan_result(model, edges, path):
     if model.goal is not None:
         result["goal"] = {"target_s": model.goal, "difference_s": time - model.goal}
     return result
+
+
+def refinement_detail(info, gain):
+    """Plain description of the continuous refinement that produced a plan."""
+    text = (
+        f"Continuous speeds refined the grid plan in {info['solve_s']} s, "
+        f"{gain:.1%} better after the exact physics check. "
+    )
+    if info.get("phase") == "free gear sequence":
+        text += "The MILP also changed the gear and clutch sequence"
+    else:
+        text += "It kept the grid plan's gear and clutch sequence"
+    gap = info.get("milp_gap")
+    if gap is not None:
+        text += (
+            f"; within its time limit the MILP proved its plan within {gap:.0%} "
+            "of the best possible for its piecewise-linear model"
+        )
+    return text + "."
 
 
 def solve(route, vehicle, settings, *, effective=None, curve=None):
@@ -1075,7 +1134,24 @@ def solve(route, vehicle, settings, *, effective=None, curve=None):
             or "The coupled solver stopped before finding a feasible plan."
         )
     solver.update(objective=solution.objective, best_bound=solution.best_bound)
-    result = plan_result(model, edges, solution.path)
+    rows = path_rows(model, edges, solution.path)
+    if settings.refine_time_limit_s > 0:
+        refinement, info = refine(
+            model, rows, solution.objective, time_penalty, settings.refine_time_limit_s
+        )
+        solver["refinement"] = info
+        if refinement is not None:
+            rows = refinement.rows
+            gain = 1 - refinement.cost / solution.objective
+            solver.update(
+                name=f"{solution.method} + SCIP MILP",
+                status="feasible",
+                objective=refinement.cost,
+                best_bound=None,
+                grid_objective=solution.objective,
+                detail=refinement_detail(info, gain),
+            )
+    result = plan_result(model, rows)
     summary = result["summary"]
     if (
         abs(summary["energy_residual_j"])
