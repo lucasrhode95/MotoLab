@@ -51,7 +51,7 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     ["Gear", "", [...result.request.vehicle.drivetrain.gears.keys()].map(i => i + 1).filter((_, i, gears) => gears.length <= 6 || i % 2 === 0 || i === gears.length - 1), [gear]],
     ["Engine speed", "RPM", yTicks(result.request.vehicle.engine.redline_rpm), [data("rpm", "RPM", 2, s => s.rpm)]],
     ["Controls", "%", [0, 50, 100], [
-      data("thr", "Throttle", 0, s => s.throttle === undefined ? undefined : s.throttle * 100, true),
+      data("load", "Engine load", 0, s => { const load = s.load ?? s.throttle; return load === undefined ? undefined : load * 100; }, true),
       data("brk", "Brake", 2, s => s.brake === undefined ? undefined : s.brake * 100, true),
       { ...data("clutch", "Clutch fully engaged", 3, s => s.clutch === undefined ? undefined : Number(s.clutch) * 100, true), dash: true },
     ]],
@@ -76,6 +76,7 @@ export function Results({ project, run, result, edit }: { project: Project; run?
         <div><dt>Average speed</dt><dd>{summary.travel_time_s > 0 ? `${number(summary.distance_m / summary.travel_time_s * 3.6)} km/h` : "—"}</dd></div>
         <div><dt>Peak speed</dt><dd>{number(summary.max_speed_mps * 3.6)} km/h</dd></div>
         <div><dt>Finish speed</dt><dd>{number(summary.finish_speed_mps * 3.6)} km/h</dd></div>
+        {summary.declutched_time_s !== undefined && <div><dt>Declutched (gliding)</dt><dd>{number(100 * summary.declutched_time_s / summary.travel_time_s)}% of time</dd></div>}
         <div><dt>Clutch slip time</dt><dd>{number(summary.clutch_slip_s, 2)} s</dd></div>
         <div><dt>Clutch slip energy</dt><dd>{number(summary.clutch_slip_j / 1000, 2)} kJ</dd></div>
         {summary.acceleration_to_50_kph_s !== null && <div><dt>First 50 km/h</dt><dd>{number(summary.acceleration_to_50_kph_s)} s</dd></div>}

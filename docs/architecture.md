@@ -121,7 +121,8 @@ F_aero  = 0.5 × rho_air × CdA × v_rel × abs(v_rel)
 ```
 
 `m` is current physical mass. `m_eff` also accounts for modeled, mechanically
-coupled rotational inertia. `F_drive` can be negative during coupled engine
+coupled rotational inertia: both wheels always, and the crank while the clutch
+is engaged. `F_drive` can be negative during coupled engine
 braking. A sufficiently strong tailwind makes `F_aero` negative and supplies a
 forward force. The rolling expression applies while moving forward. Define the
 stationary contact, brake holding, launch, and rollback policy before using the
@@ -163,14 +164,29 @@ available torque, tire traction, and braking limits. Define stall behavior or
 its approximation and distinguish a stopped engine from idle. Detailed wheel
 slip, tire behavior, wheelies, cornering, and lateral dynamics are future work.
 
-## Carbureted engine and fuel flow
+## Engine and fuel systems
 
-The first engine model is semi-empirical and represents a carbureted internal
-combustion engine. Other technologies, including electronic fuel injection,
-should fit behind the same conceptual contract. It takes RPM, throttle,
-atmospheric conditions, and relevant state, including temperature if modeled. It
-returns net crankshaft torque, fuel mass flow, derived mechanical power, and
-available efficiency and diagnostic quantities.
+One warm four-stroke engine core serves every motorcycle. It combines the
+full-load torque curve with friction and pumping mean effective pressures and
+an indicated efficiency (a Willans-type model). A fuel system profile, a
+`carburetor` or `injection` value of `engine.fuel_system.kind`, decides the
+mixture across load, the response to air density, and whether a closed
+throttle cuts fuel. The optimizer uses only this contract:
+
+| Call | Returns |
+| --- | --- |
+| `limits(rpm, density)` | Lowest fired and full-load brake torque |
+| `operate(rpm, torque, density)` | Shaft torque, load and fuel flow that meet a demand; the brakes supply any shortfall |
+| `idle_fuel(density)` | Fuel flow at declutched idle |
+
+A future engine technology, such as a two-stroke or an electric motor,
+implements the same calls. The [fixed-route MVP](fixed-route-mvp.md#engine-core)
+documents the equations and the current parameters.
+
+### Earlier carbureted design notes
+
+The first engine model was semi-empirical and represented a carbureted
+internal combustion engine. The notes below remain as design guidance.
 
 Start with an RPM-indexed maximum torque curve and a small nonlinear
 torque and fuel-flow map for a warm engine. Use comparable measurements as

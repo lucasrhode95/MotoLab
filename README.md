@@ -45,6 +45,7 @@ in your default browser once the local server is listening.
 ```shell
 uv run --locked motolab run --fixture hills --objective economy --time-goal-min 6
 uv run --locked motolab run --route my-route.json --vehicle my-bike.yaml --no-targets
+uv run --locked motolab run --fixture flat --objective economy --no-targets --start-kmh 40 --finish start_speed --max-time-min 1.5
 uv run --locked motolab show path/to/result.json
 ```
 
@@ -56,8 +57,12 @@ stop the server first.
 
 ## Model and development
 
-Fuel predictions use an estimated warm-engine map and have yet to be validated
-against a Haojue dynamometer or road dataset. SciPy solves the route path model,
+The engine is a shared warm four-stroke model with a carburetor or electronic
+fuel-injection fuel system, chosen in the vehicle profile. Fuel predictions use
+estimated friction, pumping and efficiency parameters and have yet to be
+validated against a Haojue dynamometer or road dataset. The third command
+above compares riding strategies fairly: a hard time limit fixes the average
+speed and the finish speed matches the start. SciPy solves the route path model,
 and OR-Tools supplies SCIP when trip-wide constraints require a mixed-integer
 solve. An optimal result is optimal on the modeled grid. The model notes cover
 the assumptions, operating limits, and fixture benchmarks.

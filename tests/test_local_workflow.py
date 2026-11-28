@@ -82,7 +82,7 @@ def test_project_run_profile_history_import_and_restart(tmp_path):
         )
         assert (
             api.post(
-                "/api/routes/validate", json={**route.json(), "length_m": 10}
+                "/api/routes/validate", json={**route.json(), "length_m": 0}
             ).status_code
             == 422
         )

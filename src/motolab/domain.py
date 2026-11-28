@@ -55,15 +55,49 @@ class TorqueSample(Input):
         )
 
 
+class Carburetor(Input):
+    """Fixed-jet metering: fuel follows air volume, so mixture richens as air thins."""
+
+    kind: Literal["carburetor"] = "carburetor"
+    part_load_equivalence: Annotated[float, Field(ge=0.8, le=1.6)] = 1.08
+    idle_equivalence: Annotated[float, Field(ge=0.8, le=1.6)] = 1.15
+    full_load_equivalence: Annotated[float, Field(ge=0.8, le=1.6)] = 1.15
+    jetting_air_density_kg_m3: Annotated[float, Field(ge=0.6, le=1.5)] = 1.225
+
+
+class FuelInjection(Input):
+    """Closed-loop metering with altitude compensation and overrun fuel cut-off."""
+
+    kind: Literal["injection"] = "injection"
+    part_load_equivalence: Annotated[float, Field(ge=0.8, le=1.6)] = 1.0
+    idle_equivalence: Annotated[float, Field(ge=0.8, le=1.6)] = 1.0
+    full_load_equivalence: Annotated[float, Field(ge=0.8, le=1.6)] = 1.10
+    fuel_cut_rpm: Annotated[float, Field(ge=0, le=24000)] | None = 2000
+
+
+FuelSystem = Annotated[Carburetor | FuelInjection, Field(discriminator="kind")]
+
+
+class FrictionMep(Input):
+    """Mechanical friction mean effective pressure, a + b·krpm + c·krpm², in bar."""
+
+    constant_bar: Annotated[float, Field(ge=0, le=5)] = 0.6
+    per_krpm_bar: Annotated[float, Field(ge=0, le=1)] = 0.10
+    per_krpm2_bar: Annotated[float, Field(ge=0, le=0.2)] = 0.012
+
+
 class Engine(Input):
+    displacement_cc: Annotated[float, Field(ge=20, le=3000)]
     idle_rpm: Annotated[float, Field(ge=400, le=4000)]
     redline_rpm: Annotated[float, Field(gt=400, le=24000)]
     peak_power: CatalogPower | None = None
     peak_torque: CatalogTorque | None = None
     samples: list[TorqueSample] = Field(default_factory=list, max_length=200)
-    idle_fuel_gps: Annotated[float, Field(gt=0, le=2)] = 0.045
-    base_bsfc_g_kwh: Annotated[float, Field(ge=230, le=800)] = 355
-    overrun_torque_nm: Annotated[float, Field(ge=0, le=50)] = 1.8
+    fuel_system: FuelSystem = Field(default_factory=Carburetor)
+    indicated_efficiency: Annotated[float, Field(ge=0.15, le=0.5)] = 0.32
+    friction: FrictionMep = Field(default_factory=FrictionMep)
+    closed_pumping_mep_bar: Annotated[float, Field(ge=0, le=1.0)] = 0.8
+    crank_inertia_kg_m2: Annotated[float, Field(gt=0, le=1)] = 0.006
 
 
 class Drivetrain(Input):
@@ -88,6 +122,7 @@ class Chassis(Input):
     reference_fuel_l: Annotated[float, Field(ge=0, le=80)] = 0
     operating_fluids_kg: Annotated[float, Field(ge=0, le=20)] = 0
     tank_l: Annotated[float, Field(gt=0, le=80)]
+    wheel_inertia_kg_m2: Annotated[float, Field(ge=0, le=10)] = 0.7
     wheel_radius_m: Annotated[float, Field(ge=0.12, le=0.6)]
     drag_area_m2: Annotated[float, Field(ge=0.1, le=2)]
     rolling_coefficient: Annotated[float, Field(ge=0.003, le=0.2)]
@@ -108,6 +143,7 @@ class Chassis(Input):
 class Fuel(Input):
     name: Name = "Reference gasoline blend (assumed)"
     density_kg_l: Annotated[float, Field(ge=0.65, le=0.9)] = 0.755
+    lower_heating_value_mj_kg: Annotated[float, Field(ge=20, le=50)] = 38.4
 
 
 class Provenance(Input):
@@ -118,8 +154,37 @@ class Provenance(Input):
     note: str = Field(default="", max_length=1000)
 
 
+def migrate_vehicle(data):
+    """Upgrade a schema 1 profile, whose fuel map used three empirical constants."""
+    if not isinstance(data, dict) or data.get("schema_version") != 1:
+        return data
+    data = {**data, "schema_version": 2}
+    engine = {
+        key: value
+        for key, value in data.get("engine", {}).items()
+        if key not in ("idle_fuel_gps", "base_bsfc_g_kwh", "overrun_torque_nm")
+    }
+    if "displacement_cc" not in engine:
+        torque = engine.get("peak_torque")
+        peak = (
+            torque["value"] * TORQUE_UNITS[torque["unit"]]
+            if torque
+            else max(
+                (
+                    TorqueSample.model_validate(sample).torque
+                    for sample in engine.get("samples", [])
+                ),
+                default=10,
+            )
+        )
+        # A small two-valve engine reaches about 9.5 bar BMEP at peak torque.
+        engine["displacement_cc"] = round(4 * pi * peak / 9.5e5 * 1e6, 1)
+    data["engine"] = engine
+    return data
+
+
 class Vehicle(Input):
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
     name: Name
     market: str = ""
     engine: Engine
@@ -127,6 +192,11 @@ class Vehicle(Input):
     chassis: Chassis
     fuel: Fuel = Field(default_factory=Fuel)
     provenance: dict[str, Provenance] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def upgrade(cls, data):
+        return migrate_vehicle(data)
 
     @model_validator(mode="after")
     def reference_mass(self):
@@ -142,6 +212,10 @@ class Vehicle(Input):
             + fuel_kg
             + payload_kg
         )
+
+    def wheel_mass_kg(self) -> float:
+        """Translational mass equivalent to both wheels' spin inertia."""
+        return self.chassis.wheel_inertia_kg_m2 / self.chassis.wheel_radius_m**2
 
 
 class Conditions(Input):
@@ -161,7 +235,7 @@ class Point(Conditions):
 class Route(Input):
     schema_version: Literal[1]
     name: Name
-    length_m: Annotated[float, Field(ge=1000, le=250000)]
+    length_m: Annotated[float, Field(gt=0, le=250000)]
     time_goal_s: Annotated[float, Field(ge=0.06, le=86400)] | None = None
     defaults: Conditions = Field(default_factory=Conditions)
     points: list[Point] = Field(default_factory=list, max_length=20000)
@@ -292,7 +366,9 @@ class Settings(Input):
     step_m: Annotated[int, Field(ge=5, le=250)] = 25
     placement: Literal["nearest", "previous", "next"] = "nearest"
     start_speed_mps: Annotated[float, Field(ge=0, le=80)] = 0
-    finish: Literal["rolling", "stop"] = "rolling"
+    finish: Literal["rolling", "stop", "start_speed"] = "rolling"
+    max_time_s: Annotated[float, Field(ge=1, le=86400)] | None = None
+    speed_step_mps: Annotated[float, Field(ge=0.1, le=5)] = 0.5
     payload_kg: Annotated[float, Field(ge=0, le=350)] = 80
     initial_fuel_l: Annotated[float, Field(gt=0, le=80)] = 4
     use_route_targets: bool = True

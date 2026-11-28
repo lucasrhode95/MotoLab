@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import motorcycle from "../../docs/wireframes/motorcycle.svg?no-inline";
 import { Field, Numeric } from "./inputs";
 import { api } from "./model";
-import type { PowerUnit, Profile, TorqueUnit, Vehicle } from "./model";
+import type { FuelSystem, PowerUnit, Profile, TorqueUnit, Vehicle } from "./model";
 
 type Area = "engine" | "drivetrain" | "chassis";
 const sections: { key: Area; label: string }[] = [
@@ -13,9 +13,19 @@ const torque = { kgf_m: 9.80665, Nm: 1 };
 const parameterHelp = {
   idle_rpm: "Engine speed in revolutions per minute at warm idle, such as when stopped with the clutch disengaged.",
   redline_rpm: "Upper engine speed used by the simulation. Gearing determines the road speed that corresponds to this RPM.",
-  idle_fuel_gps: "Grams of fuel burned per second at warm idle under reference air conditions.",
-  base_bsfc_g_kwh: "Brake-specific fuel consumption is the fuel needed for one kilowatt-hour of mechanical work at the crankshaft, in grams. MotoLab adjusts this baseline for engine speed and load. A higher value increases estimated fuel use when the engine delivers power.",
-  overrun_torque_nm: "Reference strength of engine braking when the throttle is closed and the clutch is engaged. Actual braking torque varies with RPM and air density.",
+  displacement_cc: "Swept volume of all cylinders. It converts mean effective pressures to torque for the friction, pumping and fuel model.",
+  indicated_efficiency: "Share of the fuel's energy turned into work on the pistons before friction and pumping losses. Small air-cooled engines are typically 0.30–0.35.",
+  closed_pumping_mep_bar: "Pumping loss with the throttle closed, as a mean effective pressure. It falls toward zero at full load and sets much of the light-load fuel penalty and engine braking.",
+  crank_inertia_kg_m2: "Rotating inertia of the crankshaft, flywheel and clutch referred to the crankshaft. It adds to acceleration effort in gear and to clutch re-engagement work.",
+  friction_constant: "Constant term of the friction mean effective pressure, in bar.",
+  friction_linear: "Friction mean effective pressure added per 1,000 RPM, in bar.",
+  friction_quadratic: "Friction mean effective pressure added per (1,000 RPM)², in bar.",
+  part_load_equivalence: "Fuel supplied relative to the chemically correct mixture at light and medium load. 1.0 is stoichiometric; carburetors often run slightly rich.",
+  idle_equivalence: "Mixture richness near closed throttle and idle.",
+  full_load_equivalence: "Mixture richness at full load, where engines enrich for power and cooling.",
+  jetting_air_density_kg_m3: "Air density the carburetor is jetted for. In thinner air, fixed jets deliver a richer mixture.",
+  fuel_cut_rpm: "Above this engine speed, a closed throttle cuts fuel completely. Leave empty for an injection system without fuel cut-off.",
+  wheel_inertia_kg_m2: "Combined spin inertia of both wheels and tires. It adds to the effective mass during acceleration and braking.",
   primary_ratio: "Reduction from the crankshaft to the gearbox input. A higher ratio reduces shaft speed and multiplies torque.",
   final_ratio: "Reduction from the gearbox output to the rear wheel. For a chain drive, divide the rear sprocket's tooth count by the front sprocket's.",
   efficiency: "Fraction of mechanical power delivered through the drivetrain under acceleration. For example, 0.91 means 91% reaches the wheel.",
@@ -30,14 +40,19 @@ const parameterHelp = {
   grip_coefficient: "Ratio of available tire force to normal load. It limits how much driving and braking force reaches the road.",
   brake_limit_mps2: "Maximum deceleration available from the service brakes. Tire grip can lower the amount the model can apply.",
 };
+const carburetor: FuelSystem = { kind: "carburetor", part_load_equivalence: 1.08, idle_equivalence: 1.15,
+  full_load_equivalence: 1.15, jetting_air_density_kg_m3: 1.225 };
+const injection: FuelSystem = { kind: "injection", part_load_equivalence: 1, idle_equivalence: 1,
+  full_load_equivalence: 1.1, fuel_cut_rpm: 2000 };
 const blank: Vehicle = {
-  schema_version: 1, name: "", market: "",
-  engine: { idle_rpm: 1500, redline_rpm: 9500, peak_power: null, peak_torque: null, samples: [],
-    idle_fuel_gps: 0.045, base_bsfc_g_kwh: 355, overrun_torque_nm: 1.8 },
+  schema_version: 2, name: "", market: "",
+  engine: { displacement_cc: 150, idle_rpm: 1500, redline_rpm: 9500, peak_power: null, peak_torque: null, samples: [],
+    fuel_system: carburetor, indicated_efficiency: 0.32, closed_pumping_mep_bar: 0.8, crank_inertia_kg_m2: 0.006,
+    friction: { constant_bar: 0.6, per_krpm_bar: 0.1, per_krpm2_bar: 0.012 } },
   drivetrain: { primary_ratio: 3.3, final_ratio: 3, gears: [3, 1.9, 1.45, 1.17, 0.96], efficiency: 0.91, shift_time_s: 0.35 },
   chassis: { reference_mass_kg: 125, mass_basis: "running_order", reference_fuel_l: 0, operating_fluids_kg: 0,
-    tank_l: 9, wheel_radius_m: 0.28, drag_area_m2: 0.65, rolling_coefficient: 0.015, grip_coefficient: 0.75, brake_limit_mps2: 6 },
-  fuel: { name: "Reference gasoline blend (assumed)", density_kg_l: 0.755 }, provenance: {},
+    tank_l: 9, wheel_inertia_kg_m2: 0.7, wheel_radius_m: 0.28, drag_area_m2: 0.65, rolling_coefficient: 0.015, grip_coefficient: 0.75, brake_limit_mps2: 6 },
+  fuel: { name: "Reference gasoline blend (assumed)", density_kg_l: 0.755, lower_heating_value_mj_kg: 38.4 }, provenance: {},
 };
 
 export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, dirty }: {
@@ -149,11 +164,30 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
           </div>
           <div className="form-grid">
             {([
-              ["idle_rpm", "Warm idle (RPM)", 400, 4000], ["redline_rpm", "Maximum RPM", 401, 24000],
-              ["idle_fuel_gps", "Idle fuel (g/s)", 0.001, 2], ["base_bsfc_g_kwh", "Base BSFC (g/kWh)", 230, 800],
-              ["overrun_torque_nm", "Overrun torque (N·m)", 0, 50],
+              ["displacement_cc", "Displacement (cm³)", 20, 3000], ["idle_rpm", "Warm idle (RPM)", 400, 4000],
+              ["redline_rpm", "Maximum RPM", 401, 24000], ["indicated_efficiency", "Indicated efficiency", 0.15, 0.5],
+              ["closed_pumping_mep_bar", "Closed-throttle pumping (bar)", 0, 1], ["crank_inertia_kg_m2", "Crank inertia (kg·m²)", 0.0001, 1],
             ] as const).map(([key, label, min, max]) => <Numeric key={key} label={label} help={parameterHelp[key]} value={vehicle.engine[key]} min={min} max={max} disabled={readOnly}
               change={value => { if (value !== null) patch("engine", { [key]: value }); }} />)}
+            {([
+              ["constant_bar", "Friction constant (bar)", "friction_constant", 0, 5], ["per_krpm_bar", "Friction per 1,000 RPM (bar)", "friction_linear", 0, 1],
+              ["per_krpm2_bar", "Friction per (1,000 RPM)² (bar)", "friction_quadratic", 0, 0.2],
+            ] as const).map(([key, label, help, min, max]) => <Numeric key={key} label={label} help={parameterHelp[help]} value={vehicle.engine.friction[key]} min={min} max={max} disabled={readOnly}
+              change={value => { if (value !== null) patch("engine", { friction: { ...vehicle.engine.friction, [key]: value } }); }} />)}
+          </div>
+          <Field label="Fuel system" help="A carburetor meters fuel by air volume: it richens in thin air and keeps burning the idle mixture with a closed throttle. Fuel injection holds the mixture under closed-loop control and can cut fuel on a closed throttle."><select value={vehicle.engine.fuel_system.kind} disabled={readOnly} onChange={e => patch("engine", { fuel_system: e.target.value === "injection" ? injection : carburetor })}>
+            <option value="carburetor">Carburetor</option><option value="injection">Electronic fuel injection</option>
+          </select></Field>
+          <div className="form-grid">
+            {([
+              ["part_load_equivalence", "Part-load mixture (λ⁻¹)"], ["idle_equivalence", "Idle mixture (λ⁻¹)"], ["full_load_equivalence", "Full-load mixture (λ⁻¹)"],
+            ] as const).map(([key, label]) => <Numeric key={key} label={label} help={parameterHelp[key]} value={vehicle.engine.fuel_system[key]} min={0.8} max={1.6} disabled={readOnly}
+              change={value => { if (value !== null) patch("engine", { fuel_system: { ...vehicle.engine.fuel_system, [key]: value } }); }} />)}
+            {vehicle.engine.fuel_system.kind === "carburetor"
+              ? <Numeric label="Jetting air density (kg/m³)" help={parameterHelp.jetting_air_density_kg_m3} value={vehicle.engine.fuel_system.jetting_air_density_kg_m3} min={0.6} max={1.5} disabled={readOnly}
+                  change={value => { if (value !== null) patch("engine", { fuel_system: { ...vehicle.engine.fuel_system, jetting_air_density_kg_m3: value } as FuelSystem }); }} />
+              : <Numeric label="Fuel cut-off above (RPM)" help={parameterHelp.fuel_cut_rpm} value={vehicle.engine.fuel_system.fuel_cut_rpm} min={0} max={24000} dismiss disabled={readOnly}
+                  change={value => patch("engine", { fuel_system: { ...vehicle.engine.fuel_system, fuel_cut_rpm: value } as FuelSystem })} />}
           </div>
           {vehicle.engine.samples.length > 0 && <small>{vehicle.engine.samples.length} crankshaft samples included from the profile YAML.</small>}
         </>}
@@ -172,6 +206,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
           </select></Field>
           <div className="form-grid">{([
             ["reference_mass_kg", "Reference mass (kg)", 20, 1000], ["tank_l", "Tank capacity (L)", 0.001, 80],
+            ["wheel_inertia_kg_m2", "Wheel inertia, both wheels (kg·m²)", 0, 10],
             ["reference_fuel_l", "Fuel included in reference mass (L)", 0, 80], ["operating_fluids_kg", "Operating fluids (kg)", 0, 20],
             ["wheel_radius_m", "Effective wheel radius (m)", 0.12, 0.6], ["drag_area_m2", "Drag area (m²)", 0.1, 2],
             ["rolling_coefficient", "Rolling resistance coefficient", 0.003, 0.2], ["grip_coefficient", "Grip coefficient", 0.1, 1.5],

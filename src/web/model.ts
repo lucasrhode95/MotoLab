@@ -17,7 +17,9 @@ export type Settings = {
   step_m: number;
   placement: "nearest" | "previous" | "next";
   start_speed_mps: number;
-  finish: "rolling" | "stop";
+  finish: "rolling" | "stop" | "start_speed";
+  max_time_s: number | null;
+  speed_step_mps: number;
   payload_kg: number;
   initial_fuel_l: number;
   use_route_targets: boolean;
@@ -34,13 +36,21 @@ export type Run = {
 export type ProjectDetail = { project: Project; draft: Draft; runs: Run[] };
 export type PowerUnit = "cv" | "kW" | "hp";
 export type TorqueUnit = "kgf_m" | "Nm";
+export type FuelSystem = {
+  kind: "carburetor"; part_load_equivalence: number; idle_equivalence: number;
+  full_load_equivalence: number; jetting_air_density_kg_m3: number;
+} | {
+  kind: "injection"; part_load_equivalence: number; idle_equivalence: number;
+  full_load_equivalence: number; fuel_cut_rpm: number | null;
+};
 export type Vehicle = {
-  schema_version: 1;
+  schema_version: 2;
   name: string;
   market: string;
   engine: {
-    idle_rpm: number; redline_rpm: number; idle_fuel_gps: number;
-    base_bsfc_g_kwh: number; overrun_torque_nm: number;
+    displacement_cc: number; idle_rpm: number; redline_rpm: number; fuel_system: FuelSystem;
+    indicated_efficiency: number; closed_pumping_mep_bar: number; crank_inertia_kg_m2: number;
+    friction: { constant_bar: number; per_krpm_bar: number; per_krpm2_bar: number };
     peak_power: { value: number; unit: PowerUnit; rpm: number } | null;
     peak_torque: { value: number; unit: TorqueUnit; rpm: number } | null;
     samples: { rpm: number; torque_nm?: number | null; power_w?: number | null }[];
@@ -50,10 +60,10 @@ export type Vehicle = {
   };
   chassis: {
     reference_mass_kg: number; mass_basis: "running_order" | "dry"; reference_fuel_l: number;
-    operating_fluids_kg: number; tank_l: number; wheel_radius_m: number; drag_area_m2: number;
+    operating_fluids_kg: number; tank_l: number; wheel_inertia_kg_m2: number; wheel_radius_m: number; drag_area_m2: number;
     rolling_coefficient: number; grip_coefficient: number; brake_limit_mps2: number;
   };
-  fuel: { name: string; density_kg_l: number };
+  fuel: { name: string; density_kg_l: number; lower_heating_value_mj_kg: number };
   provenance: Record<string, { kind: string; reference: string; note: string }>;
 };
 export type Profile = { id: string; builtin: boolean; vehicle: Vehicle; error?: never } | { id: string; error: string };
@@ -61,7 +71,7 @@ export type RunRequest = { draft: Draft; vehicle: Vehicle; assumptions: string[]
 export type RunInfo = { status: Run; request: RunRequest };
 export type Sample = {
   distance_m: number; time_s: number; speed_mps: number; gear: number; fuel_kg: number;
-  rpm?: number; throttle?: number; brake?: number; fuel_kg_s?: number; clutch?: boolean;
+  rpm?: number; load?: number; throttle?: number; brake?: number; fuel_kg_s?: number; clutch?: boolean;
 };
 export type Result = {
   request: RunRequest;
@@ -78,7 +88,7 @@ export type Result = {
   summary?: {
     distance_m: number; travel_time_s: number; fuel_l: number; max_speed_mps: number;
     finish_speed_mps: number; acceleration_to_50_kph_s: number | null;
-    clutch_slip_s: number; clutch_slip_j: number;
+    clutch_slip_s: number; clutch_slip_j: number; declutched_time_s?: number;
   };
   speed_tracking?: {
     below_s: number; above_s: number; max_below_mps: number; max_above_mps: number; reference_rmse_mps: number;

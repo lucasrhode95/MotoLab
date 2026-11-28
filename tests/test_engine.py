@@ -5,6 +5,7 @@ import pytest
 
 from motolab.domain import (
     RPM_TO_RAD_S,
+    FuelInjection,
     LocalRoad,
     Route,
     RouteLookup,
@@ -12,11 +13,11 @@ from motolab.domain import (
     Vehicle,
     normalize_route,
 )
-from motolab.optimizer import Tracking, solve
+from motolab.optimizer import RouteModel, Tracking, solve
 from motolab.physics import (
     AIR_REFERENCE,
+    EngineModel,
     G,
-    engine_output,
     estimate_curve,
     road_loads,
     rpm_per_mps,
@@ -68,7 +69,7 @@ def test_route_lookup_and_terminal_speed_band():
 @pytest.mark.parametrize(
     "patch, message",
     [
-        ({"length_m": 999}, "greater than or equal"),
+        ({"length_m": 0}, "greater than"),
         ({"points": [{"distance_m": 10, "elevation_m": 20}]}, "Elevation change"),
         ({"points": [{"distance_m": 1010}]}, "distances must increase"),
         ({"points": [{"distance_m": 400, "min_speed_mps": 20}]}, "min < average < max"),
@@ -177,8 +178,7 @@ def test_engine_anchors_samples_and_bookkeeping(vehicle):
     assert read_vehicle(dry.model_dump_json()) == dry
 
 
-def test_engine_regimes_and_road_loads(vehicle):
-    engine, curve = vehicle.engine, estimate_curve(vehicle.engine)
+def test_road_loads_and_gearing(vehicle):
     flat = road_loads(LocalRoad(0, 288.15, 0, None, 0, None), vehicle, 10, 200)
     up = road_loads(LocalRoad(1000, 288.15, 4, 101325, 0.1, None), vehicle, 10, 200)
     down = road_loads(LocalRoad(1000, 288.15, -20, None, -0.1, None), vehicle, 10, 200)
@@ -190,19 +190,83 @@ def test_engine_regimes_and_road_loads(vehicle):
     expected = 60 * 3.333 * 3.000 * 3.083 / (2 * pi * vehicle.chassis.wheel_radius_m)
     assert rpm_per_mps(vehicle)[0] == pytest.approx(expected)
 
-    def sample(rpm, throttle, coupled=True, running=True, density=AIR_REFERENCE):
-        return engine_output(
-            engine, curve, rpm, throttle, density, coupled=coupled, running=running
-        )
 
-    assert sample(1500, 0).torque_nm == 0
-    assert sample(1500, 0).fuel_kg_s == engine.idle_fuel_gps / 1000
-    assert sample(6000, 0).torque_nm < 0 < sample(6000, 0).fuel_kg_s
-    assert sample(1500, 1, coupled=False).power_w == 0
-    assert sample(1500, 1, running=False).fuel_kg_s == 0
-    assert sample(6000, 0.5).torque_nm < sample(6000, 1).torque_nm
-    assert sample(6000, 1, density=0.8 * AIR_REFERENCE).power_w == pytest.approx(
-        0.8 * sample(6000, 1).power_w
+def injected(vehicle):
+    return vehicle.model_copy(
+        update={
+            "engine": vehicle.engine.model_copy(update={"fuel_system": FuelInjection()})
+        }
+    )
+
+
+def test_engine_core_and_fuel_systems(vehicle):
+    curve = estimate_curve(vehicle.engine)
+    carb = EngineModel(vehicle.engine, curve, vehicle.fuel)
+    efi = EngineModel(injected(vehicle).engine, curve, vehicle.fuel)
+    # Full load reproduces the catalog curve at reference air.
+    for rpm in (3000, 6000, 8000):
+        assert carb.limits(rpm, AIR_REFERENCE)[1] == pytest.approx(curve.at(rpm))
+    # Warm idle burns roughly 0.1 L/h, from friction, pumping and efficiency.
+    idle_l_h = carb.idle_flow_ref * 3600 / vehicle.fuel.density_kg_l
+    assert 0.05 < idle_l_h < 0.25
+    assert efi.idle_flow_ref < carb.idle_flow_ref
+    # A choked closed throttle passes the idle air mass at any speed.
+    for rpm in (3000, 6000, 9000):
+        torque, load, fuel = carb.operate(rpm, -100.0, AIR_REFERENCE)
+        assert torque < 0 and load == 0
+        assert fuel == pytest.approx(carb.idle_flow_ref)
+        cut_torque, _, cut_fuel = efi.operate(rpm, -100.0, AIR_REFERENCE)
+        assert cut_fuel == 0 and cut_torque < torque
+    # Below the cut-off speed, injection keeps the closed throttle fired.
+    assert efi.operate(1800, -100.0, AIR_REFERENCE)[2] > 0
+    # Fuel rises with load, and the most efficient load is below full load.
+    closed, full = carb.limits(5000, AIR_REFERENCE)
+    torques = closed + np.linspace(0.05, 1, 20) * (full - closed)
+    _, loads, fuel = carb.operate(5000, torques, AIR_REFERENCE)
+    assert np.all(np.diff(fuel) > 0) and np.all(np.diff(loads) > 0)
+    bsfc = np.where(torques > 0, fuel / (torques * 5000 * RPM_TO_RAD_S), np.inf)
+    assert 0.6 < loads[np.argmin(bsfc)] < 1
+    # Thin air: torque falls with density, and fixed jets richen the mixture.
+    thin = 0.85 * AIR_REFERENCE
+    for model, richer in ((carb, True), (efi, False)):
+        _, _, sea = model.operate(6000, 1e9, AIR_REFERENCE)
+        sea_torque = model.limits(6000, AIR_REFERENCE)[1]
+        _, _, high = model.operate(6000, 1e9, thin)
+        high_torque = model.limits(6000, thin)[1]
+        assert high_torque < 0.9 * sea_torque
+        per_torque = (high / high_torque) / (sea / sea_torque)
+        assert bool(per_torque > 1.05) == richer
+
+
+def test_vehicle_schema_one_migrates(vehicle):
+    legacy = vehicle.model_dump(mode="json")
+    legacy["schema_version"] = 1
+    engine = legacy["engine"]
+    for key in ("displacement_cc", "fuel_system", "friction"):
+        engine.pop(key)
+    engine.update(idle_fuel_gps=0.045, base_bsfc_g_kwh=355, overrun_torque_nm=1.8)
+    upgraded = Vehicle.model_validate(legacy)
+    assert upgraded.schema_version == 2
+    assert upgraded.engine.fuel_system.kind == "carburetor"
+    assert upgraded.engine.displacement_cc == pytest.approx(150.5, abs=1)
+
+
+def test_clutch_engagement_energy(vehicle):
+    route = read_route("flat.json")
+    model = RouteModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
+    speed = np.array([12.0])
+    delay, work, heat, sync = model.engagement(5, speed, None)
+    omega = speed * model.rpm_factors[4] * RPM_TO_RAD_S
+    idle = vehicle.engine.idle_rpm * RPM_TO_RAD_S
+    kinetic = 0.5 * vehicle.engine.crank_inertia_kg_m2 * (omega**2 - idle**2)
+    assert work == pytest.approx(heat + kinetic)
+    assert delay == sync
+    # After an upshift the crank starts nearer the gearbox speed than idle.
+    _, upshift, _, _ = model.engagement(5, speed, 4)
+    assert abs(upshift) < work
+    assert model.inertial_mass == pytest.approx(
+        model.mass
+        + vehicle.chassis.wheel_inertia_kg_m2 / vehicle.chassis.wheel_radius_m**2
     )
 
 
@@ -236,7 +300,7 @@ def test_solver_persists_selected_transitions(fixture, vehicle):
         assert left["end_speed_mps"] == right["start_speed_mps"]
         assert left["end_distance_m"] == right["start_distance_m"]
         assert 0 <= left["brake"] <= 1 + 1e-9
-        assert 0 <= left["throttle"] <= 1
+        assert 0 <= left["load"] <= 1
     assert telemetry[-1]["fuel_kg"] == summary["fuel_kg"]
 
 
@@ -300,7 +364,7 @@ def test_optimizer_can_choose_clutch_coasting(vehicle):
     result = solve(route, vehicle, settings)
     assert result["feasible"]
     open_clutch = [step for step in result["plan"] if not step["clutch"]]
-    assert open_clutch and all(step["throttle"] == 0 for step in open_clutch)
+    assert open_clutch and all(step["load"] == 0 for step in open_clutch)
     assert all(step["fuel_kg_s"] > 0 for step in open_clutch)
     assert any(step["brake"] > 0 for step in open_clutch)
 
@@ -352,3 +416,90 @@ def test_solver_adapter_preserves_coupled_lateness_cost():
     assert solution.method == "SCIP" and solution.status == "optimal"
     assert solution.path.tolist() == [1, 4]
     assert solution.objective == solution.best_bound == 5.5
+
+
+def matched(vehicle, kmh, length=1500, **extra):
+    route = Route.model_validate(
+        {"schema_version": 1, "name": "Flat", "length_m": length, "defaults": {}}
+    )
+    settings = Settings(
+        objective="economy",
+        use_route_targets=False,
+        start_speed_mps=kmh / 3.6,
+        finish="start_speed",
+        max_time_s=length / (kmh / 3.6),
+        **extra,
+    )
+    return solve(route, vehicle, settings)
+
+
+def test_hard_time_limit_start_speed_finish_and_glides(vehicle):
+    result = matched(vehicle, 40)
+    summary = result["summary"]
+    assert result["feasible"] and result["solver"]["status"] in ("optimal", "feasible")
+    assert summary["travel_time_s"] <= 1500 / (40 / 3.6) + 1e-9
+    assert summary["travel_time_s"] >= 0.97 * 1500 / (40 / 3.6)
+    assert summary["finish_speed_mps"] >= 40 / 3.6 - 1e-9
+    assert result["solver"]["best_bound"] <= result["solver"]["objective"]
+    assert abs(summary["energy_residual_j"]) < 1e-6
+    plan = result["plan"]
+    # Multi-interval glides follow the natural deceleration without braking.
+    glide = [step for step in plan if not step["clutch"] and step["brake"] < 1e-6]
+    assert len(glide) > 5
+    assert summary["declutched_time_s"] > 0.3 * summary["travel_time_s"]
+    for left, right in zip(plan, plan[1:]):
+        assert left["end_speed_mps"] == pytest.approx(right["start_speed_mps"])
+
+
+def test_pulse_and_glide_beats_steady_cruise_at_low_speed(vehicle):
+    result = matched(vehicle, 40)
+    curve = estimate_curve(vehicle.engine)
+    engine = EngineModel(vehicle.engine, curve, vehicle.fuel)
+    speed = 40 / 3.6
+    mass = vehicle.mass_kg(4 * vehicle.fuel.density_kg_l, 80)
+    loads = road_loads(LocalRoad(0, 293.15, 0, None, 0, None), vehicle, speed, mass)
+    ratio = rpm_per_mps(vehicle)[-1]
+    torque = (
+        loads.total
+        * vehicle.chassis.wheel_radius_m
+        / (ratio * speed * RPM_TO_RAD_S * vehicle.chassis.wheel_radius_m)
+        * speed
+        / vehicle.drivetrain.efficiency
+    )
+    _, _, flow = engine.operate(speed * ratio, torque, loads.density)
+    steady_l = float(flow) * 1500 / speed / vehicle.fuel.density_kg_l
+    assert result["summary"]["fuel_l"] < 0.95 * steady_l
+
+
+def test_fuel_cut_lets_injection_coast_in_gear_downhill(vehicle):
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "name": "Capped descent",
+            "length_m": 2000,
+            "defaults": {
+                "elevation_m": 800,
+                "min_speed_mps": 8,
+                "reference_speed_mps": 12,
+                "max_speed_mps": 50 / 3.6,
+            },
+            "points": [{"distance_m": 2000, "elevation_m": 640}],
+        }
+    )
+    settings = Settings(
+        objective="economy", start_speed_mps=40 / 3.6, above_weight=5000
+    )
+    carb = solve(route, vehicle, settings)
+    efi = solve(route, injected(vehicle), settings)
+
+    def share(result, test):
+        plan = result["plan"]
+        return sum(s["duration_s"] for s in plan if test(s)) / sum(
+            s["duration_s"] for s in plan
+        )
+
+    # A carburetor burns idle fuel either way, so it declutches to avoid drag.
+    assert share(carb, lambda s: not s["clutch"]) > 0.8
+    # Injection cuts fuel on overrun and holds speed with engine braking.
+    assert share(efi, lambda s: s["clutch"] and s["fuel_kg_s"] == 0) > 0.6
+    assert efi["summary"]["fuel_l"] < 0.3 * carb["summary"]["fuel_l"]

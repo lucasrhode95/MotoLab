@@ -76,7 +76,20 @@ def main():
         help="Set the optional Economy time goal on the route",
     )
     run.add_argument("--step-m", type=int, default=25)
-    run.add_argument("--finish", choices=("rolling", "stop"), default="rolling")
+    run.add_argument(
+        "--finish", choices=("rolling", "stop", "start_speed"), default="rolling"
+    )
+    run.add_argument(
+        "--start-kmh", type=float, default=0, help="Starting speed in km/h"
+    )
+    run.add_argument(
+        "--max-time-min",
+        type=float,
+        help="Hard travel-time limit, which fixes the average speed for Economy",
+    )
+    run.add_argument(
+        "--speed-step-mps", type=float, default=0.5, help="Optimizer speed grid"
+    )
     run.add_argument("--project", help="Use an existing project")
     show = actions.add_parser("show", help="Read a saved simulation result")
     show.add_argument(
@@ -129,6 +142,11 @@ def main():
                 use_route_targets=not args.no_targets,
                 step_m=args.step_m,
                 finish=args.finish,
+                start_speed_mps=args.start_kmh / 3.6,
+                max_time_s=None
+                if args.max_time_min is None
+                else args.max_time_min * 60,
+                speed_step_mps=args.speed_step_mps,
             )
             draft = store.draft(args.project) if args.project else default_draft()
             draft.route = route

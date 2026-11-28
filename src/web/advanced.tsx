@@ -29,6 +29,9 @@ export function Advanced({ settings, readonly, update }: {
         <Field label="Engine point placement" help="Decides whether an authored point moves to the nearest, previous, or next simulation grid point. The route editor keeps its original distance."><select value={settings.placement} disabled={readonly} onChange={e => set("placement", e.target.value as Settings["placement"])}>
           <option value="nearest">Nearest step</option><option value="previous">Previous step</option><option value="next">Next step</option>
         </select></Field>
+        <Numeric label="Speed step (km/h)" help="Spacing of the optimizer's speed grid. Finer steps resolve pulse-and-glide cycles more accurately and increase the problem size about fourfold per halving. 1.8 km/h (0.5 m/s) is within about 1% of finer grids on the bundled cases."
+          min={0.36} max={18} value={Math.round(settings.speed_step_mps * 3.6 * 100) / 100} disabled={readonly}
+          change={v => { if (v !== null) set("speed_step_mps", v / 3.6); }} />
         <small>Interior points snap during simulation. The editor keeps their exact distances. Maximum 20,000 spatial intervals.</small>
       </section>
       <section className="panel controls">
@@ -37,8 +40,11 @@ export function Advanced({ settings, readonly, update }: {
           value={settings.start_speed_mps * 3.6} min={0} max={288} disabled={readonly}
           change={v => { if (v !== null) set("start_speed_mps", v / 3.6); }} />
         <Field label="Finish" help="A rolling finish lets the motorcycle cross the endpoint in motion. A stopped finish makes the optimizer plan to stop there."><select value={settings.finish} disabled={readonly} onChange={e => set("finish", e.target.value as Settings["finish"])}>
-          <option value="rolling">Rolling finish</option><option value="stop">Stopped finish</option>
+          <option value="rolling">Rolling finish</option><option value="start_speed">Finish at starting speed</option><option value="stop">Stopped finish</option>
         </select></Field>
+        <Numeric label="Maximum travel time (s)" help="A hard limit on travel time. With Economy, it fixes the average speed, so riding strategies can be compared fairly. Combine it with Finish at starting speed so no plan gains from shedding kinetic energy."
+          value={settings.max_time_s} min={1} max={86400} dismiss disabled={readonly}
+          change={v => set("max_time_s", v)} />
         <div className="form-grid">{numeric("payload_kg", "Rider and cargo (kg)", 0, 350)}{numeric("initial_fuel_l", "Starting fuel (L)", 0.001, 80)}</div>
       </section>
       <section className="panel controls">

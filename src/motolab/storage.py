@@ -29,8 +29,8 @@ DATA = files("motolab").joinpath("data")
 PENDING = {"queued", "running"}
 LOGGER = logging.getLogger(__name__)
 ASSUMPTIONS = [
-    "Warm carbureted engine and uncalibrated fuel estimate.",
-    "Longitudinal motion with no rollback and constant vehicle mass.",
+    "Warm engine with an uncalibrated Willans-type fuel estimate. Carburetor and fuel-injection profiles share the engine core and differ in metering.",
+    "Longitudinal motion with no rollback and constant vehicle mass. Wheel and crank inertia are included.",
     "The solver optimizes a discretized spatial model. The saved trace comes directly from the selected transitions.",
     "Estimated clutch capacity and crank inertia. Repeated-start results can be sensitive to the control step.",
 ]

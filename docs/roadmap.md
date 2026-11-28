@@ -215,6 +215,17 @@ These fixed-route checkpoints run offline with SciPy and OR-Tools' bundled SCIP.
   to grid resolution, clutch slip estimates and fuel-map calibration.
   Depends on OPT-04 and OPT-03.
 
+## Model validation and engine split
+
+- [x] **ENG-03** Share one warm engine core across fuel systems and add an
+  electronic fuel-injection profile with overrun fuel cut-off and altitude
+  compensation. Migrate schema 1 vehicle profiles.
+- [x] **SIM-05** Include wheel and crank inertia, the clutch re-engagement
+  energy, and free gear selection while declutched.
+- [x] **OPT-07** Add a hard travel-time limit, a finish at the starting speed,
+  a configurable speed grid, and multi-interval glide edges. Document grid
+  convergence and the pulse-and-glide study.
+
 ## Parallel research and calibration
 
 - [ ] **RES-01** Validate the [initial model choices](research.md) using

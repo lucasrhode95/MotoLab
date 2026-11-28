@@ -13,6 +13,23 @@ choices used by the engine and the remaining calibration gaps.
 | Dollar et al. use position discretization and work–energy equations for route-aware velocity planning. Their study minimizes wheel-input energy for a truck over slopes. [Automatica paper](https://doi.org/10.1016/j.automatica.2023.111483) | Use a bounded spatial planning grid, retaining grade and speed-condition breakpoints. Use the work–energy equation to build a graph of reachable speed, gear, and clutch states. |
 | SciPy's ODE solver documents event detection and step-size limits, including when crossings can be missed. [SciPy integration documentation](https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.solve_ivp.html) | Keep the user-facing distance step separate from the time integrator. Verify convergence and resolve stops, shifts, and route boundaries explicitly before committing to integrator defaults. |
 
+## Model validation against the literature
+
+| Evidence | MotoLab choice |
+| --- | --- |
+| Willans-line models treat fuel energy as linear in brake work at constant speed, with an intercept from friction and pumping. [Phlips, FISITA 2014](https://go.fisita.com/store/papers/FISITA2014/F2014-CET-140) · [Wu and Ross, SAE 1999-01-0554](https://saemobilus.sae.org/content/1999-01-0554/) | The shared engine core burns fuel in proportion to gross indicated work with explicit friction and pumping terms, so idle fuel, engine braking and the light-load penalty follow from the same parameters. |
+| SI friction mean effective pressure grows roughly quadratically with engine speed. [Patton, Nitschke and Heywood, SAE 890836](https://doi.org/10.4271/890836) | `fmep = a + b·krpm + c·krpm²`, with estimated coefficients for a small air-cooled single. |
+| A carburetor keeps delivering fuel at closed throttle; overrun fuel cut-off needs added hardware. Many injection systems cut fuel on closed-throttle deceleration. [US 9243578](https://patents.google.com/patent/US9243578) | Separate fuel-system profiles. Carburetors burn the idle charge on overrun; injection cuts fuel above a configurable speed. |
+| A 125 cc carburetor used 12–17% more fuel than port injection cold, with a smaller gap warm. [SAE 2012-32-0067](https://doi.org/10.4271/2012-32-0067) | Warm models only. The bundled carburetor runs about 8% richer at part load. |
+| Upright riders measured about 0.50 m² drag area on a sport motorcycle in a full-scale wind tunnel. [Warwick study](https://wrap.warwick.ac.uk/180779/) | 0.65 m² for an unfaired chopper with an upright rider. |
+| Published flywheel inertia for 125 cc engines is about 0.007 kg·m². [Measured trials flywheel](https://sites.google.com/view/electricmotiontech-com/home/what-makes-a-good-trials-motor/flywheel-inertia) | 0.006 kg·m² crank inertia and 0.7 kg·m² for both wheels, as estimates. |
+| Pulse and glide beats steady cruise below a critical speed for SI engines; above it, steady cruise is optimal. Discrete gears make the problem mixed-integer. [Whitehair et al.](https://arxiv.org/abs/2012.11435) · [Stepped-gear study](https://trid.trb.org/view/1376413) · [Pulse-mode operating point study](https://bvbvf1.bib-bvb.de/vufind/PrimoRecord/cdi_proquest_journals_2758089650) | The route graph keeps gears discrete and finds the same pattern, with gains falling to zero by 80 km/h. See the [strategy study](fixed-route-mvp.md#riding-strategy-study). |
+
+Open validation needs, in order of influence on strategy results: idle fuel
+flow (a burette test), fuel flow at two or three steady speeds in top gear,
+a coastdown in neutral for drag area and rolling resistance, and closed
+throttle coastdown in gear for engine braking.
+
 ## First built-in motorcycle
 
 The Brazilian Haojue Chopper Road 150 owner's manual identifies a 149 cm³

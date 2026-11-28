@@ -9,7 +9,7 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
 MIP_TIME_LIMIT_MS = 15_000
-MAX_MIP_TRANSITIONS = 350_000
+MAX_MIP_TRANSITIONS = 60_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,8 +17,10 @@ class PathProblem:
     """Directed graph with additive costs, resource limits and optional time cost.
 
     Transition positions identify edges across the boundary. Nodes are integer
-    indices in a layered acyclic graph, with one edge per node pair. The
+    indices in an acyclic graph, with at most one edge per node pair. The
     time cost is the maximum of the supplied affine terms, starting with zero.
+    Optional ``stages`` give each edge's position along the route, increasing
+    along every path, so the search can price time differently by position.
     """
 
     source: int
@@ -31,6 +33,7 @@ class PathProblem:
     max_time_s: float
     max_fuel_kg: float
     time_penalty: tuple[np.ndarray, np.ndarray] | None = None
+    stages: np.ndarray | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +118,148 @@ def _solve_time_goal(problem, shortest_path, selected, objective):
         else:
             right = middle - 1
     proved = incumbent is not None and best - bound <= 1e-8 * max(1, abs(best))
+    return PathSolution(
+        "SciPy shortest path",
+        "optimal" if proved else "feasible" if incumbent is not None else "unknown",
+        incumbent,
+        best if incumbent is not None else None,
+        min(bound, best),
+    )
+
+
+POOL_LABELS = 96
+
+
+def _pool_path(problem, paths):
+    """Exact time-constrained search restricted to the union of candidate paths.
+
+    Labels carry elapsed time, cost and fuel. Nodes are settled in topological
+    order; dominated labels are dropped and each node keeps at most
+    ``POOL_LABELS`` labels spread across time.
+    """
+    edges = np.unique(np.concatenate(paths))
+    outgoing, indegree = {}, {}
+    for edge in edges:
+        tail, head = int(problem.tails[edge]), int(problem.heads[edge])
+        outgoing.setdefault(tail, []).append(edge)
+        indegree[head] = indegree.get(head, 0) + 1
+        indegree.setdefault(tail, 0)
+    order, ready = [], [node for node, count in indegree.items() if count == 0]
+    while ready:
+        node = ready.pop()
+        order.append(node)
+        for edge in outgoing.get(node, ()):
+            head = int(problem.heads[edge])
+            indegree[head] -= 1
+            if not indegree[head]:
+                ready.append(head)
+    remaining = {int(problem.sink): 0.0}
+    for node in reversed(order):
+        for edge in outgoing.get(node, ()):
+            head = int(problem.heads[edge])
+            if head in remaining:
+                value = remaining[head] + problem.time_s[edge]
+                remaining[node] = min(remaining.get(node, np.inf), value)
+    labels = {int(problem.source): [(0.0, 0.0, 0.0, None, None)]}
+    for node in order:
+        candidates = sorted(labels.get(node, ()), key=lambda item: item[:2])
+        front, cheapest = [], np.inf
+        for label in candidates:
+            if label[1] < cheapest - 1e-12:
+                front.append(label)
+                cheapest = label[1]
+        if len(front) > POOL_LABELS:
+            keep = np.unique(np.linspace(0, len(front) - 1, POOL_LABELS).round())
+            front = [front[int(i)] for i in keep]
+        labels[node] = front
+        for edge in outgoing.get(node, ()):
+            head = int(problem.heads[edge])
+            for label in front:
+                elapsed = label[0] + problem.time_s[edge]
+                fuel = label[2] + problem.fuel_kg[edge]
+                if (
+                    elapsed + remaining.get(head, np.inf) <= problem.max_time_s
+                    and fuel <= problem.max_fuel_kg
+                ):
+                    labels.setdefault(head, []).append(
+                        (elapsed, label[1] + problem.costs[edge], fuel, label, edge)
+                    )
+    final = labels.get(int(problem.sink))
+    if not final:
+        return None
+    label = min(final, key=lambda item: item[1])
+    cost, selected = label[1], []
+    while label[3] is not None:
+        selected.append(label[4])
+        label = label[3]
+    return np.asarray(selected[::-1]), float(cost)
+
+
+def _price_time(problem, shortest_path, selected, objective):
+    """Price travel time until shortest paths bracket the time budget.
+
+    For any price λ ≥ 0, the priced shortest-path cost minus λ times the
+    budget is a lower bound on the constrained optimum (Lagrangian duality).
+    The paths found while bracketing then seed an exact search on their union.
+    """
+    budget = problem.max_time_s
+    fast = shortest_path.solve(problem.time_s)
+    if fast is None or fast[1] > budget:
+        return PathSolution("SciPy shortest path", "infeasible")
+    incumbent, best, bound = None, float("inf"), -float("inf")
+    pool = [selected, fast[0]]
+
+    def evaluate(price):
+        nonlocal incumbent, best, bound
+        path, priced = shortest_path.solve(problem.costs + price * problem.time_s)
+        pool.append(path)
+        bound = max(bound, priced - price * budget)
+        cost = float(problem.costs[path].sum())
+        if _fits_budget(problem, path) and cost < best:
+            incumbent, best = path, cost
+        return problem.time_s[path].sum()
+
+    def converged():
+        return incumbent is not None and best - bound <= 1e-6 * max(1, abs(best))
+
+    low, high = 0.0, max(1e-6, objective / max(budget, 1e-9))
+    while evaluate(high) > budget and high < 1e12:
+        low, high = high, high * 4
+    for _ in range(30):
+        if converged() or high - low <= 1e-9 * max(1, high):
+            break
+        middle = (low + high) / 2
+        if evaluate(middle) > budget:
+            low = middle
+        else:
+            high = middle
+    if not converged() and problem.stages is not None:
+        # Near the breakpoint, plans jump from too slow to faster than needed.
+        # Pricing the leading stages lower and the rest higher blends a slower
+        # and a faster plan along the route; each solve is exact for its pricing.
+        top = int(problem.stages.max()) + 1
+        for spread in (1.5, 4.0):
+            first, second = low / spread, high * spread
+            feasible, infeasible = 0, top
+            while infeasible - feasible > 1:
+                split = (feasible + infeasible) // 2
+                price = np.where(problem.stages < split, first, second)
+                path, _ = shortest_path.solve(problem.costs + price * problem.time_s)
+                pool.append(path)
+                cost = float(problem.costs[path].sum())
+                if _fits_budget(problem, path):
+                    feasible = split
+                    if cost < best:
+                        incumbent, best = path, cost
+                else:
+                    infeasible = split
+    if not converged():
+        for price in np.geomspace(max(low, high / 8), high * 8, 12):
+            evaluate(price)
+        pooled = _pool_path(problem, pool)
+        if pooled is not None and pooled[1] < best:
+            incumbent, best = pooled
+    proved = converged()
     return PathSolution(
         "SciPy shortest path",
         "optimal" if proved else "feasible" if incumbent is not None else "unknown",
@@ -214,7 +359,9 @@ def solve_path(problem: PathProblem) -> PathSolution:
     elif _fits_budget(problem, path):
         return PathSolution("SciPy shortest path", "optimal", path, cost, cost)
     else:
-        incumbent = PathSolution("SciPy shortest path", "unknown")
+        incumbent = _price_time(problem, shortest_path, path, cost)
+        if incumbent.status == "infeasible":
+            return incumbent
     if incumbent.status == "optimal":
         return incumbent
     if incumbent.path is None:
@@ -229,9 +376,17 @@ def solve_path(problem: PathProblem) -> PathSolution:
     result = _constrained_path(
         problem, path if incumbent.path is None else incumbent.path
     )
-    if result.status == "unknown" and incumbent.path is not None:
-        return replace(
-            incumbent,
-            detail="SCIP reached its time limit with a feasible plan from the weighted path solves.",
-        )
-    return result
+    if incumbent.path is None or (
+        result.path is not None and result.objective <= incumbent.objective
+    ):
+        if result.best_bound is not None and incumbent.best_bound is not None:
+            result = replace(
+                result, best_bound=max(result.best_bound, incumbent.best_bound)
+            )
+        return result
+    bounds = [b for b in (result.best_bound, incumbent.best_bound) if b is not None]
+    return replace(
+        incumbent,
+        best_bound=min(max(bounds), incumbent.objective),
+        detail="SCIP did not improve the plan from the weighted path solves.",
+    )

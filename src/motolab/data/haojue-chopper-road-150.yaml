@@ -1,14 +1,22 @@
-schema_version: 1
+schema_version: 2
 name: Haojue Chopper Road 150
 market: Brazil (Chopper RC/RL/RH manual; exact model year unverified)
 engine:
+  displacement_cc: 149
   idle_rpm: 1500
   redline_rpm: 9500
   peak_power: {value: 11.27, unit: cv, rpm: 8000}
   peak_torque: {value: 1.16, unit: kgf_m, rpm: 6000}
-  idle_fuel_gps: 0.045
-  base_bsfc_g_kwh: 355
-  overrun_torque_nm: 1.8
+  fuel_system:
+    kind: carburetor
+    part_load_equivalence: 1.08
+    idle_equivalence: 1.15
+    full_load_equivalence: 1.15
+    jetting_air_density_kg_m3: 1.225
+  indicated_efficiency: 0.32
+  friction: {constant_bar: 0.6, per_krpm_bar: 0.10, per_krpm2_bar: 0.012}
+  closed_pumping_mep_bar: 0.8
+  crank_inertia_kg_m2: 0.006
 drivetrain:
   primary_ratio: 3.333
   final_ratio: 3.000
@@ -20,6 +28,7 @@ chassis:
   mass_basis: running_order
   reference_fuel_l: 8.1
   tank_l: 9
+  wheel_inertia_kg_m2: 0.7
   wheel_radius_m: 0.283
   drag_area_m2: 0.65
   rolling_coefficient: 0.015
@@ -28,6 +37,7 @@ chassis:
 fuel:
   name: Reference gasoline blend (assumed)
   density_kg_l: 0.755
+  lower_heating_value_mj_kg: 38.4
 provenance:
   drivetrain_ratios:
     kind: manufacturer
@@ -45,10 +55,17 @@ provenance:
     kind: manufacturer
     reference: https://haojuemotos.com.br/storage/catalogos/CONHECA-A-CHOPPER-ROAD-150.pdf
     note: Catalog supplies RPM for both peaks. Converted peak power agrees with the manual within its rounding.
+  engine_displacement:
+    kind: manufacturer
+    reference: https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
+    note: 149 cm³ single-cylinder four-stroke engine.
   engine_map:
     kind: estimated
-    reference: https://doi.org/10.4271/2012-32-0067
-    note: The related 125 cc study supports mapped fuel modeling. No Haojue part-load, overrun, redline or reference-fuel measurements were used.
+    reference: https://doi.org/10.4271/890836
+    note: Willans-type mean-effective-pressure model. Friction follows the quadratic speed form of Patton, Nitschke and Heywood with coefficients chosen for a small air-cooled single. Closed-throttle pumping, indicated efficiency and carburetor equivalence ratios are typical literature values. No Haojue part-load, overrun, idle-fuel or reference-fuel measurements were used.
+  rotating_inertia:
+    kind: estimated
+    note: Crank, flywheel rotor and clutch inertia referred to the crankshaft, scaled from published 125 cc flywheel measurements. Wheel inertia sums both spoked wheels with tyres.
   wheel_radius:
     kind: estimated
     note: Starts from the 3.50-16 rear tire nominal geometry with a small loaded-radius allowance.
@@ -57,4 +74,4 @@ provenance:
     note: Drag area represents upright rider posture. Rolling resistance, grip, braking capacity, drivetrain efficiency and shift delay are provisional.
   fuel:
     kind: estimated
-    note: Assumed density only. Historical test blend and ambient reference conditions are unverified.
+    note: Density and lower heating value assume Brazilian regular gasoline with about 30% ethanol by volume, using a mass-weighted mixing rule. Historical test blend and ambient reference conditions are unverified.
