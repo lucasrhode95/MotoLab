@@ -55,7 +55,7 @@ details > p, details > ul { font-size: .86rem; color: var(--muted); margin: .55r
 details > ul { padding-left: 1.25rem; }
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--divider); border-radius: .75rem; box-shadow: 0 20px 70px var(--shadow); width: min(29rem, 94vw); padding: 1.2rem; }
 dialog::backdrop { background: #080e14a3; }
-dialog.map-dialog { width: min(60rem, 96vw); display: grid; gap: .7rem; }
+dialog.map-dialog[open] { width: min(60rem, 96vw); display: grid; gap: .7rem; }
 .map-holder { height: min(60vh, 34rem); border-radius: .5rem; border: 1px solid var(--divider); }
 .map-dialog .actions { justify-content: flex-end; }
 .route-source { overflow-wrap: anywhere; }
