@@ -7,7 +7,6 @@ from math import ceil, sqrt
 import numpy as np
 
 from .domain import RPM_TO_RAD_S, Route, RouteLookup, Settings, Vehicle, normalize_route
-from .milp import refine
 from .physics import (
     EngineModel,
     TorqueCurve,
@@ -18,15 +17,21 @@ from .physics import (
     rpm_per_mps,
 )
 from .solver_adapter import PathProblem, solve_path
+from .speed_lp import refine
 
 MODEL_VERSION = "spatial-physics-v2"
 OPTIMIZER_VERSION = "spatial-path-v2"
 SHIFT_COST_S = 0.25
 STOP_SPEED = 0.35
 MAX_TRANSITIONS = 8_000_000
+MAX_SPEED_STEP = 2.0  # m/s. Coarsest grid tried automatically for long routes.
 # Longest unpowered glide edge, in control intervals. Natural deceleration is
 # exact inside a glide, so speed-grid rounding happens once per glide.
 GLIDE_SEGMENTS = 12
+
+
+class GridTooLarge(ValueError):
+    """The route graph would exceed the transition limit."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -785,6 +790,13 @@ class RouteModel:
         glides = self.all_glides()
         glide_layers = None if glides is None else glides.tails // size
         for index, segment in enumerate(self.segments):
+            # Project the final size early so an oversized grid fails fast.
+            if index >= max(20, len(self.segments) // 20) and (
+                transition_count / index * len(self.segments) > MAX_TRANSITIONS
+            ):
+                raise GridTooLarge(
+                    "The optimization grid is too large. Increase the distance or speed step, or shorten the route."
+                )
             if not reachable[index].any():
                 continue
             block = template(*segment)
@@ -807,7 +819,7 @@ class RouteModel:
                 kept = Edges(*(getattr(candidate, name)[active] for name in EDGE_TYPES))
                 transition_count += len(kept.tails)
                 if transition_count > MAX_TRANSITIONS:
-                    raise ValueError(
+                    raise GridTooLarge(
                         "The optimization grid is too large. Increase the distance or speed step, or shorten the route."
                     )
                 layers, local = np.divmod(kept.heads, size)
@@ -1058,34 +1070,43 @@ def plan_result(model, rows):
     return result
 
 
-def refinement_detail(info, gain):
+def refinement_detail(info, gain, coarsened_to):
     """Plain description of the continuous refinement that produced a plan."""
-    text = (
-        f"Continuous speeds refined the grid plan in {info['solve_s']} s, "
-        f"{gain:.1%} better after the exact physics check. "
-    )
-    if info.get("phase") == "free gear sequence":
-        text += "The MILP also changed the gear and clutch sequence"
-    else:
-        text += "It kept the grid plan's gear and clutch sequence"
-    gap = info.get("milp_gap")
-    if gap is not None:
-        text += (
-            f"; within its time limit the MILP proved its plan within {gap:.0%} "
-            "of the best possible for its piecewise-linear model"
+    text = ""
+    if coarsened_to is not None:
+        text = (
+            f"The route needed a coarser {coarsened_to:g} m/s speed grid to fit in "
+            "memory. "
         )
-    return text + "."
+    return text + (
+        f"Continuous speeds for the grid plan's gear and clutch sequence "
+        f"({info['solve_s']} s) scored {gain:.1%} better after the exact physics "
+        "check."
+    )
 
 
 def solve(route, vehicle, settings, *, effective=None, curve=None):
     effective = effective if effective is not None else normalize_route(route, settings)
     curve = curve if curve is not None else estimate_curve(vehicle.engine)
-    model = RouteModel(effective, vehicle, settings, curve)
+    # Long routes coarsen the speed grid until the graph fits in memory, and
+    # then recover precision with continuous speeds (see speed_lp).
+    step, coarsened_to = settings.speed_step_mps, None
+    while True:
+        grid_settings = settings.model_copy(update={"speed_step_mps": step})
+        model = RouteModel(effective, vehicle, grid_settings, curve)
+        try:
+            edges = model.build()
+            break
+        except GridTooLarge:
+            if step >= MAX_SPEED_STEP:
+                raise
+            step = min(MAX_SPEED_STEP, step * 2)
+            coarsened_to = step
     metadata = {
         "control_step_m": model.step_m,
         "control_intervals": len(model.stations) - 1,
+        "speed_step_mps": step,
     }
-    edges = model.build()
     if edges is None:
         return {
             "feasible": False,
@@ -1135,22 +1156,27 @@ def solve(route, vehicle, settings, *, effective=None, curve=None):
         )
     solver.update(objective=solution.objective, best_bound=solution.best_bound)
     rows = path_rows(model, edges, solution.path)
-    if settings.refine_time_limit_s > 0:
-        refinement, info = refine(
-            model, rows, solution.objective, time_penalty, settings.refine_time_limit_s
-        )
+    mode = settings.continuous_speeds
+    if mode == "on" or mode == "auto" and coarsened_to is not None:
+        refinement, info = refine(model, rows, solution.objective, time_penalty)
         solver["refinement"] = info
         if refinement is not None:
             rows = refinement.rows
             gain = 1 - refinement.cost / solution.objective
             solver.update(
-                name=f"{solution.method} + SCIP MILP",
+                name=f"{solution.method} + GLOP linear program",
                 status="feasible",
                 objective=refinement.cost,
                 best_bound=None,
                 grid_objective=solution.objective,
-                detail=refinement_detail(info, gain),
+                detail=refinement_detail(info, gain, coarsened_to),
             )
+    if coarsened_to is not None and "GLOP" not in solver["name"]:
+        note = (
+            f"The route needed a coarser {coarsened_to:g} m/s speed grid to fit in "
+            "memory."
+        )
+        solver["detail"] = " ".join(filter(None, [note, solver.get("detail")]))
     result = plan_result(model, rows)
     summary = result["summary"]
     if (

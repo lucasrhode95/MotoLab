@@ -543,3 +543,55 @@ def test_clutch_cycle_penalty_trades_fuel_for_fewer_cycles(vehicle):
     assert cycles[0] > cycles[1] > cycles[2] == 0
     fuel = [r["summary"]["fuel_l"] for r in (free, penalized, steady)]
     assert fuel[0] < fuel[2] and fuel[1] < fuel[2]
+
+
+def test_continuous_speeds_refine_the_grid_plan(vehicle):
+    route = Route.model_validate(
+        {"schema_version": 1, "name": "Flat", "length_m": 1000, "defaults": {}}
+    )
+    common = dict(
+        objective="economy",
+        use_route_targets=False,
+        start_speed_mps=40 / 3.6,
+        finish="start_speed",
+        max_time_s=90,
+        speed_step_mps=1.0,
+    )
+    grid = solve(route, vehicle, Settings(continuous_speeds="off", **common))
+    refined = solve(route, vehicle, Settings(continuous_speeds="on", **common))
+    assert refined["solver"]["objective"] <= grid["solver"]["objective"]
+    assert "GLOP" in refined["solver"]["name"]
+    summary = refined["summary"]
+    assert summary["travel_time_s"] <= 90 + 1e-6
+    assert summary["finish_speed_mps"] >= 40 / 3.6 - 1e-6
+    assert abs(summary["energy_residual_j"]) < 1e-6
+
+    # The refined plan keeps the grid plan's gear and clutch sequence.
+    def sequence(result):
+        return [(s["gear"], s["clutch"]) for s in result["plan"]]
+
+    assert sequence(refined) == sequence(grid)
+
+
+def test_long_routes_coarsen_the_grid_and_refine(vehicle, monkeypatch):
+    import motolab.optimizer as optimizer
+
+    monkeypatch.setattr(optimizer, "MAX_TRANSITIONS", 150_000)
+    route = Route.model_validate(
+        {"schema_version": 1, "name": "Flat", "length_m": 1000, "defaults": {}}
+    )
+    result = solve(
+        route,
+        vehicle,
+        Settings(
+            objective="economy",
+            use_route_targets=False,
+            start_speed_mps=40 / 3.6,
+            finish="start_speed",
+            max_time_s=90,
+        ),
+    )
+    assert result["feasible"]
+    assert result["solver"]["speed_step_mps"] > 0.5
+    assert "coarser" in result["solver"]["detail"]
+    assert "refinement" in result["solver"]

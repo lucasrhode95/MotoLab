@@ -21,6 +21,7 @@ export type Settings = {
   max_time_s: number | null;
   speed_step_mps: number;
   clutch_penalty_ml: number;
+  continuous_speeds: "auto" | "on" | "off";
   payload_kg: number;
   initial_fuel_l: number;
   use_route_targets: boolean;

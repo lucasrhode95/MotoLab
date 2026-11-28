@@ -226,6 +226,11 @@ These fixed-route checkpoints run offline with SciPy and OR-Tools' bundled SCIP.
   a configurable speed grid, and multi-interval glide edges. Document grid
   convergence and the pulse-and-glide study.
 
+- [x] **OPT-08** Long routes coarsen the speed grid automatically, and a
+  linear program sets continuous speeds for the graph's gear and clutch
+  sequence. A full mixed-integer refinement was evaluated and dropped; see
+  the [model notes](fixed-route-mvp.md#continuous-speeds-for-long-routes).
+
 ## Parallel research and calibration
 
 - [ ] **RES-01** Validate the [initial model choices](research.md) using

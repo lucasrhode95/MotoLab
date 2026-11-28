@@ -154,7 +154,45 @@ runs an exact time-constrained label search on the union of every plan found.
 For an Economy time goal, weighted shortest-path solves provide an incumbent
 and a lower bound for the piecewise-linear lateness cost. SCIP handles small
 coupled cases, up to 60,000 transitions and 15 seconds, and never replaces a
-better plan. Graphs above 8 million transitions report a workload error.
+better plan. A graph projected above 8 million transitions is rebuilt with
+a coarser speed grid (1, then 2 m/s), which lets routes of 15 km and more run.
+
+### Continuous speeds for long routes
+
+With the graph's gear, clutch and fuel-cut choice fixed for every interval,
+the rest of the problem is linear in squared speed (kinetic energy), forces
+and time, like economic dispatch once generating units are committed. A
+linear program (OR-Tools GLOP) then sets continuous speeds with no speed
+grid:
+
+- Fuel per metre in each gear is a convex maximum of 6–10 planes in wheel
+  force and squared speed, fitted to the exact engine model by max-affine
+  regression with several starts (about 0.7% mean error from 15% to full
+  load). Below 15% load the mixture enrichment is not convex and is left out.
+  The closed-throttle idle charge is a separate floor per second.
+- Full-load force and travel time are approximated conservatively: chords
+  of the force curve are lowered to stay under it, and chords of 1/v lie
+  above it. Drag uses the mean of squared speeds, which never understates
+  resistance. Clutch re-engagement costs force, spin-up work and idle fuel.
+- Launches and stops below 3 m/s keep the graph's speeds.
+- The continuous plan is replayed through the exact physics, and kept only
+  if it scores better than the graph plan.
+
+**Continuous speeds** is automatic by default: it runs when a route needed a
+coarser grid. Fits are cached per vehicle, gear and air density.
+
+| Route | Grid only | With continuous speeds |
+| --- | --- | --- |
+| Flat 15 km, pulse and glide at 50 km/h, 1 m/s grid | 309.8 mL, 17 s | 299.4 mL (−3.4%), 20 s |
+| Mixed 15 km (hills, wind, limits), 1 m/s grid | 343.4 mL, score 0.980, 17 s | 342.5 mL, score 0.960 (−2.0%), 29 s |
+| Flat 3 km and fixtures, 0.5 m/s grid | — | 0–0.3% better, 4–7 s more |
+
+A full mixed-integer program that could also change gears and clutch was
+tried first. Started from the graph plan, it never found a better sequence
+within 20–120 s, and its lower bound stayed 4–99% below the best plan: the
+relaxation can run the engine partly on, which removes the cost of cycling
+it, much as start-up costs weaken unit-commitment relaxations. Its gains all
+came from continuous speeds, so only the linear program is kept.
 Solver status and the reported bound apply to this discretization and the
 model assumptions.
 
@@ -274,9 +312,10 @@ part. Two effects dominated:
    Lagrangian lower bound is reported as the solver gap and was below 2% in
    these studies.
 
-A continuous refinement stage, such as direct collocation started from the
-graph plan, would remove the speed grid altogether. It would also add a
-nonlinear solver and its own convergence settings, so it is not used yet.
+The continuous-speed linear program described above removes the speed grid
+for the graph's gear sequence. It is used automatically where the grid had to
+be coarsened, since the 0.5 m/s grid is already within a fraction of a
+percent on shorter routes.
 
 ## How optimistic are these numbers?
 

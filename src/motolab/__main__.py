@@ -91,6 +91,9 @@ def main():
         "--speed-step-mps", type=float, default=0.5, help="Optimizer speed grid"
     )
     run.add_argument(
+        "--continuous-speeds", choices=("auto", "on", "off"), default="auto"
+    )
+    run.add_argument(
         "--clutch-penalty-ml",
         type=float,
         default=0,
@@ -154,6 +157,7 @@ def main():
                 else args.max_time_min * 60,
                 speed_step_mps=args.speed_step_mps,
                 clutch_penalty_ml=args.clutch_penalty_ml,
+                continuous_speeds=args.continuous_speeds,
             )
             draft = store.draft(args.project) if args.project else default_draft()
             draft.route = route

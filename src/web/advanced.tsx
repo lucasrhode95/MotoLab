@@ -32,6 +32,9 @@ export function Advanced({ settings, readonly, update }: {
         <Numeric label="Speed step (km/h)" help="Spacing of the optimizer's speed grid. Finer steps resolve pulse-and-glide cycles more accurately and increase the problem size about fourfold per halving. 1.8 km/h (0.5 m/s) is within about 1% of finer grids on the bundled cases."
           min={0.36} max={18} value={Math.round(settings.speed_step_mps * 3.6 * 100) / 100} disabled={readonly}
           change={v => { if (v !== null) set("speed_step_mps", v / 3.6); }} />
+        <Field label="Continuous speeds" help="After the grid search picks gears and clutch, a linear program can set exact continuous speeds for that sequence. Automatic runs it when a long route needs a coarser speed grid, where it typically recovers 2–3%; on short routes it adds little."><select value={settings.continuous_speeds} disabled={readonly} onChange={e => set("continuous_speeds", e.target.value as Settings["continuous_speeds"])}>
+          <option value="auto">Automatic (long routes)</option><option value="on">Always</option><option value="off">Off</option>
+        </select></Field>
         <small>Interior points snap during simulation. The editor keeps their exact distances. Maximum 20,000 spatial intervals.</small>
       </section>
       <section className="panel controls">

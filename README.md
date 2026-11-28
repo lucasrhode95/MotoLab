@@ -63,9 +63,10 @@ estimated friction, pumping and efficiency parameters and have yet to be
 validated against a Haojue dynamometer or road dataset. The third command
 above compares riding strategies fairly: a hard time limit fixes the average
 speed and the finish speed matches the start. SciPy solves the route path model,
-and OR-Tools supplies SCIP when trip-wide constraints require a mixed-integer
-solve. An optimal result is optimal on the modeled grid. The model notes cover
-the assumptions, operating limits, and fixture benchmarks.
+OR-Tools supplies SCIP when trip-wide constraints require a mixed-integer
+solve, and GLOP refines speeds continuously on long routes. An optimal
+result is optimal on the modeled grid. The model notes cover the
+assumptions, operating limits, and fixture benchmarks.
 
 - [Architecture](docs/architecture.md)
 - [Development roadmap](docs/roadmap.md)
