@@ -347,6 +347,52 @@ def test_shift_can_finish_across_short_control_intervals(vehicle):
     assert rows[-1][9] < 0
 
 
+def test_launch_converges_and_objective_selects_its_intensity(vehicle):
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "name": "Standing start",
+            "length_m": 1000,
+            "defaults": {
+                "min_speed_mps": 0,
+                "reference_speed_mps": 50 / 3.6,
+                "max_speed_mps": 14,
+            },
+            "points": [{"distance_m": 100, "min_speed_mps": 13.6}],
+        }
+    )
+    choices = []
+    for objective in ("economy", "balanced", "performance"):
+        measurements = []
+        for step in (1, 0.5):
+            result = solve(
+                route,
+                vehicle,
+                Settings(objective=objective, step_min_m=step, reference_weight=0.1),
+            )
+            assert result["feasible"]
+            early = [row for row in result["plan"] if row["end_distance_m"] <= 100]
+            measurements.append(
+                [sum(row[key] for row in early) for key in ("duration_s", "fuel_kg")]
+            )
+            assert any(shift["gear"] == 2 for shift in result["shifts"])
+        assert measurements[0] == pytest.approx(measurements[1], rel=0.01)
+        choices.append(
+            (result["summary"]["launch_rpm"], result["plan"][1]["end_speed_mps"])
+        )
+    assert choices[0][0] < choices[1][0] < choices[2][0]
+    assert choices[0][1] < choices[1][1] < choices[2][1]
+
+
+def test_default_grid_preserves_speed_resolution_on_15_km_route(vehicle):
+    route = Route.model_validate(
+        {"schema_version": 1, "name": "Long flat", "length_m": 15000, "defaults": {}}
+    )
+    result = solve(route, vehicle, Settings())
+    assert result["feasible"]
+    assert result["solver"]["speed_step_mps"] == 0.5
+
+
 @pytest.mark.parametrize("fixture", ["flat", "hills", "uphill", "downhill"])
 def test_solver_persists_selected_transitions(fixture, vehicle):
     route = read_route(f"{fixture}.json")

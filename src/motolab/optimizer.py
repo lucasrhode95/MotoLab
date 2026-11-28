@@ -265,7 +265,10 @@ class RouteModel:
             extras.append(self.finish_band[0])
         regular_speeds = np.unique(np.round(np.r_[powered_speeds, extras], 9))
         self.submeter_launch = (
-            self.settings.start_speed_mps == 0 and self.stations[1] == 0.5
+            self.settings.start_speed_mps == 0
+            and self.settings.step_min_m == 0.5
+            and self.route.knots[0] >= 1
+            and self.stations[:3] == [0, 0.5, 1]
         )
         if self.submeter_launch:
             # v² is proportional to distance during constant acceleration.
@@ -273,7 +276,9 @@ class RouteModel:
             midpoints = regular_speeds[
                 (regular_speeds > 0) & (regular_speeds <= 5)
             ] / sqrt(2)
-            self.speeds = np.union1d(regular_speeds, np.round(midpoints, 9))
+            midpoints = np.round(midpoints, 9)
+            self.speeds = np.union1d(regular_speeds, midpoints)
+            self.half_launch_speeds = np.isin(self.speeds, midpoints)
         else:
             self.speeds = regular_speeds
         self.regular_speeds = np.isin(self.speeds, regular_speeds)
@@ -314,6 +319,7 @@ class RouteModel:
             "resist": np.array(
                 [seg[1].grade_n + seg[1].rolling_n for seg in self.segments]
             ),
+            "grade": np.array([seg[1].grade_n for seg in self.segments]),
             "drag": np.array(
                 [0.5 * seg[1].density * chassis.drag_area_m2 for seg in self.segments]
             ),
@@ -414,6 +420,25 @@ class RouteModel:
         ) / self.time_scale + self.fuel_weight * fuel / self.fuel_scale
         return duration, fuel, load, brake, drive, cost
 
+    def glide_drive_allowed(self, index, v0, v1, mode, drive):
+        road = self.road_arrays(index)
+        traction, front = drive_limits(
+            self.vehicle.chassis,
+            road["normal"],
+            road["grade"],
+            self.mass,
+            (v1**2 - v0**2) / (2 * road["length"]),
+        )
+        efficiency = self.vehicle.drivetrain.efficiency
+        torque = (
+            drive
+            * np.where(drive >= 0, 1 / efficiency, efficiency)
+            / self.mode_ratio[mode]
+        )
+        return ((drive <= 0) | ((drive <= traction) & (front >= 0))) & (
+            abs(torque) <= self.clutch_torque_limit
+        )
+
     def natural(self, index, v0, mode):
         """End speed of unbraked declutched or closed-throttle intervals.
 
@@ -490,7 +515,7 @@ class RouteModel:
                 for raised, target in enumerate((below, below + 1)):
                     target = np.clip(target, 0, self.speed_count - 1)
                     landing = self.speeds[target]
-                    duration, fuel, _, brake, _, cost = self.unpowered(
+                    duration, fuel, _, brake, drive, cost = self.unpowered(
                         index, speed, landing, modes, closed=False
                     )
                     road = self.road_arrays(index)
@@ -509,6 +534,7 @@ class RouteModel:
                         & (brake >= -1e-7)
                         & (brake <= road["brake_capacity"] + 1e-9)
                         & (totals[0] + duration <= self.time_limit_s)
+                        & self.glide_drive_allowed(index, speed, landing, modes, drive)
                     )
                     if raised:
                         # Only an engine can lift the end speed.
@@ -563,9 +589,10 @@ class RouteModel:
             alive &= ~road["ends"] & np.isfinite(natural)
             natural = np.where(alive, natural, speed)
             alive &= (natural >= 1) & rpm_ok(natural)
-            duration, fuel, _, _, _, cost = self.unpowered(
+            duration, fuel, _, _, drive, cost = self.unpowered(
                 index, speed, natural, modes, closed=True
             )
+            alive &= self.glide_drive_allowed(index, speed, natural, modes, drive)
             totals += np.where(alive, [duration, fuel, cost], 0)
             speed = natural
         if not blocks:
@@ -1158,9 +1185,21 @@ class RouteModel:
             for candidate in candidates:
                 active = reachable[index][candidate.tails - index * size]
                 if self.submeter_launch:
-                    active &= self.regular_speeds[
-                        candidate.heads % self.speed_count
-                    ] | (candidate.heads // size == 1)
+                    landing = candidate.heads % self.speed_count
+                    if index == 0:
+                        active &= (candidate.span == 1) & self.half_launch_speeds[
+                            landing
+                        ]
+                    else:
+                        active &= self.regular_speeds[landing]
+                    if index == 1:
+                        # Split the initial acceleration hold for integration.
+                        # Once one metre has elapsed, each station can choose anew.
+                        speed_in = self.speeds[candidate.tails % self.speed_count]
+                        speed_out = self.speeds[landing]
+                        active &= (candidate.span == 1) & (
+                            abs(speed_out**2 - 2 * speed_in**2) < 1e-7
+                        )
                 if not active.any():
                     continue
                 kept = Edges(*(getattr(candidate, name)[active] for name in EDGE_TYPES))
