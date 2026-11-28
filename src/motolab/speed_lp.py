@@ -426,7 +426,8 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
 
     elapsed = sum(times)
     solver.Add(elapsed <= model.time_limit_s)
-    solver.Add(sum(fuels) <= model.initial_fuel * 1e6)
+    if model.initial_fuel < float("inf"):
+        solver.Add(sum(fuels) <= model.initial_fuel * 1e6)
     if time_penalty is not None:
         lateness = solver.NumVar(0.0, infinity, "lateness")
         objective.SetCoefficient(lateness, 1)

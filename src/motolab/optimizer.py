@@ -21,7 +21,7 @@ from .physics import (
 from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
-MODEL_VERSION = "spatial-physics-v4"
+MODEL_VERSION = "spatial-physics-v5"
 OPTIMIZER_VERSION = "spatial-path-v4"
 SHIFT_COST_S = 0.25
 STOP_SPEED = 0.35
@@ -158,10 +158,6 @@ class RouteModel:
         curve: TorqueCurve,
         grid_scale: float = 1.0,
     ):
-        if settings.initial_fuel_l > vehicle.chassis.tank_l:
-            raise ValueError(
-                "Starting fuel exceeds the selected motorcycle's tank capacity"
-            )
         self.route = RouteLookup(route)
         self.vehicle = vehicle
         self.settings = settings
@@ -171,8 +167,10 @@ class RouteModel:
         self.clutch_torque_limit = vehicle.drivetrain.clutch_capacity_nm
         self.ratios = overall_ratios(vehicle)
         self.rpm_factors = rpm_per_mps(vehicle)
-        self.initial_fuel = settings.initial_fuel_l * vehicle.fuel.density_kg_l
-        self.mass = vehicle.mass_kg(self.initial_fuel, settings.payload_kg)
+        fuel_l = settings.fuel_in_tank_l(vehicle)
+        fuel_mass = (fuel_l or 0) * vehicle.fuel.density_kg_l
+        self.initial_fuel = float("inf") if fuel_l is None else fuel_mass
+        self.mass = vehicle.mass_kg(fuel_mass, settings.payload_kg)
         # Wheels always turn with the road; the engine's inertia is added
         # through its torque while the clutch is engaged.
         self.inertial_mass = self.mass + vehicle.wheel_mass_kg()
@@ -188,7 +186,7 @@ class RouteModel:
                 }
             )
         )
-        self.targets = settings.use_route_targets and self.route.has_speed
+        self.targets = settings.use_speed_targets and self.route.has_speed
         self.finish_band = (
             self.route.band_at(self.route.knots[-2] if len(self.route.knots) > 1 else 0)
             if self.targets

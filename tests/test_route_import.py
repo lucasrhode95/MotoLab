@@ -106,7 +106,12 @@ def test_import_builds_a_route_the_simulator_accepts(tmp_path):
         START, END, departure=datetime.now(timezone.utc), name="Test trip", fetch=fetch
     )
     assert route.length_m == pytest.approx(2040, rel=0.02)
-    assert len(route.track) == len(route.points)
+    geometry = raw["osrm"]["routes"][0]["geometry"]["coordinates"]
+    assert [tuple(point[1:]) for point in route.track] == [
+        (lat, lon) for lon, lat in geometry
+    ]
+    assert route.track[0][0] == 0
+    assert route.track[-1][0] == route.length_m
     assert route.source and "OpenStreetMap" in route.source
     lookup = RouteLookup(route)
     # Elevation rises eastward; an eastbound rider climbs.
@@ -134,6 +139,22 @@ def test_import_without_departure_skips_weather():
     assert "weather" not in raw
     assert not any("forecast" in url for url in fetch.calls)
     assert all(point.headwind_mps is None for point in route.points)
+
+
+def test_map_preview_reuses_road_path_for_import(monkeypatch):
+    from motolab import route_import
+
+    fake = fake_provider()
+    monkeypatch.setattr(route_import, "fetch_json", fake)
+    route_import.requested_path.cache_clear()
+    try:
+        preview = route_import.preview_route(START, END)
+        assert len(fake.calls) == 1
+        route, _ = route_import.import_route(START, END, fetch=fake)
+        assert route.track == preview
+        assert len([url for url in fake.calls if "router" in url]) == 1
+    finally:
+        route_import.requested_path.cache_clear()
 
 
 def test_provider_errors_are_reported():

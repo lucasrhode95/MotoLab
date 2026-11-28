@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, Field, ValidationError
 
 from .domain import Draft, Input, Name, Route, Vehicle
-from .route_import import Place, import_route
+from .route_import import Place, import_route, preview_route
 from .storage import Store, Worker, read_json, route_data
 
 
@@ -23,9 +23,17 @@ class Coordinates(Input):
     longitude: Annotated[float, Field(ge=-180, le=180)]
 
 
-class RouteImport(Input):
+class RouteEndpoints(Input):
     start: Coordinates
     end: Coordinates
+
+    def places(self):
+        return Place(self.start.latitude, self.start.longitude), Place(
+            self.end.latitude, self.end.longitude
+        )
+
+
+class RouteImport(RouteEndpoints):
     departure: AwareDatetime | None = None
     name: Name | None = None
 
@@ -91,10 +99,15 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     @app.get("/api/projects/{project}")
     def detail(project: str):
         return {
-            "project": read_json(store.project(project) / "project.json"),
+            "project": store.project_card(store.project(project)),
             "draft": store.draft(project),
             "runs": store.runs(project),
         }
+
+    @app.delete("/api/projects/{project}")
+    def delete(project: str):
+        store.delete_project(project)
+        return {"id": project}
 
     @app.put("/api/projects/{project}/draft")
     def save(project: str, draft: Draft):
@@ -135,11 +148,14 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     def validate_route(route: Route):
         return route_data(route)
 
+    @app.post("/api/routes/preview")
+    def preview(request: RouteEndpoints):
+        return {"track": preview_route(*request.places())}
+
     @app.post("/api/routes/import")
     def import_from_map(request: RouteImport):
         route, raw = import_route(
-            Place(request.start.latitude, request.start.longitude),
-            Place(request.end.latitude, request.end.longitude),
+            *request.places(),
             departure=request.departure,
             name=request.name,
         )

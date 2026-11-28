@@ -368,7 +368,14 @@ def test_launch_converges_and_objective_selects_its_intensity(vehicle):
             result = solve(
                 route,
                 vehicle,
-                Settings(objective=objective, step_min_m=step, reference_weight=0.1),
+                Settings(
+                    objective=objective,
+                    step_min_m=step,
+                    reference_weight=0.1,
+                    finish="rolling",
+                    initial_fuel_l=4,
+                    clutch_penalty_ml=0,
+                ),
             )
             assert result["feasible"]
             early = [row for row in result["plan"] if row["end_distance_m"] <= 100]
@@ -449,15 +456,30 @@ def test_solver_persists_selected_transitions(fixture, vehicle):
         )
 
 
+def test_fuel_is_optional_and_defaults_to_a_full_tank(vehicle):
+    settings = Settings()
+    assert settings.initial_fuel_l == 10
+    assert settings.clutch_penalty_ml == 0.1
+    assert settings.fuel_in_tank_l(vehicle) == vehicle.chassis.tank_l
+    empty = Settings(initial_fuel_l=None)
+    route = read_route("flat.json")
+    model = RouteModel(route, vehicle, empty, estimate_curve(vehicle.engine))
+    assert model.initial_fuel == float("inf")
+    assert model.mass == vehicle.mass_kg(0, empty.payload_kg)
+    result = solve(route, vehicle, empty)
+    assert result["feasible"] and result["summary"]["fuel_l"] > 0
+
+
 def test_solver_reaches_stopped_finish(vehicle):
     route = read_route("flat.json")
-    stop = solve(route, vehicle, Settings(finish="stop"))
+    assert Settings().finish == "stop"
+    stop = solve(route, vehicle, Settings())
     assert stop["feasible"]
     assert stop["summary"]["finish_speed_mps"] <= 0.8
     assert any(step["brake"] > 0 for step in stop["plan"])
 
 
-def test_penalty_duration_magnitude_average_and_global_switch(vehicle):
+def test_penalty_duration_and_independent_time_goal(vehicle):
     tracking = Tracking()
     tracking.add((5, 10, 20), 0, 10, 2)
     assert tracking.below_s == 1
@@ -472,23 +494,30 @@ def test_penalty_duration_magnitude_average_and_global_switch(vehicle):
         assert deviation.tracking_integral == pytest.approx(0.05)
     route = read_route("flat.json")
     route.time_goal_s = 30
-    targeted = solve(route, vehicle, Settings(objective="economy"))
+    targeted = solve(route, vehicle, Settings(objective="economy", finish="rolling"))
     disabled = solve(
         route,
         vehicle,
-        Settings(objective="economy", use_route_targets=False),
+        Settings(objective="economy", use_speed_targets=False),
     )
     assert targeted["feasible"] and disabled["feasible"]
     assert targeted["goal"]["difference_s"] > 0
     assert targeted["speed_tracking"]["below_s"] > 0
     assert targeted["summary"]["finish_speed_mps"] >= 30 / 3.6
-    assert "goal" not in disabled and "speed_tracking" not in disabled
+    assert disabled["goal"]["target_s"] == 30
+    assert "speed_tracking" not in disabled
+    assert (
+        Settings(objective="economy").active_time_goal(
+            route.model_copy(update={"time_goal_s": None})
+        )
+        is None
+    )
 
 
 def test_objective_tradeoff_without_speed_targets(vehicle):
     route = read_route("hills.json")
     plans = {
-        name: solve(route, vehicle, Settings(objective=name, use_route_targets=False))
+        name: solve(route, vehicle, Settings(objective=name, use_speed_targets=False))
         for name in ("economy", "balanced", "performance")
     }
     assert all(result["feasible"] for result in plans.values())
@@ -505,7 +534,7 @@ def test_objective_tradeoff_without_speed_targets(vehicle):
 
 def test_optimizer_can_choose_clutch_coasting(vehicle):
     route = read_route("downhill.json")
-    settings = Settings(objective="economy", use_route_targets=False)
+    settings = Settings(objective="economy", use_speed_targets=False)
     result = solve(route, vehicle, settings)
     assert result["feasible"]
     open_clutch = [step for step in result["plan"] if not step["clutch"]]
@@ -569,11 +598,11 @@ def matched(vehicle, kmh, length=1500, **extra):
     )
     settings = Settings(
         objective="economy",
-        use_route_targets=False,
+        use_speed_targets=False,
         start_speed_mps=kmh / 3.6,
         finish="start_speed",
         max_time_s=length / (kmh / 3.6),
-        **extra,
+        **{"clutch_penalty_ml": 0, "initial_fuel_l": 4, **extra},
     )
     return solve(route, vehicle, settings)
 
@@ -696,11 +725,13 @@ def test_continuous_speeds_refine_the_grid_plan(vehicle):
     )
     common = dict(
         objective="economy",
-        use_route_targets=False,
+        use_speed_targets=False,
         start_speed_mps=40 / 3.6,
         finish="start_speed",
         max_time_s=90,
         speed_step_mps=1.0,
+        initial_fuel_l=4,
+        clutch_penalty_ml=0,
         step_min_m=25,
         step_max_m=25,
     )
@@ -732,7 +763,7 @@ def test_long_routes_coarsen_the_grid_and_refine(vehicle, monkeypatch):
         vehicle,
         Settings(
             objective="economy",
-            use_route_targets=False,
+            use_speed_targets=False,
             start_speed_mps=40 / 3.6,
             finish="start_speed",
             max_time_s=90,

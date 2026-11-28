@@ -153,14 +153,6 @@ class Fuel(Input):
     lower_heating_value_mj_kg: Annotated[float, Field(ge=20, le=50)] = 38.4
 
 
-class Provenance(Input):
-    kind: Literal[
-        "manufacturer", "literature", "community", "estimated", "measured", "calibrated"
-    ]
-    reference: str = Field(default="", max_length=500)
-    note: str = Field(default="", max_length=1000)
-
-
 def migrate_vehicle(data):
     """Upgrade a schema 1 profile, whose fuel map used three empirical constants."""
     if not isinstance(data, dict) or data.get("schema_version") != 1:
@@ -193,17 +185,36 @@ def migrate_vehicle(data):
 class Vehicle(Input):
     schema_version: Literal[2] = 2
     name: Name
-    market: str = ""
+    description: str = Field(default="", max_length=2000)
     engine: Engine
     drivetrain: Drivetrain
     chassis: Chassis
     fuel: Fuel = Field(default_factory=Fuel)
-    provenance: dict[str, Provenance] = Field(default_factory=dict)
+    sources: str = Field(default="", max_length=20000)
 
     @model_validator(mode="before")
     @classmethod
     def upgrade(cls, data):
-        return migrate_vehicle(data)
+        data = migrate_vehicle(data)
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        if "market" in data:
+            data.setdefault("description", data.pop("market"))
+        if "provenance" in data:
+            notes = data.pop("provenance")
+            data.setdefault(
+                "sources",
+                "\n\n".join(
+                    "\n".join(
+                        part
+                        for part in (entry.get("note"), entry.get("reference"))
+                        if part
+                    )
+                    for entry in notes.values()
+                ),
+            )
+        return data
 
     @model_validator(mode="after")
     def reference_mass(self):
@@ -241,7 +252,7 @@ class Point(Conditions):
 
 class Route(Input):
     schema_version: Literal[1]
-    name: Name
+    name: Name | None = None
     length_m: Annotated[float, Field(gt=0, le=250000)]
     time_goal_s: Annotated[float, Field(ge=0.06, le=86400)] | None = None
     defaults: Conditions = Field(default_factory=Conditions)
@@ -259,6 +270,18 @@ class Route(Input):
             distances and distances[-1] > self.length_m
         ):
             raise ValueError("Route point distances must increase within the route")
+        if self.track and (
+            len(self.track) < 2
+            or self.track[0][0] != 0
+            or any(a[0] >= b[0] for a, b in zip(self.track, self.track[1:]))
+            or any(
+                not (-90 <= lat <= 90 and -180 <= lon <= 180)
+                for _, lat, lon in self.track
+            )
+        ):
+            raise ValueError(
+                "The map track must start at zero with increasing distances and valid coordinates"
+            )
         RouteLookup(self)
         return self
 
@@ -390,17 +413,17 @@ class Settings(Input):
     launch_release_time_s: Annotated[float, Field(gt=0, le=10)] | None = None
     launch_max_accel_mps2: Annotated[float, Field(gt=0, le=20)] | None = None
     start_speed_mps: Annotated[float, Field(ge=0, le=80)] = 0
-    finish: Literal["rolling", "stop", "start_speed"] = "rolling"
+    finish: Literal["rolling", "stop", "start_speed"] = "stop"
     max_time_s: Annotated[float, Field(ge=1, le=86400)] | None = None
     speed_step_mps: Annotated[float, Field(ge=0.1, le=5)] = 0.5
     # Fuel-equivalent cost of each declutch-and-re-engage cycle (effort, wear).
-    clutch_penalty_ml: Annotated[float, Field(ge=0, le=50)] = 0
+    clutch_penalty_ml: Annotated[float, Field(ge=0, le=50)] = 0.1
     # Continuous speeds for the graph's gear sequence: automatic when a long
     # route needs a coarser speed grid, always, or never.
     continuous_speeds: Literal["auto", "on", "off"] = "auto"
     payload_kg: Annotated[float, Field(ge=0, le=350)] = 80
-    initial_fuel_l: Annotated[float, Field(gt=0, le=80)] = 4
-    use_route_targets: bool = True
+    initial_fuel_l: Annotated[float, Field(gt=0, le=80)] | None = 10
+    use_speed_targets: bool = True
     fuel_weight: Fraction = 0.5
     below_weight: Annotated[float, Field(ge=0, le=10000)] = 22
     above_weight: Annotated[float, Field(ge=0, le=10000)] = 55
@@ -415,11 +438,12 @@ class Settings(Input):
         return self
 
     def active_time_goal(self, route: Route) -> float | None:
-        return (
-            route.time_goal_s
-            if self.use_route_targets and self.objective == "economy"
-            else None
-        )
+        return route.time_goal_s if self.objective == "economy" else None
+
+    def fuel_in_tank_l(self, vehicle: Vehicle) -> float | None:
+        if self.initial_fuel_l is None:
+            return None
+        return min(self.initial_fuel_l, vehicle.chassis.tank_l)
 
 
 class Draft(Input):

@@ -15,6 +15,7 @@ the caller stores locally for provenance and reuse.
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from math import atan2, cos, degrees, radians, sin
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -201,6 +202,38 @@ def osrm_route(start, end, fetch):
     return response
 
 
+@lru_cache(maxsize=12)
+def requested_path(start, end):
+    return osrm_route(start, end, fetch_json)
+
+
+def route_track(path, total):
+    coordinates = np.asarray(path, dtype=float)
+    if len(coordinates) < 2:
+        raise ImportFailed(
+            "The start and destination resolve to the same road location."
+        )
+    lat, lon = coordinates.T
+    distance = np.r_[0.0, np.cumsum(haversine(lat[:-1], lon[:-1], lat[1:], lon[1:]))]
+    if not distance[-1] or total <= 0:
+        raise ImportFailed(
+            "The start and destination resolve to the same road location."
+        )
+    keep = np.flatnonzero(np.r_[True, np.diff(distance) > 0])
+    if len(keep) > 20_000:
+        keep = keep[np.linspace(0, len(keep) - 1, 20_000, dtype=int)]
+    return [
+        (float(distance[i] / distance[-1] * total), float(lat[i]), float(lon[i]))
+        for i in keep
+    ]
+
+
+def preview_route(start, end):
+    route = requested_path(start, end)["routes"][0]
+    path = [(lat, lon) for lon, lat in route["geometry"]["coordinates"]]
+    return route_track(path, round(sum(route["legs"][0]["annotation"]["distance"]), 2))
+
+
 def import_route(
     start, end, *, departure=None, name=None, spacing_m=50.0, fetch=fetch_json
 ):
@@ -213,7 +246,11 @@ def import_route(
         "providers": ATTRIBUTION,
         "fetched_at": datetime.now(timezone.utc).isoformat(),
     }
-    osrm = osrm_route(start, end, fetch)
+    osrm = (
+        requested_path(start, end)
+        if fetch is fetch_json
+        else osrm_route(start, end, fetch)
+    )
     raw["osrm"] = osrm
     best = osrm["routes"][0]
     path = [(lat, lon) for lon, lat in best["geometry"]["coordinates"]]
@@ -221,6 +258,8 @@ def import_route(
     segment_ends = np.r_[0.0, np.cumsum(annotation["distance"])]
     segment_speeds = np.asarray(annotation["speed"], dtype=float)
     segment_times = np.r_[0.0, np.cumsum(annotation["duration"])]
+
+    track = route_track(path, round(float(segment_ends[-1]), 2))
 
     distances, latitudes, longitudes = resample(path, spacing_m)
     # Rescale to the router's own distance so speeds and times line up.
@@ -317,15 +356,10 @@ def import_route(
     route = Route.model_validate(
         {
             "schema_version": 1,
-            "name": name
-            or f"Route {start.latitude:.4f},{start.longitude:.4f} → "
-            f"{end.latitude:.4f},{end.longitude:.4f}",
+            "name": name,
             "length_m": round(total, 2),
             "source": ATTRIBUTION,
-            "track": [
-                [round(d, 1), round(float(a), 6), round(float(b), 6)]
-                for d, a, b in zip(distances, latitudes, longitudes, strict=True)
-            ],
+            "track": track,
             "defaults": {},
             "points": points,
         }

@@ -16,7 +16,7 @@ def distance_mesh(
     changes = [
         distance
         for distance, left, right in zip(knots[1:], roads, roads[1:])
-        if (settings.use_route_targets and left.band != right.band)
+        if (settings.use_speed_targets and left.band != right.band)
         or abs(left.grade_sin - right.grade_sin) >= 0.02
     ]
     low, high = settings.step_min_m, settings.step_max_m
@@ -31,7 +31,7 @@ def distance_mesh(
         for end, road in zip(knots[1:], roads, strict=True):
             target = (
                 max(1.0, road.band[1])
-                if road.band and settings.use_route_targets
+                if road.band and settings.use_speed_targets
                 else 14.0
             )
             while result[-1] < end:

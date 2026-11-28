@@ -102,10 +102,6 @@ def read_vehicle(text):
 
 
 def make_request(draft, vehicle, project_id, run_id):
-    if draft.settings.initial_fuel_l > vehicle.chassis.tank_l:
-        raise ValueError(
-            "Starting fuel exceeds the selected motorcycle's tank capacity."
-        )
     curve = estimate_curve(vehicle.engine)
     effective = draft.route
     settings = draft.settings
@@ -113,9 +109,10 @@ def make_request(draft, vehicle, project_id, run_id):
         mode="json",
         exclude={"below_weight", "above_weight", "reference_weight"},
     )
+    effective_settings["initial_fuel_l"] = settings.fuel_in_tank_l(vehicle)
     if (time_goal := settings.active_time_goal(effective)) is not None:
         effective_settings["time_goal_s"] = time_goal
-    if settings.use_route_targets and RouteLookup(effective).has_speed:
+    if settings.use_speed_targets and RouteLookup(effective).has_speed:
         for key in ("below_weight", "above_weight", "reference_weight"):
             effective_settings[key] = getattr(settings, key)
     return {
@@ -228,16 +225,36 @@ class Store:
         require_current_model(read_json(path / "request.json"))
         return path
 
+    def project_card(self, path):
+        metadata = read_json(path / "project.json")
+        try:
+            vehicle_name = self.vehicle(self.draft(metadata["id"]).vehicle_id).name
+        except (FileNotFoundError, ValueError):
+            vehicle_name = None
+        return {**metadata, "vehicle_name": vehicle_name}
+
     def projects(self):
-        return sorted(
-            (
-                read_json(p)
-                for p in self.projects_root.glob("*/project.json")
-                if fullmatch(r"[0-9a-f]{32}", p.parent.name)
-            ),
-            key=lambda item: item["created_at"],
-            reverse=True,
-        )
+        with self.lock:
+            return sorted(
+                (
+                    self.project_card(p.parent)
+                    for p in self.projects_root.glob("*/project.json")
+                    if fullmatch(r"[0-9a-f]{32}", p.parent.name)
+                ),
+                key=lambda item: item["created_at"],
+                reverse=True,
+            )
+
+    def delete_project(self, project):
+        with self.lock:
+            path = self.project(project)
+            if any(item["status"] in PENDING for item in self.runs(project)):
+                raise ValueError(
+                    "Wait for this project's simulation to finish before deleting it."
+                )
+            deleted = self.root / "deleted-projects"
+            deleted.mkdir(exist_ok=True)
+            path.rename(deleted / project)
 
     def create_project(self, name, draft=None):
         key = uuid4().hex
@@ -253,7 +270,7 @@ class Store:
         finally:
             if stage.exists():
                 rmtree(stage)
-        return metadata
+        return self.project_card(self.projects_root / key)
 
     def runs(self, project):
         root = self.project(project) / "runs"
@@ -274,11 +291,16 @@ class Store:
         settings = record.get("settings", {})
         settings.pop("step_m", None)
         settings.pop("placement", None)
+        if "use_route_targets" in settings:
+            settings.setdefault("use_speed_targets", settings.pop("use_route_targets"))
         return Draft.model_validate(record)
 
     def save_draft(self, project, draft):
-        self.vehicle(draft.vehicle_id)
-        atomic_json(self.project(project) / "draft.json", draft.model_dump(mode="json"))
+        with self.lock:
+            self.vehicle(draft.vehicle_id)
+            atomic_json(
+                self.project(project) / "draft.json", draft.model_dump(mode="json")
+            )
         return draft
 
     def use_run(self, project, run):
