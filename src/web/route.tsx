@@ -187,7 +187,7 @@ export function RouteEditor({ draft, readonly, change }: {
   function savePoint(event: FormEvent) {
     event.preventDefault();
     if (!selection) return;
-    const { group, original, distance, values, anchor } = selection;
+    const { group, original, distance, values } = selection;
     const fields = group?.fields ?? editableGroups.flatMap(item => item.fields).filter(field => values[field] != null);
     if (!fields.length) {
       setError("Change at least one measurement to add a point.");
@@ -197,10 +197,7 @@ export function RouteEditor({ draft, readonly, change }: {
       setError("A measurement you changed already has a point at that distance. Select its marker to edit it.");
       return;
     }
-    if (applyRoute(editedRoute(route, fields, original, distance, values))) {
-      if (group) select({ group, original: distance, distance, values, anchor });
-      else closePoint();
-    }
+    if (applyRoute(editedRoute(route, fields, original, distance, values))) closePoint();
   }
 
   function movePoint(group: Group, original: number, distance: number, anchor?: Anchor) {
