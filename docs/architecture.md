@@ -11,7 +11,7 @@ estimates its fuel use and travel time.
 
 The first reference vehicle is the Haojue Chopper Road 150. Editable vehicle
 profiles support additional motorcycles using the same engine technology.
-The [fixed-route MVP](fixed-route-mvp.md) specifies the implemented model and
+The [simulation model](simulation.md) specifies the implemented model and
 benchmarks. The architecture also describes future analyses and extensions.
 See the [roadmap](roadmap.md) for scope and acceptance criteria.
 
@@ -180,7 +180,7 @@ throttle cuts fuel. The optimizer uses only this contract:
 | `idle_fuel(density)` | Fuel flow at declutched idle |
 
 A future engine technology, such as a two-stroke or an electric motor,
-implements the same calls. The [fixed-route MVP](fixed-route-mvp.md#engine-core)
+implements the same calls. The [simulation model](simulation.md#engine-core)
 documents the equations and the current parameters.
 
 ### Earlier carbureted design notes
@@ -278,7 +278,7 @@ the resolved values in saved results. See [fuel blend research](research.md#fuel
 
 Static mode uses a route authored in the editor or loaded from a MotoLab JSON
 file. Its conditions depend only on position and stay fixed throughout the run.
-Route Importer mode will add a provider adapter once an API is selected. Both
+The map importer uses OSRM for the road path and Open-Meteo for conditions. Both
 paths produce the same versioned route JSON. Normalize provider units and
 resolve defaults before execution. The optimizer queries the local representation through `route.at(distance_m)`.
 
@@ -359,16 +359,11 @@ bad gradients during preprocessing. Imported routes are also simulated offline.
 
 ### Speed penalties and transitions
 
-One run-wide switch enables the road speed profile and the optional travel-time
-goal. It applies to the whole route. Route files may omit the entire speed
-profile and the travel-time goal. When present, the goal is stored in route
-JSON as `time_goal_s` and applies to Economy runs. With
-targets off, the authored values remain in the draft and saved route. Skip
-speed-tracking and band penalties, the time-goal penalty, and the speed-band
-finish minimum. The selected fuel or time objective, vehicle dynamics,
-initial states, route completion, and solver termination rules still apply.
-Persist the switch and effective settings so the same route can be run again
-and compared in either mode.
+The switch beside the speed chart applies to the whole route. When it is
+off, the draft and saved route retain the speed values, and the solver omits
+speed tracking, band penalties, and the speed-band finish minimum. The
+optional Economy arrival goal is independent and stored as `time_goal_s`.
+Leaving it blank omits the lateness penalty.
 
 Apply separate finite penalties below the route minimum and above the route
 maximum in all three objectives. Increase cost with the magnitude and duration
@@ -464,7 +459,7 @@ through the local API. Solver-native objects stay inside the adapter.
 
 Optimality applies to the discretized model. Show feasible status and the
 bound when the solver has a plan and an optimality gap. See
-[the fixed-route model](fixed-route-mvp.md) for limits and benchmark results.
+[the fixed-route model](simulation.md) for limits and benchmark results.
 
 ## Frontend and analysis
 
@@ -475,31 +470,38 @@ history of runs. Each run has its own ID, status, and immutable copy of the
 configuration used at submission.
 
 Open a project on the **Results** tab. Put it first and give it distinct
-visual emphasis next to Route, Vehicles, and Simulation (advanced). Select
+visual emphasis next to Route, Vehicle, and Simulation (advanced). Select
 the latest run by default, or open a specific run through its link. With no
 runs, show the empty state and leave the draft active.
 
 Use one project-wide selector for **Draft settings** and individual runs.
 Sort runs newest first and search by run number, objective, date, or status.
-Keep the selection while switching tabs. Route, Vehicles, and Simulation show
+Keep the selection while switching tabs. Route, Vehicle, and Simulation show
 the snapshot when a saved run is selected. Mark that mode read-only and
 disable **Run simulation**. **Use settings as draft** copies that snapshot
 into the editable draft. Confirm before replacing draft edits. Browsing runs
-preserves the draft. Keep the MVP focused on one run at a time.
+preserves the draft.
 
 Use the full available workspace. On wide screens, keep controls and result
 summaries in narrower columns beside the charts. Give charts the remaining
 width and let them grow with the available height. Stack controls and charts
 on narrow screens and keep chart rows tall enough to read and edit.
 
-| Area | Planned capabilities |
+| Area | Controls and data |
 | --- | --- |
-| Vehicle profiles | Select the bundled Haojue or create, copy, and edit a local profile. Use **Save changes** to write the custom profile. Group fields by part with a schematic that highlights the group being edited. Show derived values, estimates, and sources. |
-| Static route | Select the motorcycle. Set total distance and an optional Economy time goal. Edit the route charts and import or download route JSON. |
-| Simulation (advanced) | Set the adaptive step range, interval budget, starting state and optional rider limits. Enable route speed targets and the optional travel-time goal for the whole run. Configure the objective and speed-penalty weights. |
-| Results | Show the selected run's status, speed, gear and shifts, available commands, fuel and travel time, time-goal outcome, speed-penalty diagnostics, and feasibility. Download the route associated with that run. |
+| Vehicle | Select or edit a profile by part. Each profile can include a free-text description and sources. |
+| Route | Set a manual distance or preview a road path, edit route charts, toggle speed targets, set an optional time goal, and transfer route JSON through the actions menu. |
+| Simulation (advanced) | Set the adaptive mesh, starting state, optional fuel and launch limits, objective, and penalties. |
+| Results | Show the saved plan, let the chart cursor locate it on the map, and export its route or result. |
 
-### Static route editor
+### Route workspace
+
+The map importer previews the OSRM road path after endpoint selection. Route
+JSON and run snapshots carry distance-indexed map coordinates independently
+of the environmental sampling. Hovering a route chart moves a marker along
+that track. Results with a time axis first convert the hover time to distance
+using the saved plan. Manual routes can omit the track.
+
 
 - Stack graphs with a shared horizontal distance axis from zero to the route
   length. Give each graph its own vertical scale and units. Start with speed

@@ -1,4 +1,4 @@
-# Fixed-route MVP model and benchmarks
+# Simulation model and benchmarks
 
 The local API runs the route-wide optimization model and saves the
 selected transitions with speed, gear, clutch, engine load, braking, fuel and
@@ -245,15 +245,16 @@ Traffic sets the pace: the effective band then stretches to include the
 average, so riding with traffic carries no band penalty.
 The provisional weights are 22 for below, 55 for above, and 5 for average
 deviation. A rolling finish must meet the minimum of the final traversed
-section when targets are enabled. The global switch removes speed and
-time-goal penalties, diagnostics, and the rolling finish minimum from the run.
+section when targets are enabled. The speed chart switch ignores its saved speed targets, penalties, diagnostics,
+and rolling finish minimum when off. The optional Economy arrival goal is
+independent of that switch.
 
 The clutch is modeled as engaged or declutched, with re-engagement time and
 slip energy charged by the physics. A slipping clutch while riding only turns
 engine power into heat, so it is never the cheapest way to cover distance
 above first-gear idle speed. Each declutch-and-re-engage cycle can also carry
 a **clutch cycle penalty** in fuel-equivalent millilitres, for rider effort
-and wear, much like a start-up cost in unit commitment. It is off by default.
+and wear, much like a start-up cost in unit commitment. The default penalty is 0.1 mL per cycle.
 At 40 km/h on a flat 3 km road, Economy with matched average and finish speed:
 
 | Penalty per cycle | Clutch cycles | Economy | Speed swing |

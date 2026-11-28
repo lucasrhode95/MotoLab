@@ -1,6 +1,6 @@
 # MotoLab
 
-MotoLab simulates motorcycle riding plans on fixed routes. Choose a motorcycle
+MotoLab simulates motorcycle riding plans on routes selected on a map or set up manually. Choose a motorcycle
 and an economy, performance, or balanced objective. The simulator estimates the
 speed, gear changes, fuel use, and travel time for a solver-selected riding plan.
 The bundled reference motorcycle is the Brazilian Haojue Chopper Road 150.
@@ -23,8 +23,9 @@ uv run --locked python -m motolab
 Open [MotoLab](http://127.0.0.1:8000) and choose **New project**. The default
 1 km route is ready to simulate. The project retains one draft and a history of
 read-only runs. **Use settings as draft** restores the inputs of a selected run
-for editing. In **Simulation (advanced)**, turn off the global speed/time
-switch to optimize without those targets.
+for editing. **Route** has a switch for the speed graph. Leave the travel-time
+goal blank to run Economy without an arrival target. Starting fuel is optional.
+New drafts request 10 L and use up to the selected vehicle's tank capacity.
 
 Data lives in `outputs/` in the working directory. The server binds to
 loopback, and simulations use the bundled local solvers.
@@ -32,12 +33,12 @@ loopback, and simulations use the bundled local solvers.
 ## Build a route from the map
 
 In **Route**, choose **Route from map**, click the start and the destination,
-and set the departure time. MotoLab asks OSRM (OpenStreetMap routing) for the
-road path and typical speeds, and Open-Meteo for elevation and the weather
-forecast along the way, then replaces the draft route. Both services are free
-and need no account; this step needs an internet connection, and the
-simulation stays offline. The route and the raw provider responses are kept
-in `outputs/imports/`.
+and review the road path preview. Set a departure time for a weather
+forecast, or turn it off. MotoLab uses OSRM for roads and typical speeds and
+Open-Meteo for elevation and weather. Map import needs an internet connection.
+The route and raw provider responses are kept in `outputs/imports/`. Hover
+over a chart in **Route** or **Results** to mark that location on the map.
+Use **Route actions** to import or export route JSON.
 
 Speed limits and live traffic are not imported yet: the speed band is
 estimated from typical road speeds (average), with half of it as the minimum
@@ -71,9 +72,8 @@ assumptions, operating limits, and fixture benchmarks.
 
 - [Architecture](docs/architecture.md)
 - [Development roadmap](docs/roadmap.md)
-- [Interactive wireframe](docs/wireframes/motolab.html)
 - [Engineering references and model choices](docs/research.md)
-- [Fixed-route model and benchmarks](docs/fixed-route-mvp.md)
+- [Simulation model and benchmarks](docs/simulation.md)
 
 ```shell
 uv run --locked pytest

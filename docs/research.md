@@ -1,7 +1,7 @@
 # Engineering references and model choices
 
 These findings inform the first static-route release. See the
-[implemented model and benchmarks](fixed-route-mvp.md) for the
+[implemented model and benchmarks](simulation.md) for the
 choices used by the engine and the remaining calibration gaps.
 
 | Reference | What MotoLab adopts |
@@ -23,7 +23,7 @@ choices used by the engine and the remaining calibration gaps.
 | A 125 cc carburetor used 12–17% more fuel than port injection cold, with a smaller gap warm. [SAE 2012-32-0067](https://doi.org/10.4271/2012-32-0067) | Warm models only. The bundled carburetor runs about 8% richer at part load. |
 | Upright riders measured about 0.50 m² drag area on a sport motorcycle in a full-scale wind tunnel. [Warwick study](https://wrap.warwick.ac.uk/180779/) | 0.65 m² for an unfaired chopper with an upright rider. |
 | Published flywheel inertia for 125 cc engines is about 0.007 kg·m². [Measured trials flywheel](https://sites.google.com/view/electricmotiontech-com/home/what-makes-a-good-trials-motor/flywheel-inertia) | 0.006 kg·m² crank inertia and 0.7 kg·m² for both wheels, as estimates. |
-| Pulse and glide beats steady cruise below a critical speed for SI engines; above it, steady cruise is optimal. Discrete gears make the problem mixed-integer. [Whitehair et al.](https://arxiv.org/abs/2012.11435) · [Stepped-gear study](https://trid.trb.org/view/1376413) · [Pulse-mode operating point study](https://bvbvf1.bib-bvb.de/vufind/PrimoRecord/cdi_proquest_journals_2758089650) | The route graph keeps gears discrete and finds the same pattern, with gains falling to zero by 80 km/h. See the [strategy study](fixed-route-mvp.md#riding-strategy-study). |
+| Pulse and glide beats steady cruise below a critical speed for SI engines; above it, steady cruise is optimal. Discrete gears make the problem mixed-integer. [Whitehair et al.](https://arxiv.org/abs/2012.11435) · [Stepped-gear study](https://trid.trb.org/view/1376413) · [Pulse-mode operating point study](https://bvbvf1.bib-bvb.de/vufind/PrimoRecord/cdi_proquest_journals_2758089650) | The route graph keeps gears discrete and finds the same pattern, with gains falling to zero by 80 km/h. See the [strategy study](simulation.md#riding-strategy-study). |
 
 Open validation needs, in order of influence on strategy results: idle fuel
 flow (a burette test), fuel flow at two or three steady speeds in top gear,
