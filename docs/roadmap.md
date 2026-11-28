@@ -231,6 +231,12 @@ These fixed-route checkpoints run offline with SciPy and OR-Tools' bundled SCIP.
   sequence. A full mixed-integer refinement was evaluated and dropped; see
   the [model notes](fixed-route-mvp.md#continuous-speeds-for-long-routes).
 
+- [x] **IMP-01** Build a route from a start and destination picked on a map:
+  OSRM path and typical speeds, Open-Meteo elevation and weather, stored
+  locally with the raw responses.
+- [ ] **IMP-02** Add speed limits and live traffic from a traffic provider
+  (TomTom or HERE free tier) as the maximum and average speeds.
+
 ## Parallel research and calibration
 
 - [ ] **RES-01** Validate the [initial model choices](research.md) using

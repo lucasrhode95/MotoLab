@@ -2,18 +2,32 @@
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
+from pydantic import AwareDatetime, Field, ValidationError
 
 from .domain import Draft, Input, Name, Route, Vehicle
+from .route_import import Place, import_route
 from .storage import Store, Worker, read_json, route_data
 
 
 class ProjectName(Input):
     name: Name
+
+
+class Coordinates(Input):
+    latitude: Annotated[float, Field(ge=-90, le=90)]
+    longitude: Annotated[float, Field(ge=-180, le=180)]
+
+
+class RouteImport(Input):
+    start: Coordinates
+    end: Coordinates
+    departure: AwareDatetime | None = None
+    name: Name | None = None
 
 
 def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
@@ -120,6 +134,18 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     @app.post("/api/routes/validate")
     def validate_route(route: Route):
         return route_data(route)
+
+    @app.post("/api/routes/import")
+    def import_from_map(request: RouteImport):
+        route, raw = import_route(
+            Place(request.start.latitude, request.start.longitude),
+            Place(request.end.latitude, request.end.longitude),
+            departure=request.departure,
+            name=request.name,
+        )
+        with store.lock:
+            key = store.save_import(route, raw)
+        return {"route": route_data(route), "import_id": key}
 
     @app.get("/api/vehicles")
     def vehicles():

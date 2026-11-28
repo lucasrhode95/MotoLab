@@ -32,6 +32,25 @@ The default data directory is `outputs/` in the working directory. Set
 binds to loopback. No external API, cloud service, or commercial solver is
 required to run a simulation.
 
+## Build a route from the map
+
+In **Route**, choose **Route from map**, click the start and the destination,
+and set the departure time. MotoLab asks OSRM (OpenStreetMap routing) for the
+road path and typical speeds, and Open-Meteo for elevation and the weather
+forecast along the way, then replaces the draft route. Both services are free
+and need no account; this step needs an internet connection, and the
+simulation stays offline. The route and the raw provider responses are kept
+in `outputs/imports/`. From the command line:
+
+```shell
+uv run --locked motolab import --from=-23.5505,-46.6333 --to=-23.6236,-46.5755 --depart now --out my-route.json
+```
+
+Speed limits and live traffic are not imported yet: the speed band is
+estimated from typical road speeds (average), with half of it as the minimum
+and 1.25 times it as the maximum. Edit it in the route editor if needed.
+Open-Meteo's free tier is limited per IP address and for non-commercial use.
+
 ## Run from PyCharm
 
 Open the MotoLab repository as a project and use its `.venv` as the Python

@@ -340,8 +340,21 @@ strictly increasing distances, merged speed intervals, physical ranges,
 required fields, and grade geometry. Preserve missing optional information
 and distinguish synthetic assumptions from imported observations and limits.
 
-Choose the importer API later based on geometry, elevation quality, conditions
-coverage, licensing, and limits. Handle bridges, tunnels, elevation noise, and
+The first importer uses OSRM's public OpenStreetMap router for the road path
+and per-segment typical speed, and Open-Meteo for terrain elevation
+(Copernicus DEM) and the hourly forecast of temperature, surface pressure and
+10 m wind. The path is resampled every 50 m. Elevation is smoothed over 200 m
+and its grade capped at 15%, because terrain models spike at bridges and
+cuttings. Weather is sampled every 3 km at the hour the motorcycle reaches
+each point, from the router's travel times. Wind is projected onto the travel
+bearing and scaled by 0.6 from 10 m to rider height, using a logarithmic
+profile over open terrain. Typical speeds, averaged over 400 m and rounded to
+5 km/h, become the average speed, with half of it as the minimum and 1.25
+times it as the maximum. The route records its sources and the sampled
+track, and the raw responses are stored locally. A traffic provider such as
+TomTom can later supply speed limits and live speeds through the same route
+fields. Choose further providers based on geometry, elevation quality,
+conditions coverage, licensing, and limits. Handle bridges, tunnels, elevation noise, and
 bad gradients during preprocessing. Imported routes are also simulated offline.
 
 ### Speed penalties and transitions

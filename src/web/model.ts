@@ -11,6 +11,8 @@ export type Route = {
   time_goal_s?: number | null;
   defaults: Conditions;
   points: Point[];
+  source?: string;
+  track?: [number, number, number][];
 };
 export type Settings = {
   objective: Objective;

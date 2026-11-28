@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import webbrowser
+from datetime import datetime, timezone
 from pathlib import Path
 from shutil import which
 from subprocess import run
@@ -13,6 +14,7 @@ from filelock import Timeout
 
 from .api import create_app
 from .domain import Route, Settings
+from .route_import import Place, import_route
 from .storage import (
     BUILTIN,
     Store,
@@ -21,6 +23,7 @@ from .storage import (
     read_route,
     read_vehicle,
     require_current_model,
+    route_data,
 )
 
 
@@ -100,6 +103,20 @@ def main():
         help="Fuel-equivalent cost per declutch and re-engage cycle",
     )
     run.add_argument("--project", help="Use an existing project")
+    importer = actions.add_parser(
+        "import", help="Build a route JSON from a start and destination"
+    )
+    importer.add_argument(
+        "--from", dest="start", required=True, help="LAT,LON, e.g. --from=-23.55,-46.63"
+    )
+    importer.add_argument("--to", dest="end", required=True, help="LAT,LON")
+    importer.add_argument(
+        "--depart",
+        help="Departure time for the weather forecast: ISO 8601 with a time "
+        "zone, or 'now'. Without it, the route has no weather.",
+    )
+    importer.add_argument("--name", help="Route name")
+    importer.add_argument("--out", type=Path, help="Also write the route JSON here")
     show = actions.add_parser("show", help="Read a saved simulation result")
     show.add_argument(
         "result", type=Path, help="Path to the self-contained result.json"
@@ -121,6 +138,33 @@ def main():
             )
             server = BrowserServer(config) if args.open else uvicorn.Server(config)
             server.run()
+            return
+        if args.action == "import":
+
+            def place(text):
+                latitude, longitude = (float(part) for part in text.split(","))
+                return Place(latitude, longitude)
+
+            departure = None
+            if args.depart == "now":
+                departure = datetime.now(timezone.utc)
+            elif args.depart:
+                departure = datetime.fromisoformat(args.depart)
+                if departure.tzinfo is None:
+                    raise ValueError("Give the departure time zone, e.g. -03:00.")
+            route, raw = import_route(
+                place(args.start), place(args.end), departure=departure, name=args.name
+            )
+            store = Store(args.data_dir)
+            key = store.save_import(route, raw)
+            if args.out:
+                args.out.write_text(
+                    json.dumps(route_data(route), indent=2) + "\n", encoding="utf-8"
+                )
+            print(
+                f"{route.name}: {route.length_m / 1000:.2f} km, {len(route.points)} "
+                f"points. Saved in {store.imports_root / key}"
+            )
             return
         if args.action == "show":
             result = read_json(args.result)

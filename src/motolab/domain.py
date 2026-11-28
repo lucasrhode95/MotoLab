@@ -241,6 +241,11 @@ class Route(Input):
     time_goal_s: Annotated[float, Field(ge=0.06, le=86400)] | None = None
     defaults: Conditions = Field(default_factory=Conditions)
     points: list[Point] = Field(default_factory=list, max_length=20000)
+    # Provenance and geometry from a route provider; the physics ignores them.
+    source: str = Field(default="", max_length=500)
+    track: list[tuple[float, float, float]] = Field(
+        default_factory=list, max_length=20000
+    )  # (distance_m, latitude_deg, longitude_deg)
 
     @model_validator(mode="after")
     def check_path(self):

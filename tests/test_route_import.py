@@ -1,0 +1,146 @@
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import pytest
+
+from motolab.domain import RouteLookup, Settings
+from motolab.optimizer import solve
+from motolab.route_import import (
+    MAX_GRADE,
+    WIND_HEIGHT_FACTOR,
+    ImportFailed,
+    Place,
+    bearing,
+    haversine,
+    headwind,
+    import_route,
+    resample,
+    smooth_elevation,
+)
+from motolab.storage import BUILTIN, Store
+
+START, END = Place(-23.5000, -46.6000), Place(-23.5000, -46.5800)  # ~2 km east
+
+
+def fake_provider(*, wind_from=90.0, elevation=lambda lat, lon: 700 + 0.0 * lat):
+    """Stand-in for OSRM and Open-Meteo that answers like them."""
+    calls = []
+
+    def fetch(url, params):
+        calls.append(url)
+        if "router" in url:
+            lons = np.linspace(START.longitude, END.longitude, 41)
+            path = [[lon, START.latitude] for lon in lons]
+            steps = haversine(START.latitude, lons[:-1], START.latitude, lons[1:])
+            speed = np.where(np.arange(40) < 20, 11.0, 16.0)
+            return {
+                "code": "Ok",
+                "routes": [
+                    {
+                        "geometry": {"coordinates": path},
+                        "legs": [
+                            {
+                                "annotation": {
+                                    "distance": steps.tolist(),
+                                    "speed": speed.tolist(),
+                                    "duration": (steps / speed).tolist(),
+                                }
+                            }
+                        ],
+                    }
+                ],
+            }
+        latitudes = [float(x) for x in params["latitude"].split(",")]
+        longitudes = [float(x) for x in params["longitude"].split(",")]
+        if url.endswith("elevation"):
+            return {
+                "elevation": [elevation(a, b) for a, b in zip(latitudes, longitudes)]
+            }
+        base = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        hours = [
+            (base + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M") for h in range(48)
+        ]
+        reply = {
+            "hourly": {
+                "time": hours,
+                "temperature_2m": [25.0] * 48,
+                "surface_pressure": [930.0] * 48,
+                "wind_speed_10m": [5.0] * 48,
+                "wind_direction_10m": [wind_from] * 48,
+            }
+        }
+        return [reply] * len(latitudes) if len(latitudes) > 1 else reply
+
+    fetch.calls = calls
+    return fetch
+
+
+def test_geometry_helpers():
+    assert haversine(0, 0, 0, 1) == pytest.approx(111_195, rel=1e-3)
+    assert bearing(0, 0, 0, 1) == pytest.approx(90)
+    assert bearing(0, 0, 1, 0) == pytest.approx(0)
+    distances, lats, lons = resample([(0, 0), (0, 0.01)], 100)
+    assert distances[-1] == pytest.approx(1112, rel=1e-3)
+    assert np.all(np.diff(distances) <= 100 + 1e-6)
+    # Wind from the direction of travel opposes the rider; from behind, it helps.
+    assert headwind(10, 90, 90) == pytest.approx(10 * WIND_HEIGHT_FACTOR)
+    assert headwind(10, 270, 90) == pytest.approx(-10 * WIND_HEIGHT_FACTOR)
+    assert abs(headwind(10, 0, 90)) < 1e-9
+
+
+def test_elevation_smoothing_removes_spikes_and_caps_grade():
+    distances = np.arange(0, 1001, 50.0)
+    heights = np.full(len(distances), 500.0)
+    heights[10] = 540.0  # A bridge artefact in the terrain model.
+    smoothed = smooth_elevation(distances, heights)
+    grades = np.abs(np.diff(smoothed) / np.diff(distances))
+    assert grades.max() <= MAX_GRADE + 1e-9
+    assert smoothed.max() < 520
+
+
+def test_import_builds_a_route_the_simulator_accepts(tmp_path):
+    fetch = fake_provider(
+        wind_from=90.0, elevation=lambda lat, lon: 700 + (lon - START.longitude) * 2000
+    )
+    route, raw = import_route(
+        START, END, departure=datetime.now(timezone.utc), name="Test trip", fetch=fetch
+    )
+    assert route.length_m == pytest.approx(2040, rel=0.02)
+    assert len(route.track) == len(route.points)
+    assert route.source and "OpenStreetMap" in route.source
+    lookup = RouteLookup(route)
+    # Elevation rises eastward; an eastbound rider climbs.
+    assert lookup.at(1500).elevation_m > lookup.at(500).elevation_m
+    # East wind at 5 m/s meets an eastbound rider at rider height.
+    assert lookup.at(1000).headwind_mps == pytest.approx(
+        5 * WIND_HEIGHT_FACTOR, abs=0.05
+    )
+    assert lookup.at(1000).temperature_k == pytest.approx(298.15)
+    assert lookup.at(1000).pressure_pa == pytest.approx(93000)
+    # Routing speeds become the average speed: slower first half, faster second.
+    assert lookup.at(300).band[1] < lookup.at(1800).band[1]
+    assert set(raw) >= {"osrm", "elevation", "weather", "request", "providers"}
+    store = Store(tmp_path)
+    key = store.save_import(route, raw)
+    assert (store.imports_root / key / "providers.json").is_file()
+    vehicle = store.vehicle(BUILTIN)
+    result = solve(route, vehicle, Settings(objective="economy"))
+    assert result["feasible"]
+
+
+def test_import_without_departure_skips_weather():
+    fetch = fake_provider()
+    route, raw = import_route(START, END, fetch=fetch)
+    assert "weather" not in raw
+    assert not any("forecast" in url for url in fetch.calls)
+    assert all(point.headwind_mps is None for point in route.points)
+
+
+def test_provider_errors_are_reported():
+    def refusing(url, params):
+        if "router" in url:
+            return fake_provider()(url, params)
+        return {"error": True, "reason": "Daily API request limit exceeded."}
+
+    with pytest.raises(ImportFailed, match="limit exceeded"):
+        import_route(START, END, fetch=refusing)

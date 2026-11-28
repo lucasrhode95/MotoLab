@@ -180,6 +180,7 @@ class Store:
         self.root = root.resolve()
         self.projects_root = self.root / "projects"
         self.profiles_root = self.root / "vehicles"
+        self.imports_root = self.root / "imports"
         self.lock = RLock()
 
     @contextmanager
@@ -287,6 +288,14 @@ class Store:
                 recovered = self.save_vehicle(original)
                 draft.vehicle_id = recovered["id"]
             return self.save_draft(project, draft)
+
+    def save_import(self, route, raw):
+        """Keep an imported route and its raw provider responses locally."""
+        key = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid4().hex[:8]}"
+        folder = self.imports_root / key
+        atomic_json(folder / "route.json", route_data(route))
+        atomic_json(folder / "providers.json", raw)
+        return key
 
     def vehicle(self, key):
         if key == BUILTIN:

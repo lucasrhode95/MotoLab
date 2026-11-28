@@ -1,0 +1,339 @@
+"""Build a MotoLab route from a start and a destination on the map.
+
+Providers fill in what the route model needs, and nothing downstream knows
+where the data came from:
+
+- OSRM (OpenStreetMap routing) gives the road path and a typical speed for
+  every road segment.
+- Open-Meteo gives terrain elevation (Copernicus DEM) and the weather
+  forecast: temperature, surface pressure and wind.
+
+The result is ordinary route JSON plus the raw provider responses, which
+the caller stores locally for provenance and reuse.
+"""
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from math import atan2, cos, degrees, radians, sin
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+import numpy as np
+
+from .domain import Route
+
+OSRM_URL = "https://router.project-osrm.org/route/v1/driving/"
+ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
+FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
+USER_AGENT = "MotoLab route import"
+EARTH_RADIUS_M = 6_371_000.0
+ELEVATION_BATCH = 100  # Open-Meteo accepts up to 100 points per elevation call.
+WEATHER_SPACING_M = 3000.0
+SPEED_SPACING_M = 400.0  # Shortest stretch with its own speed band.
+MAX_GRADE = (
+    0.15  # Terrain models spike at bridges and tunnels; roads rarely exceed this.
+)
+# Wind forecasts are 10 m above ground; a rider is about 1 m up. A logarithmic
+# profile over open terrain gives roughly 0.6 of the 10 m speed at that height.
+WIND_HEIGHT_FACTOR = 0.6
+ATTRIBUTION = (
+    "Route © OpenStreetMap contributors via OSRM. Elevation and weather: "
+    "Open-Meteo (CC BY 4.0)."
+)
+
+
+class ImportFailed(ValueError):
+    """A provider could not supply the route data."""
+
+
+def fetch_json(url, params):
+    """GET a JSON document, raising ImportFailed with the provider's reason."""
+    request = Request(f"{url}?{urlencode(params)}", headers={"User-Agent": USER_AGENT})
+    try:
+        with urlopen(request, timeout=30) as response:
+            return json.load(response)
+    except HTTPError as error:
+        try:
+            reason = json.load(error).get("reason") or error.reason
+        except (ValueError, AttributeError):
+            reason = error.reason
+        raise ImportFailed(
+            f"{url.split('/')[2]} refused the request: {reason}"
+        ) from error
+    except (URLError, TimeoutError) as error:
+        raise ImportFailed(
+            f"{url.split('/')[2]} could not be reached: {error}"
+        ) from error
+
+
+@dataclass(frozen=True)
+class Place:
+    latitude: float
+    longitude: float
+
+
+def haversine(lat1, lon1, lat2, lon2):
+    """Great-circle distance in metres; arrays broadcast."""
+    phi1, phi2 = np.radians(lat1), np.radians(lat2)
+    a = (
+        np.sin((phi2 - phi1) / 2) ** 2
+        + np.cos(phi1) * np.cos(phi2) * np.sin(np.radians(lon2 - lon1) / 2) ** 2
+    )
+    return 2 * EARTH_RADIUS_M * np.arcsin(np.sqrt(a))
+
+
+def bearing(lat1, lon1, lat2, lon2):
+    """Initial compass bearing in degrees from the first point to the second."""
+    phi1, phi2 = radians(lat1), radians(lat2)
+    delta = radians(lon2 - lon1)
+    x = sin(delta) * cos(phi2)
+    y = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(delta)
+    return degrees(atan2(x, y)) % 360
+
+
+def resample(coordinates, spacing):
+    """Points every ``spacing`` metres along a path of (lat, lon) pairs.
+
+    Returns distances along the path, latitudes and longitudes. The last
+    point is the path's end.
+    """
+    path = np.asarray(coordinates, dtype=float)
+    steps = haversine(path[:-1, 0], path[:-1, 1], path[1:, 0], path[1:, 1])
+    along = np.r_[0.0, np.cumsum(steps)]
+    total = along[-1]
+    count = max(2, int(np.ceil(total / spacing)) + 1)
+    distances = np.r_[np.arange(count - 1) * total / (count - 1), total]
+    return (
+        distances,
+        np.interp(distances, along, path[:, 0]),
+        np.interp(distances, along, path[:, 1]),
+    )
+
+
+def headings(latitudes, longitudes):
+    """Travel bearing at each sample, from its neighbours."""
+    result = []
+    for i in range(len(latitudes)):
+        a, b = max(0, i - 1), min(len(latitudes) - 1, i + 1)
+        result.append(bearing(latitudes[a], longitudes[a], latitudes[b], longitudes[b]))
+    return np.array(result)
+
+
+def smooth_elevation(distances, elevations, window_m=200.0):
+    """Remove terrain-model noise, then cap the grade at ``MAX_GRADE``.
+
+    A centred moving average over ``window_m`` removes spikes. Grades above
+    the cap, typical of bridges and cuttings in terrain data, are limited by
+    walking forward and backward from the lowest point.
+    """
+    spacing = float(np.median(np.diff(distances))) if len(distances) > 1 else 1.0
+    width = max(1, int(round(window_m / spacing)))
+    if width > 1 and len(elevations) > width:
+        kernel = np.ones(width) / width
+        padded = np.pad(elevations, width // 2, mode="edge")
+        elevations = np.convolve(padded, kernel, mode="valid")[: len(distances)]
+    heights = np.array(elevations, dtype=float)
+    steps = np.diff(distances)
+    for _ in range(3):
+        for i in range(1, len(heights)):
+            limit = MAX_GRADE * steps[i - 1]
+            heights[i] = np.clip(
+                heights[i], heights[i - 1] - limit, heights[i - 1] + limit
+            )
+        for i in range(len(heights) - 2, -1, -1):
+            limit = MAX_GRADE * steps[i]
+            heights[i] = np.clip(
+                heights[i], heights[i + 1] - limit, heights[i + 1] + limit
+            )
+    return heights
+
+
+def headwind(speed, direction_from, travel_bearing):
+    """Longitudinal wind at rider height, positive against the rider.
+
+    Meteorological direction is where the wind comes from, so wind from the
+    direction of travel opposes the motorcycle.
+    """
+    angle = np.radians(np.asarray(direction_from) - np.asarray(travel_bearing))
+    return WIND_HEIGHT_FACTOR * np.asarray(speed) * np.cos(angle)
+
+
+def speed_bands(distances, speeds):
+    """Piecewise-constant (start distance, average speed) from segment speeds.
+
+    The OpenStreetMap routing speed stands in for the average traffic speed.
+    It is averaged over stretches of ``SPEED_SPACING_M``, rounded to 5 km/h,
+    and merged where neighbours agree.
+    """
+    bands, start = [], 0.0
+    total = distances[-1]
+    while start < total - 1e-6:
+        end = min(total, start + SPEED_SPACING_M)
+        if total - end < SPEED_SPACING_M / 2:
+            end = total
+        inside = (distances[:-1] < end) & (distances[1:] > start)
+        lengths = np.minimum(distances[1:], end) - np.maximum(distances[:-1], start)
+        weights = np.where(inside, np.maximum(lengths, 0), 0)
+        mean = float(np.average(speeds, weights=weights)) if weights.sum() else 0.0
+        rounded = max(10.0, round(mean * 3.6 / 5) * 5) / 3.6
+        if not bands or abs(bands[-1][1] - rounded) > 1e-9:
+            bands.append((start, rounded))
+        start = end
+    return bands
+
+
+def osrm_route(start, end, fetch):
+    coordinates = f"{start.longitude},{start.latitude};{end.longitude},{end.latitude}"
+    response = fetch(
+        OSRM_URL + coordinates,
+        {
+            "overview": "full",
+            "geometries": "geojson",
+            "annotations": "distance,duration,speed",
+        },
+    )
+    if response.get("code") != "Ok" or not response.get("routes"):
+        raise ImportFailed(
+            f"OSRM found no route: {response.get('message', response.get('code'))}"
+        )
+    return response
+
+
+def import_route(
+    start, end, *, departure=None, name=None, spacing_m=50.0, fetch=fetch_json
+):
+    """Build route JSON and the raw provider responses for a trip.
+
+    ``departure`` is a timezone-aware datetime that selects the forecast hour
+    along the route; weather is skipped when it is None.
+    """
+    raw = {
+        "providers": ATTRIBUTION,
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+    }
+    osrm = osrm_route(start, end, fetch)
+    raw["osrm"] = osrm
+    best = osrm["routes"][0]
+    path = [(lat, lon) for lon, lat in best["geometry"]["coordinates"]]
+    annotation = best["legs"][0]["annotation"]
+    segment_ends = np.r_[0.0, np.cumsum(annotation["distance"])]
+    segment_speeds = np.asarray(annotation["speed"], dtype=float)
+    segment_times = np.r_[0.0, np.cumsum(annotation["duration"])]
+
+    distances, latitudes, longitudes = resample(path, spacing_m)
+    # Rescale to the router's own distance so speeds and times line up.
+    distances = distances * segment_ends[-1] / distances[-1]
+    total = float(distances[-1])
+    if total > 250_000:
+        raise ImportFailed("Routes longer than 250 km are not supported yet.")
+
+    elevation = []
+    for first in range(0, len(latitudes), ELEVATION_BATCH):
+        chunk = slice(first, first + ELEVATION_BATCH)
+        reply = fetch(
+            ELEVATION_URL,
+            {
+                "latitude": ",".join(f"{x:.6f}" for x in latitudes[chunk]),
+                "longitude": ",".join(f"{x:.6f}" for x in longitudes[chunk]),
+            },
+        )
+        if reply.get("error"):
+            raise ImportFailed(f"Open-Meteo elevation: {reply.get('reason')}")
+        elevation += reply["elevation"]
+    raw["elevation"] = elevation
+    heights = smooth_elevation(distances, np.asarray(elevation, dtype=float))
+
+    fields = {float(d): {} for d in distances}
+    for d, h in zip(distances, heights, strict=True):
+        fields[float(d)]["elevation_m"] = round(float(h), 2)
+
+    bands = speed_bands(segment_ends, segment_speeds)
+    for begin, average in bands:
+        key = float(distances[np.argmin(abs(distances - begin))])
+        fields[key].update(
+            min_speed_mps=round(0.5 * average, 4),
+            reference_speed_mps=round(average, 4),
+            max_speed_mps=round(1.25 * average, 4),
+        )
+
+    if departure is not None:
+        weather_points = np.unique(np.r_[np.arange(0, total, WEATHER_SPACING_M), total])
+        idx = [int(np.argmin(abs(distances - d))) for d in weather_points]
+        travel = headings(latitudes, longitudes)
+        days = max(1, (departure.date() - datetime.now(timezone.utc).date()).days + 2)
+        forecast = fetch(
+            FORECAST_URL,
+            {
+                "latitude": ",".join(f"{latitudes[i]:.5f}" for i in idx),
+                "longitude": ",".join(f"{longitudes[i]:.5f}" for i in idx),
+                "hourly": "temperature_2m,surface_pressure,wind_speed_10m,wind_direction_10m",
+                "wind_speed_unit": "ms",
+                "timezone": "UTC",
+                "forecast_days": min(16, days),
+            },
+        )
+        forecasts = forecast if isinstance(forecast, list) else [forecast]
+        if any(item.get("error") for item in forecasts):
+            raise ImportFailed(f"Open-Meteo forecast: {forecasts[0].get('reason')}")
+        raw["weather"] = forecast
+        for i, item in zip(idx, forecasts, strict=True):
+            # Hour at which the motorcycle reaches this point, from routing times.
+            eta = departure + timedelta(
+                seconds=float(np.interp(distances[i], segment_ends, segment_times))
+            )
+            hours = [
+                datetime.fromisoformat(t).replace(tzinfo=timezone.utc)
+                for t in item["hourly"]["time"]
+            ]
+            offsets = np.array([(h - eta).total_seconds() for h in hours])
+            if offsets.min() > 3600 or offsets.max() < -3600:
+                raise ImportFailed("The departure time is outside the forecast range.")
+            hour = int(np.argmin(abs(offsets)))
+            values = item["hourly"]
+            fields[float(distances[i])].update(
+                temperature_k=round(values["temperature_2m"][hour] + 273.15, 2),
+                pressure_pa=round(values["surface_pressure"][hour] * 100, 1),
+                headwind_mps=round(
+                    float(
+                        headwind(
+                            values["wind_speed_10m"][hour],
+                            values["wind_direction_10m"][hour],
+                            travel[i],
+                        )
+                    ),
+                    2,
+                ),
+            )
+
+    points = [
+        {"distance_m": round(distance, 2), **values}
+        for distance, values in sorted(fields.items())
+        if values
+    ]
+    first, last = points[0], points[-1]
+    first["distance_m"], last["distance_m"] = 0.0, round(total, 2)
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "name": name
+            or f"Route {start.latitude:.4f},{start.longitude:.4f} → "
+            f"{end.latitude:.4f},{end.longitude:.4f}",
+            "length_m": round(total, 2),
+            "source": ATTRIBUTION,
+            "track": [
+                [round(d, 1), round(float(a), 6), round(float(b), 6)]
+                for d, a, b in zip(distances, latitudes, longitudes, strict=True)
+            ],
+            "defaults": {},
+            "points": points,
+        }
+    )
+    raw["request"] = {
+        "start": [start.latitude, start.longitude],
+        "end": [end.latitude, end.longitude],
+        "departure": departure.isoformat() if departure else None,
+        "spacing_m": spacing_m,
+    }
+    return route, raw

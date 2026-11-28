@@ -3,6 +3,7 @@ import type { CSSProperties, FormEvent, PointerEvent } from "react";
 import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Series } from "./chart";
 import { Field as InputField, Numeric } from "./inputs";
+import { MapImport } from "./mapimport";
 import { api, bounds, downloadRoute, number } from "./model";
 import type { Conditions, Draft, Field, Point, Profile, Route } from "./model";
 
@@ -115,6 +116,7 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
   const [selection, select] = useState<Selection | null>(null);
   const [preview, setPreview] = useState<{ group: Group; original: number; distance: number } | null>(null);
   const [error, setError] = useState("");
+  const [mapOpen, setMapOpen] = useState(false);
   const gesture = useRef<Gesture | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const pointForm = useRef<HTMLFormElement>(null);
@@ -320,12 +322,19 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
         {profiles.flatMap(p => "vehicle" in p ? <option key={p.id} value={p.id}>{p.vehicle.name}</option> : [])}
       </select></InputField>
       <div className="actions">
+        {!readonly && <button onClick={() => setMapOpen(true)}>Route from map</button>}
         {!readonly && <button onClick={() => fileInput.current?.click()}>Import JSON</button>}
         <button onClick={() => downloadRoute(route)}>Download route</button>
         <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={e => {
           const file = e.target.files?.[0]; e.target.value = ""; if (file) importRoute(file);
         }} />
       </div>
+      {route.source && <small className="route-source">{route.source}</small>}
+      <MapImport open={mapOpen} track={route.track ?? undefined} close={() => setMapOpen(false)} imported={next => {
+        if (window.confirm("Replace the current draft route with the route from the map? Saved runs keep their original route.")) {
+          change({ ...draft, route: next }); select(null); setError("");
+        }
+      }} />
       {!readonly && settings.use_route_targets && <button onClick={toggleSpeed}>{speedPresent ? "Remove speed profile" : "Add speed profile"}</button>}
       {!readonly && !pressurePresent && <button onClick={() => applyRoute({ ...route, defaults: { ...route.defaults, pressure_pa: 101325 } })}>
         Add pressure override
