@@ -25,7 +25,7 @@ full editor. Verify the physics and optimization separately.
 | 1 | **DOM-01/02/03, SIM-00**. Define vehicle YAML, route JSON, and run inputs. Create one Haojue profile, a flat 1 km fixture, and a multi-segment hilly fixture. | Both routes load locally. Vehicle values distinguish manufacturer data from estimates. The same route supports runs with the speed profile and time goal on or off. |
 | 2 | **PHY-01, ENG-01/02**. Implement signed road loads, gearing, and a first warm-engine torque and fuel-flow model. Research in parallel with RES-01 and RES-02. | Tests cover units, hill and wind signs, gearing, power and torque anchors, idle, and closed throttle. Fuel-map uncertainty and assumptions are recorded. |
 | 3 | **SIM-01/02/03**. Model launch, shifts and road loads as spatial transitions. Check flat, hilly, downhill and stopped-finish routes. | Results include speed, gear, RPM, fuel and travel time. Energy and continuity checks pass. Infeasible runs report a reason. |
-| 4 | **SIM-04**. Expose local commands to run a scenario and read its result. | A self-contained result can be read after restart. |
+| 4 | **SIM-04**. Run scenarios and load their saved results through the local application. | A self-contained result can be read after restart. |
 | 5 | **OPT-01/02/04, RES-03**. Formulate the route-wide model and solve it through an adapter. | All objectives return a solver-selected plan with feasibility and proof status. Compare fuel, time, and speed diagnostics across the global on/off modes. |
 | 6 | **UI-01/02/03/04/05/07, OPT-06**. Connect the project and Static workflow to the same runner and saved result. | A project opens on Results. A user can start a run from its draft, reopen the run and its exact inputs after restart, and reuse those inputs in a draft. Validate the optional targets before adding the importer or broader analyses. |
 
@@ -141,12 +141,12 @@ These fixed-route checkpoints run offline with SciPy and OR-Tools' bundled SCIP.
   render persisted results and charts. Reopen a saved run after restart without recomputing.
   Report infeasible, failed and interrupted runs. Require a simple reliable
   progress measure before adding percentages.
-- [x] **UI-05** Add Simulation (advanced) with a bounded step slider and
-  numeric input, engine point placement, initial state, objective settings,
+- [x] **UI-05** Add Simulation (advanced) with adaptive step bounds and budget,
+  optional launch limits, initial state, objective settings,
   and three separate speed-penalty weights. Add one run-wide switch for the
   route speed profile and time goal. Allow a blank time goal when on, preserve
   inputs when off, and omit inactive objectives and diagnostics. Verify edits
-  remain at authored precision until the engine normalizes them.
+  remain at authored precision throughout the run.
 - [ ] **UI-06** Add Vehicle editor previews for full-throttle torque and
   derived power after the initial fixed-route release. Use the real estimator
   to render both curves, mark sampled and inferred data, and let users enter

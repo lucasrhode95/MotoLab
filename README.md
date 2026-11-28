@@ -62,7 +62,11 @@ average and endpoint speeds, set a hard time limit and choose **Match starting
 speed** as the finish in Simulation (advanced). SciPy solves the route path model,
 OR-Tools supplies SCIP when trip-wide constraints require a mixed-integer
 solve, and GLOP refines speeds continuously on long routes. An optimal
-result is optimal on the modeled grid. The model notes cover the
+result is optimal on the modeled grid. The adaptive mesh resolves standing
+starts with short intervals and preserves authored route points. The solver
+chooses the launch RPM within rear grip, front-load, engine and clutch limits.
+Use **Simulation (advanced)** to set the distance range and interval budget,
+or enable optional launch comfort limits. The model notes cover the
 assumptions, operating limits, and fixture benchmarks.
 
 - [Architecture](docs/architecture.md)

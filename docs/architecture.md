@@ -415,13 +415,18 @@ A fixed-route run evaluates the authored conditions and vehicle constraints.
 The backend resolves the input snapshot, submits it to the route model, and
 writes the selected plan and diagnostics to the result file.
 
-Keep authored positions in the route file. The route processor aligns interior
-positions to the nearest, previous, or next grid station according to the run
-setting. Both endpoints remain exact. Nearest ties go toward the next station.
-Distinct chart fields can share a station. Conflicting values for the same field
-require the user to adjust the route or resolution. The solver grid preserves
-effective breakpoints and may use a coarser spacing between them to control
-workload. The result records that spacing.
+The solver mesh preserves every authored route point. Between points it uses
+expected route speed and a time scale chosen to fit an interval budget.
+Acceleration and braking envelopes refine starts and stops. Shorter spacings
+also cover grade and speed-band changes. If graph size requires a retry, the
+solver first lowers the interval budget, then coarsens the speed lattice if
+needed. The result records the applied budget, interval count and speed spacing.
+
+The standing-start state carries a candidate slip RPM through clutch lock.
+The graph includes crank spin-up, fuel at the slip and locked operating
+points, clutch heat, and the rear traction and front-load constraints.
+Timed open-clutch gear selection can span several spatial intervals.
+The result saves separate phase samples for the speed, RPM and clutch charts.
 
 ## Optimization
 
@@ -491,7 +496,7 @@ on narrow screens and keep chart rows tall enough to read and edit.
 | --- | --- |
 | Vehicle profiles | Select the bundled Haojue or create, copy, and edit a local profile. Use **Save changes** to write the custom profile. Group fields by part with a schematic that highlights the group being edited. Show derived values, estimates, and sources. |
 | Static route | Select the motorcycle. Set total distance and an optional Economy time goal. Edit the route charts and import or download route JSON. |
-| Simulation (advanced) | Set the distance step, engine point placement, starting state and scenario assumptions. Enable route speed targets and the optional travel-time goal for the whole run. Configure the objective and speed-penalty weights. |
+| Simulation (advanced) | Set the adaptive step range, interval budget, starting state and optional rider limits. Enable route speed targets and the optional travel-time goal for the whole run. Configure the objective and speed-penalty weights. |
 | Results | Show the selected run's status, speed, gear and shifts, available commands, fuel and travel time, time-goal outcome, speed-penalty diagnostics, and feasibility. Download the route associated with that run. |
 
 ### Static route editor
@@ -513,16 +518,16 @@ on narrow screens and keep chart rows tall enough to read and edit.
   and discards unapplied changes.
 - Hold and drag an existing point to move it. Clamp movement to the route
   and keep endpoint points anchored. Left and right arrow keys nudge the
-  selected point by the configured distance step. Keep authored positions
+  selected point by the configured minimum distance step. Keep authored positions
   at their entered precision. Provide an explicit add or edit action for
   touch and keyboard users.
 - When the total distance changes, redraw the shared axis. Keep interior
   samples at their entered distances and move the terminal endpoint with
   the total length. If shortening would discard custom samples, preserve
   the draft and ask the user to resolve the conflict.
-- In Simulation (advanced), link the distance slider and numeric field. Validate range
-  and workload before submission. Persist the applied step, placement
-  setting, and effective route with the saved run. Configure the objective
+- In Simulation (advanced), validate the distance range and interval budget.
+  Persist the requested settings, applied mesh and exact route with the
+  saved run. Configure the objective
   here, where the optimization settings are grouped. Offer field help
   for the simulation, route, and vehicle parameters.
 - Accept the same versioned JSON that either screen downloads. Validate an
