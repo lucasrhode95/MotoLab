@@ -351,7 +351,7 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
       if (readonly || !selection || selection.original === null || !["ArrowLeft", "ArrowRight"].includes(event.key) ||
           (event.target as HTMLElement).matches("input,select,textarea")) return;
       event.preventDefault();
-      movePoint(selection.group, selection.original, bounds(selection.original + (event.key === "ArrowRight" ? 1 : -1) * settings.step_m, 0, route.length_m), selection.anchor);
+      movePoint(selection.group, selection.original, bounds(selection.original + (event.key === "ArrowRight" ? 1 : -1) * settings.step_min_m, 0, route.length_m), selection.anchor);
     }}>
       <div className="chart-toolbar"><div><h2>Route profile</h2>{!readonly && <small>Click to add or edit. Drag to move. Use ← and → to nudge a selected point.</small>}</div>
         {!readonly && <button ref={addButton} onClick={event => {
@@ -393,7 +393,7 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
         className={`point-editor panel${adding ? " add-point" : ""}`} onSubmit={savePoint} style={panelStyle}>
         <div className="heading"><h3 id="point-editor-title">{adding ? "Add point" : "Edit point"}</h3>
           <button type="button" className="icon-button" aria-label="Close point editor" onClick={closePoint}>×</button></div>
-        <Numeric label="Distance (m)" help="Distance along the road where the measurement applies. The simulator snaps authored points to its spatial grid when it runs."
+        <Numeric label="Distance (m)" help="Distance along the road where the measurement applies. The solver keeps this distance exactly."
           value={selection.distance} min={0} max={route.length_m}
           disabled={selection.original === 0 || selection.original === route.length_m}
           change={distance => { if (distance !== null) select({ ...selection, distance }); }} />

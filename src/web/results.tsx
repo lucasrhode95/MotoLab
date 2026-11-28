@@ -132,8 +132,9 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     return rows;
   };
   const fit = (series: Series[], fallback: number[]) => zoom.zoomed ? fitTicks(series, zoom.view, fallback) : fallback;
-  const speedSeries = [data("v", "Speed", 0, s => s.speed_mps * 3.6)];
   const rpmTrace = result.rpm_trace ?? [];
+  const speedSeries: Series[] = [{ key: "v", label: "Speed", color: chartColors[0],
+    values: rpmTrace.map(sample => [x(sample), sample.speed_mps * 3.6]) }];
   const rpmSeries: Series[] = [{ key: "rpm", label: "RPM", color: chartColors[2],
     values: rpmTrace.map(sample => [x(sample), sample.rpm]) }];
   const fuelSeries = [data("fuel", "Accumulated fuel", 3, s => s.fuel_kg / density * 1000)];
@@ -155,7 +156,7 @@ export function Results({ project, run, result, edit }: { project: Project; run?
       <div><span className="section-label">Run {run.number} · {objectiveLabel[run.objective]}</span><h2>Riding plan</h2></div>
       <span className="status completed">Completed</span>
       {result.solver && <details><summary>{result.solver.status === "optimal" ? "Optimal on solver grid" : "Feasible solver plan"}</summary>
-        <p>{result.solver.name}{result.solver.control_step_m === undefined ? "" : ` · ${number(result.solver.control_step_m)} m control grid`}</p>
+        <p>{result.solver.name}{result.solver.control_intervals === undefined ? "" : ` · ${number(result.solver.control_intervals, 0)} control intervals`}</p>
         {result.solver.status === "feasible" && result.solver.objective !== undefined && result.solver.best_bound !== undefined && <p>
           Score {number(result.solver.objective, 4)} · Lower bound {number(result.solver.best_bound, 4)}
         </p>}
@@ -172,6 +173,7 @@ export function Results({ project, run, result, edit }: { project: Project; run?
         {summary.declutched_time_s !== undefined && <div><dt>Declutched (gliding)</dt><dd>{number(100 * summary.declutched_time_s / summary.travel_time_s)}% of time</dd></div>}
         {summary.clutch_engagements !== undefined && <div><dt>Clutch cycles</dt><dd>{summary.clutch_engagements} ({number(summary.clutch_engagements / summary.travel_time_s * 60)}/min)</dd></div>}
         <div><dt>Clutch slip time</dt><dd>{number(summary.clutch_slip_s, 2)} s</dd></div>
+        {summary.launch_rpm !== null && <div><dt>Launch RPM</dt><dd>{number(summary.launch_rpm, 0)} RPM</dd></div>}
         <div><dt>Clutch slip energy</dt><dd>{number(summary.clutch_slip_j / 1000, 2)} kJ</dd></div>
         {summary.acceleration_to_50_kph_s !== null && <div><dt>First 50 km/h</dt><dd>{number(summary.acceleration_to_50_kph_s)} s</dd></div>}
       </dl>

@@ -30,7 +30,12 @@ const parameterHelp = {
   primary_ratio: "Reduction from the crankshaft to the gearbox input. A higher ratio reduces shaft speed and multiplies torque.",
   final_ratio: "Reduction from the gearbox output to the rear wheel. For a chain drive, divide the rear sprocket's tooth count by the front sprocket's.",
   efficiency: "Fraction of mechanical power delivered through the drivetrain under acceleration. For example, 0.91 means 91% reaches the wheel.",
-  shift_time_s: "Time the clutch is disengaged during a gear change in the model.",
+  shift_time_s: "Time spent changing gears from the coupled state before clutch synchronization.",
+  click_time_s: "Time for one adjacent gear-selection click with the clutch already open.",
+  clutch_capacity_nm: "Maximum torque the clutch can transfer, on the crankshaft side.",
+  rear_share: "Fraction of the static weight on the rear wheel with the rider seated.",
+  cg_height_m: "Height of the motorcycle and rider's combined center of gravity above the road.",
+  wheelbase_m: "Distance between the front and rear tire contact patches.",
   reference_mass_kg: "Motorcycle mass from a specification or measurement. Choose the matching mass basis and account for any included fuel.",
   tank_l: "Maximum volume of fuel the tank can hold.",
   reference_fuel_l: "Volume of fuel already included in the reference mass. MotoLab subtracts it before adding the starting fuel for the run.",
@@ -50,9 +55,9 @@ const blank: Vehicle = {
   engine: { displacement_cc: 150, idle_rpm: 1500, redline_rpm: 9500, peak_power: null, peak_torque: null, samples: [],
     fuel_system: carburetor, indicated_efficiency: 0.32, closed_pumping_mep_bar: 0.8, crank_inertia_kg_m2: 0.006, accessory_power_w: 100,
     friction: { constant_bar: 0.6, per_krpm_bar: 0.1, per_krpm2_bar: 0.012 } },
-  drivetrain: { primary_ratio: 3.3, final_ratio: 3, gears: [3, 1.9, 1.45, 1.17, 0.96], efficiency: 0.91, shift_time_s: 0.35 },
+  drivetrain: { primary_ratio: 3.3, final_ratio: 3, gears: [3, 1.9, 1.45, 1.17, 0.96], efficiency: 0.91, shift_time_s: 0.35, click_time_s: 0.25, clutch_capacity_nm: 16 },
   chassis: { reference_mass_kg: 125, mass_basis: "running_order", reference_fuel_l: 0, operating_fluids_kg: 0,
-    tank_l: 9, wheel_inertia_kg_m2: 0.7, wheel_radius_m: 0.28, drag_area_m2: 0.65, rolling_coefficient: 0.015, grip_coefficient: 0.75, brake_limit_mps2: 6 },
+    tank_l: 9, wheel_inertia_kg_m2: 0.7, wheel_radius_m: 0.28, rear_share: 0.55, cg_height_m: 0.59, wheelbase_m: 1.285, drag_area_m2: 0.65, rolling_coefficient: 0.015, grip_coefficient: 0.75, brake_limit_mps2: 6 },
   fuel: { name: "Reference gasoline blend (assumed)", density_kg_l: 0.755, lower_heating_value_mj_kg: 38.4 }, provenance: {},
 };
 
@@ -197,6 +202,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
           <div className="form-grid">{([
             ["primary_ratio", "Primary reduction", 0.1, 20], ["final_ratio", "Final drive ratio", 0.1, 20],
             ["efficiency", "Drive efficiency", 0.5, 1], ["shift_time_s", "Shift time (s)", 0.1, 2],
+            ["click_time_s", "Open-clutch gear click (s)", 0.05, 2], ["clutch_capacity_nm", "Clutch capacity (Nm)", 0.1, 500],
           ] as const).map(([key, label, min, max]) => <Numeric key={key} label={label} help={parameterHelp[key]} value={vehicle.drivetrain[key]} min={min} max={max} disabled={readOnly}
             change={value => { if (value !== null) patch("drivetrain", { [key]: value }); }} />)}</div>
         </>}
@@ -209,7 +215,8 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
             ["reference_mass_kg", "Reference mass (kg)", 20, 1000], ["tank_l", "Tank capacity (L)", 0.001, 80],
             ["wheel_inertia_kg_m2", "Wheel inertia, both wheels (kg·m²)", 0, 10],
             ["reference_fuel_l", "Fuel included in reference mass (L)", 0, 80], ["operating_fluids_kg", "Operating fluids (kg)", 0, 20],
-            ["wheel_radius_m", "Effective wheel radius (m)", 0.12, 0.6], ["drag_area_m2", "Drag area (m²)", 0.1, 2],
+            ["rear_share", "Rear weight share", 0.1, 0.9], ["cg_height_m", "Center of gravity height (m)", 0.1, 2.5],
+            ["wheelbase_m", "Wheelbase (m)", 0.5, 3], ["wheel_radius_m", "Effective wheel radius (m)", 0.12, 0.6], ["drag_area_m2", "Drag area (m²)", 0.1, 2],
             ["rolling_coefficient", "Rolling resistance coefficient", 0.003, 0.2], ["grip_coefficient", "Grip coefficient", 0.1, 1.5],
             ["brake_limit_mps2", "Maximum braking (m/s²)", 0.001, 15],
           ] as const).map(([key, label, min, max]) => {

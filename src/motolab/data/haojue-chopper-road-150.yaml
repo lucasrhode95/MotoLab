@@ -24,6 +24,8 @@ drivetrain:
   gears: [3.083, 1.941, 1.450, 1.173, 0.960]
   efficiency: 0.91
   shift_time_s: 0.35
+  click_time_s: 0.25
+  clutch_capacity_nm: 16
 chassis:
   reference_mass_kg: 128
   mass_basis: running_order
@@ -31,6 +33,9 @@ chassis:
   tank_l: 9
   wheel_inertia_kg_m2: 0.7
   wheel_radius_m: 0.283
+  wheelbase_m: 1.285
+  rear_share: 0.55
+  cg_height_m: 0.59
   drag_area_m2: 0.65
   rolling_coefficient: 0.015
   grip_coefficient: 0.75
@@ -40,6 +45,13 @@ fuel:
   density_kg_l: 0.755
   lower_heating_value_mj_kg: 38.4
 provenance:
+  wheelbase:
+    kind: manufacturer
+    reference: https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAJOUE-CHOPPER-ROAD-150.pdf
+    note: Wheelbase of 1,285 mm from the owner's manual.
+  launch_geometry:
+    kind: estimated
+    note: Rear weight share and CG height refer to the motorcycle with a seated rider. Clutch capacity is referred to the crankshaft and is roughly 1.4 times peak torque. Gear click duration is an estimate. These values have not been measured on this bike.
   drivetrain_ratios:
     kind: manufacturer
     reference: https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf

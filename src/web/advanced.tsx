@@ -21,21 +21,22 @@ export function Advanced({ settings, readonly, update }: {
     <div className="cards">
       <section className="panel controls">
         <h3>Spatial grid</h3>
-        <label>Distance step (m)<input aria-label="Distance step slider in meters" type="range" min="5" max="250" step="1" value={settings.step_m} disabled={readonly}
-          onChange={e => set("step_m", Number(e.target.value))} /></label>
-        <Numeric label="Distance step (m)" help="Spacing between points on the simulation grid. Smaller steps preserve more route detail and increase the number of grid points."
-          min={5} max={250} step={1} value={settings.step_m} disabled={readonly}
-          change={v => { if (v !== null) set("step_m", v); }} />
-        <Field label="Engine point placement" help="Decides whether an authored point moves to the nearest, previous, or next simulation grid point. The route editor keeps its original distance."><select value={settings.placement} disabled={readonly} onChange={e => set("placement", e.target.value as Settings["placement"])}>
-          <option value="nearest">Nearest step</option><option value="previous">Previous step</option><option value="next">Next step</option>
-        </select></Field>
+        <Numeric label="Minimum distance step (m)" help="Smallest regular control interval. Launch and stop areas use shorter intervals."
+          min={0.5} max={Math.min(50, settings.step_max_m)} step={0.5} value={settings.step_min_m} disabled={readonly}
+          change={v => { if (v !== null) set("step_min_m", v); }} />
+        <Numeric label="Maximum distance step (m)" help="Largest control interval. Route points and important grade or speed changes can require closer spacing."
+          min={Math.max(2, settings.step_min_m)} max={250} step={0.5} value={settings.step_max_m} disabled={readonly}
+          change={v => { if (v !== null) set("step_max_m", v); }} />
+        <Numeric label="Interval budget" help="Target maximum number of control intervals. Leave blank to estimate the budget from route length and solver workload. Exact route points and launch detail can require more."
+          min={20} max={20000} step={1} value={settings.interval_budget} dismiss disabled={readonly}
+          change={v => set("interval_budget", v)} />
         <Numeric label="Speed step (km/h)" help="Spacing of the optimizer's speed grid. Finer steps resolve pulse-and-glide cycles more accurately and increase the problem size about fourfold per halving. 1.8 km/h (0.5 m/s) is within about 1% of finer grids on the bundled cases."
           min={0.36} max={18} value={Math.round(settings.speed_step_mps * 3.6 * 100) / 100} disabled={readonly}
           change={v => { if (v !== null) set("speed_step_mps", v / 3.6); }} />
         <Field label="Continuous speeds" help="After the grid search picks gears and clutch, a linear program can set exact continuous speeds for that sequence. Automatic runs it when a long route needs a coarser speed grid, where it typically recovers 2–3%; on short routes it adds little."><select value={settings.continuous_speeds} disabled={readonly} onChange={e => set("continuous_speeds", e.target.value as Settings["continuous_speeds"])}>
           <option value="auto">Automatic (long routes)</option><option value="on">Always</option><option value="off">Off</option>
         </select></Field>
-        <small>Interior points snap during simulation. The editor keeps their exact distances. Maximum 20,000 spatial intervals.</small>
+        <small>Route points keep their exact distances. The reported interval count includes required breakpoints.</small>
       </section>
       <section className="panel controls">
         <h3>Initial and finish state</h3>
@@ -48,6 +49,12 @@ export function Advanced({ settings, readonly, update }: {
         <Numeric label="Maximum travel time (s)" help="A hard limit on travel time. With Economy, it fixes the average speed, so riding strategies can be compared fairly. Combine it with Finish at starting speed so no plan gains from shedding kinetic energy."
           value={settings.max_time_s} min={1} max={86400} dismiss disabled={readonly}
           change={v => set("max_time_s", v)} />
+        <Numeric label="Minimum launch clutch release time (s)" help="Optional rider preference for the duration of launch slip. Leave blank to let the solver choose."
+          min={0.1} max={10} step={0.1} value={settings.launch_release_time_s} dismiss disabled={readonly}
+          change={v => set("launch_release_time_s", v)} />
+        <Numeric label="Comfortable launch acceleration (m/s²)" help="Optional acceleration limit during launch slip. Leave blank to use the vehicle limits."
+          min={0.1} max={20} step={0.1} value={settings.launch_max_accel_mps2} dismiss disabled={readonly}
+          change={v => set("launch_max_accel_mps2", v)} />
         <div className="form-grid">{numeric("payload_kg", "Rider and cargo (kg)", 0, 350)}{numeric("initial_fuel_l", "Starting fuel (L)", 0.001, 80)}</div>
       </section>
       <section className="panel controls">

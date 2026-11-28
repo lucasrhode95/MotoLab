@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 from dataclasses import dataclass
-from math import ceil, floor, pi
+from math import pi
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -110,6 +110,8 @@ class Drivetrain(Input):
     )
     efficiency: Annotated[float, Field(ge=0.5, le=1)] = 0.91
     shift_time_s: Annotated[float, Field(ge=0.1, le=2)] = 0.35
+    click_time_s: Annotated[float, Field(ge=0.05, le=2)] = 0.25
+    clutch_capacity_nm: Annotated[float, Field(gt=0, le=500)] = 16
 
     @model_validator(mode="after")
     def descending_gears(self):
@@ -126,6 +128,9 @@ class Chassis(Input):
     tank_l: Annotated[float, Field(gt=0, le=80)]
     wheel_inertia_kg_m2: Annotated[float, Field(ge=0, le=10)] = 0.7
     wheel_radius_m: Annotated[float, Field(ge=0.12, le=0.6)]
+    rear_share: Annotated[float, Field(ge=0.1, le=0.9)] = 0.55
+    cg_height_m: Annotated[float, Field(ge=0.1, le=2.5)] = 0.59
+    wheelbase_m: Annotated[float, Field(ge=0.5, le=3)] = 1.285
     drag_area_m2: Annotated[float, Field(ge=0.1, le=2)]
     rolling_coefficient: Annotated[float, Field(ge=0.003, le=0.2)]
     grip_coefficient: Annotated[float, Field(ge=0.1, le=1.5)] = 0.75
@@ -379,8 +384,11 @@ class RouteLookup:
 
 class Settings(Input):
     objective: Literal["economy", "performance", "balanced"] = "balanced"
-    step_m: Annotated[int, Field(ge=5, le=250)] = 25
-    placement: Literal["nearest", "previous", "next"] = "nearest"
+    step_min_m: Annotated[float, Field(ge=0.5, le=50, multiple_of=0.5)] = 1
+    step_max_m: Annotated[float, Field(ge=2, le=250, multiple_of=0.5)] = 100
+    interval_budget: Annotated[int, Field(ge=20, le=20000)] | None = None
+    launch_release_time_s: Annotated[float, Field(gt=0, le=10)] | None = None
+    launch_max_accel_mps2: Annotated[float, Field(gt=0, le=20)] | None = None
     start_speed_mps: Annotated[float, Field(ge=0, le=80)] = 0
     finish: Literal["rolling", "stop", "start_speed"] = "rolling"
     max_time_s: Annotated[float, Field(ge=1, le=86400)] | None = None
@@ -398,6 +406,14 @@ class Settings(Input):
     above_weight: Annotated[float, Field(ge=0, le=10000)] = 55
     reference_weight: Annotated[float, Field(ge=0, le=10000)] = 5
 
+    @model_validator(mode="after")
+    def ordered_steps(self):
+        if self.step_min_m > self.step_max_m:
+            raise ValueError(
+                "The minimum distance step must be at most the maximum step"
+            )
+        return self
+
     def active_time_goal(self, route: Route) -> float | None:
         return (
             route.time_goal_s
@@ -410,42 +426,3 @@ class Draft(Input):
     route: Route
     vehicle_id: str = "haojue-chopper-road-150"
     settings: Settings = Field(default_factory=Settings)
-
-
-def normalize_route(route: Route, settings: Settings) -> Route:
-    step = settings.step_m
-    if ceil(route.length_m / step) > 20000:
-        raise ValueError(
-            "Route exceeds 20,000 planning intervals. Increase the distance step or shorten the route."
-        )
-    points = {}
-    for point in route.points:
-        original = point.distance_m
-        if original in (0, route.length_m):
-            station = original
-        else:
-            previous = floor(original / step) * step
-            following = min(ceil(original / step) * step, route.length_m)
-            match settings.placement:
-                case "previous":
-                    station = previous
-                case "next":
-                    station = following
-                case _:
-                    station = (
-                        following
-                        if following - original <= original - previous
-                        else previous
-                    )
-        destination = points.setdefault(station, {"distance_m": station})
-        for field, value in point.model_dump(
-            exclude_none=True, exclude={"distance_m"}
-        ).items():
-            if field in destination and destination[field] != value:
-                raise ValueError(
-                    f"Conflicting {field} samples snap to {station:g} m. Adjust the points or distance step."
-                )
-            destination[field] = value
-    normalized = route.model_dump(exclude_none=True)
-    normalized["points"] = list(points.values())
-    return Route.model_validate(normalized)

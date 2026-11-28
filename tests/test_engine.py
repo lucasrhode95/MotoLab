@@ -11,13 +11,13 @@ from motolab.domain import (
     RouteLookup,
     Settings,
     Vehicle,
-    normalize_route,
 )
 from motolab.optimizer import SHIFT_COST_S, RouteModel, Tracking, solve
 from motolab.physics import (
     AIR_REFERENCE,
     EngineModel,
     G,
+    drive_limits,
     estimate_curve,
     road_loads,
     rpm_per_mps,
@@ -89,43 +89,25 @@ def test_invalid_routes(patch, message):
         Route.model_validate({**data, **patch})
 
 
-def test_route_normalization_and_collisions():
-    data = read_route("flat.json").model_dump(exclude_none=True)
+def test_adaptive_grid_preserves_route_points_and_resolves_launch(vehicle):
     route = Route.model_validate(
         {
-            **data,
+            **read_route("flat.json").model_dump(exclude_none=True),
             "length_m": 1013,
             "points": [
                 {"distance_m": 12.5, "elevation_m": 0.5},
                 {"distance_m": 30, "headwind_mps": 2},
                 {"distance_m": 1010, "temperature_k": 297},
-                {"distance_m": 1013, "headwind_mps": 1},
             ],
         }
     )
-    nearest = normalize_route(route, Settings(step_m=25))
-    assert [p.distance_m for p in nearest.points] == [25, 1013]
-    assert nearest.points[0].headwind_mps == 2
-    assert nearest.points[-1].temperature_k == 297
-    assert route.points[0].distance_m == 12.5
-    previous = normalize_route(route, Settings(step_m=25, placement="previous"))
-    assert [p.distance_m for p in previous.points] == [0, 25, 1000, 1013]
-    following = normalize_route(route, Settings(step_m=25, placement="next"))
-    assert [p.distance_m for p in following.points] == [25, 50, 1013]
-    conflict = Route.model_validate(
-        {
-            **data,
-            "points": [
-                {"distance_m": 12.5, "headwind_mps": 0},
-                {"distance_m": 30, "headwind_mps": 2},
-            ],
-        }
-    )
-    with pytest.raises(ValueError, match="Conflicting headwind_mps"):
-        normalize_route(conflict, Settings())
-    maximum = Route.model_validate({**data, "length_m": 250000})
-    with pytest.raises(ValueError, match="20,000"):
-        normalize_route(maximum, Settings(step_m=5))
+    model = RouteModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
+    assert set(model.route.knots) <= set(model.stations)
+    assert model.stations[1] == 1.0
+    assert max(b - a for a, b in zip(model.stations, model.stations[1:])) <= 100
+    assert any(b - a >= 18 for a, b in zip(model.stations, model.stations[1:]))
+    with pytest.raises(ValueError, match="minimum distance step"):
+        Settings(step_min_m=5, step_max_m=4)
 
 
 def test_engine_anchors_samples_and_bookkeeping(vehicle):
@@ -270,9 +252,61 @@ def test_clutch_engagement_energy(vehicle):
     )
 
 
+def test_launch_traction_wheelie_and_clutch_capacity(vehicle):
+    chassis = vehicle.chassis
+    mass = 207
+    normal = mass * G
+    traction, front = drive_limits(chassis, normal, 0, mass, 0)
+    assert traction == pytest.approx(
+        chassis.grip_coefficient * normal * chassis.rear_share
+    )
+    assert front == pytest.approx(normal * (1 - chassis.rear_share))
+    wheelie_accel = (
+        G * (1 - chassis.rear_share) * chassis.wheelbase_m / chassis.cg_height_m
+    )
+    assert drive_limits(chassis, normal, 0, mass, wheelie_accel)[1] == pytest.approx(0)
+    assert drive_limits(chassis, normal, 0, mass, wheelie_accel + 1)[1] < 0
+
+    route = read_route("flat.json")
+    curve = estimate_curve(vehicle.engine)
+    baseline = RouteModel(route, vehicle, Settings(), curve)
+
+    def accepts(model, speed):
+        option = model.gear_count + len(model.launch_rpms)
+        landing = option if speed * model.rpm_factors[0] < model.launch_rpms[-1] else 1
+        return model.replay(0, 0, speed, option, landing) is not None
+
+    assert accepts(baseline, 3.0)
+    for limited in (
+        vehicle.model_copy(
+            update={
+                "drivetrain": vehicle.drivetrain.model_copy(
+                    update={"clutch_capacity_nm": 4}
+                )
+            }
+        ),
+        vehicle.model_copy(
+            update={"chassis": chassis.model_copy(update={"grip_coefficient": 0.15})}
+        ),
+        vehicle.model_copy(
+            update={
+                "chassis": chassis.model_copy(
+                    update={"rear_share": 0.8, "cg_height_m": 0.9}
+                )
+            }
+        ),
+    ):
+        assert not accepts(RouteModel(route, limited, Settings(), curve), 3.0)
+
+
 def test_declutched_gear_clicks_require_time_and_add_cost(vehicle):
     route = read_route("flat.json")
-    model = RouteModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
+    model = RouteModel(
+        route,
+        vehicle,
+        Settings(step_min_m=25, step_max_m=25),
+        estimate_curve(vehicle.engine),
+    )
     staying = model.replay(0, 9.0, 8.0, 1, -1)
     shifting = model.replay(0, 9.0, 8.0, 1, -5)
     assert shifting[0][5:7] == staying[0][5:7]
@@ -282,6 +316,35 @@ def test_declutched_gear_clicks_require_time_and_add_cost(vehicle):
     assert model.replay(0, 30.0, 27.0, -1, -2) is not None
     assert model.replay(0, 30.0, 27.0, -1, -5) is None
     assert model.replay(0, 8.0, 7.0, -1, 5) is None
+
+
+def test_shift_can_finish_across_short_control_intervals(vehicle):
+    model = RouteModel(
+        read_route("flat.json"), vehicle, Settings(), estimate_curve(vehicle.engine)
+    )
+    edges = model.all_glides()
+    indices = np.flatnonzero(edges.span < 0)
+    assert len(indices)
+    for index in indices:
+        start, tail = divmod(int(edges.tails[index]), model.layer_size)
+        prior, speed = divmod(tail - model.physical_nodes, model.speed_count)
+        v1, gear = model.decode(edges.heads[index])
+        if prior + 1 != gear:
+            break
+    else:
+        pytest.fail("Expected an adjacent gear change to span multiple intervals")
+    span = -int(edges.span[index])
+    rows = list(
+        model.expand_shift(
+            start, span, model.speeds[speed], v1, prior + 1, gear, edges.costs[index]
+        )
+    )
+    assert len(rows) >= 2
+    clicks = [row[10].click_at_s for row in rows if row[10].click_at_s is not None]
+    assert len(clicks) == 1
+    assert rows[-1][10].locks_at_end and rows[-1][10].heat_j > 0
+    assert sum(row[5] for row in rows) == pytest.approx(edges.time_s[index])
+    assert rows[-1][9] < 0
 
 
 @pytest.mark.parametrize("fixture", ["flat", "hills", "uphill", "downhill"])
@@ -319,12 +382,18 @@ def test_solver_persists_selected_transitions(fixture, vehicle):
     gears = [telemetry[0]["gear"], *(shift["gear"] for shift in solution["shifts"])]
     assert all(abs(a - b) == 1 for a, b in zip(gears, gears[1:]))
     if fixture == "flat":
-        launch, lock, coupled, following = solution["rpm_trace"][:4]
-        assert launch["rpm"] == lock["rpm"] == 1.5 * vehicle.engine.idle_rpm
-        assert not launch["clutch"] and lock["clutch"]
-        assert 0 < lock["distance_m"] < coupled["distance_m"] == following["distance_m"]
-        assert coupled["rpm"] == pytest.approx(
-            plan[0]["end_speed_mps"] * rpm_per_mps(vehicle)[0]
+        launch_rpm = plan[0]["launch_rpm"]
+        trace = solution["rpm_trace"]
+        rev, slip = trace[:2]
+        assert rev["rpm"] == vehicle.engine.idle_rpm and rev["distance_m"] == 0
+        assert slip["rpm"] == launch_rpm and slip["distance_m"] == 0
+        assert not slip["clutch"]
+        first_locked = next(point for point in trace if point["clutch"])
+        assert first_locked["rpm"] == pytest.approx(launch_rpm)
+        assert all(
+            row["end_distance_m"] - row["start_distance_m"] <= 2
+            for row in plan
+            if row["start_distance_m"] < 20 and row["start_speed_mps"] < 5
         )
 
 
@@ -580,6 +649,8 @@ def test_continuous_speeds_refine_the_grid_plan(vehicle):
         finish="start_speed",
         max_time_s=90,
         speed_step_mps=1.0,
+        step_min_m=25,
+        step_max_m=25,
     )
     grid = solve(route, vehicle, Settings(continuous_speeds="off", **common))
     refined = solve(route, vehicle, Settings(continuous_speeds="on", **common))

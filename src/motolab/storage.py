@@ -20,7 +20,7 @@ import yaml
 from filelock import FileLock
 from pydantic import ValidationError
 
-from .domain import Draft, Route, RouteLookup, Vehicle, normalize_route
+from .domain import Draft, Route, RouteLookup, Vehicle
 from .optimizer import MODEL_VERSION, OPTIMIZER_VERSION, solve
 from .physics import CURVE_METHOD, CurvePoint, TorqueCurve, estimate_curve
 
@@ -107,7 +107,7 @@ def make_request(draft, vehicle, project_id, run_id):
             "Starting fuel exceeds the selected motorcycle's tank capacity."
         )
     curve = estimate_curve(vehicle.engine)
-    effective = normalize_route(draft.route, draft.settings)
+    effective = draft.route
     settings = draft.settings
     effective_settings = settings.model_dump(
         mode="json",
@@ -268,7 +268,13 @@ class Store:
         )
 
     def draft(self, project):
-        return Draft.model_validate(read_json(self.project(project) / "draft.json"))
+        record = read_json(self.project(project) / "draft.json")
+        # Retain editable projects created before the distance grid became adaptive.
+        # A subsequent save writes the canonical schema. Saved runs have their own version gate.
+        settings = record.get("settings", {})
+        settings.pop("step_m", None)
+        settings.pop("placement", None)
+        return Draft.model_validate(record)
 
     def save_draft(self, project, draft):
         self.vehicle(draft.vehicle_id)

@@ -16,8 +16,11 @@ export type Route = {
 };
 export type Settings = {
   objective: Objective;
-  step_m: number;
-  placement: "nearest" | "previous" | "next";
+  step_min_m: number;
+  step_max_m: number;
+  interval_budget: number | null;
+  launch_release_time_s: number | null;
+  launch_max_accel_mps2: number | null;
   start_speed_mps: number;
   finish: "rolling" | "stop" | "start_speed";
   max_time_s: number | null;
@@ -60,12 +63,13 @@ export type Vehicle = {
     samples: { rpm: number; torque_nm?: number | null; power_w?: number | null }[];
   };
   drivetrain: {
-    primary_ratio: number; final_ratio: number; gears: number[]; efficiency: number; shift_time_s: number;
+    primary_ratio: number; final_ratio: number; gears: number[]; efficiency: number; shift_time_s: number; click_time_s: number; clutch_capacity_nm: number;
   };
   chassis: {
     reference_mass_kg: number; mass_basis: "running_order" | "dry"; reference_fuel_l: number;
     operating_fluids_kg: number; tank_l: number; wheel_inertia_kg_m2: number; wheel_radius_m: number; drag_area_m2: number;
     rolling_coefficient: number; grip_coefficient: number; brake_limit_mps2: number;
+    rear_share: number; cg_height_m: number; wheelbase_m: number;
   };
   fuel: { name: string; density_kg_l: number; lower_heating_value_mj_kg: number };
   provenance: Record<string, { kind: string; reference: string; note: string }>;
@@ -86,20 +90,23 @@ export type Result = {
     status: "optimal" | "feasible" | "infeasible";
     objective?: number;
     best_bound?: number;
-    control_step_m?: number;
+    control_intervals?: number;
+    interval_budget?: number;
+    speed_step_mps?: number;
     detail?: string;
   };
   summary?: {
     distance_m: number; travel_time_s: number; fuel_l: number; max_speed_mps: number;
     finish_speed_mps: number; acceleration_to_50_kph_s: number | null;
     clutch_slip_s: number; clutch_slip_j: number; declutched_time_s?: number; clutch_engagements?: number;
+    launch_rpm: number | null;
   };
   speed_tracking?: {
     below_s: number; above_s: number; max_below_mps: number; max_above_mps: number; reference_rmse_mps: number;
   } | null;
   goal?: { target_s: number; difference_s: number } | null;
   telemetry?: Sample[];
-  rpm_trace?: (Pick<Sample, "distance_m" | "time_s"> & { rpm: number; clutch: boolean })[];
+  rpm_trace?: (Pick<Sample, "distance_m" | "time_s" | "speed_mps"> & { rpm: number; clutch: boolean })[];
   shifts?: { time_s: number; distance_m: number; gear: number }[];
 };
 export const objectiveLabel: Record<Objective, string> = { economy: "Economy", performance: "Performance", balanced: "Balanced" };
