@@ -1,15 +1,16 @@
 # Engineering references and model choices
 
-These findings inform the first static-route release. Revisit each choice
-against a test or benchmark before increasing model complexity.
+These findings inform the first static-route release. See the
+[implemented model and benchmarks](fixed-route-mvp.md) for the
+choices used by the engine and the remaining calibration gaps.
 
-| Reference | What MotoSim adopts |
+| Reference | What MotoLab adopts |
 | --- | --- |
-| NLR FASTSim combines vehicle parameters with prescribed drive cycles and steps through them to compute achieved speed and energy flows. [FASTSim simulation documentation](https://natlabrockies.github.io/fastsim/simdrive/) | Reuse the idea of independent vehicle inputs and test scenarios. Build a forward simulator so a speed and gear plan can be computed as an output. Use prescribed cycles as optional validation fixtures. |
+| NLR FASTSim combines vehicle parameters with prescribed drive cycles and steps through them to compute achieved speed and energy flows. [FASTSim simulation documentation](https://natlabrockies.github.io/fastsim/simdrive/) | Reuse the idea of independent vehicle inputs and test scenarios. Use prescribed cycles as optional validation data for the physical parameters. |
 | MathWorks documents a longitudinal motorcycle model with vertical and pitch dynamics, and mapped engine models with torque and fuel-flow tables. [Motorcycle body model](https://www.mathworks.com/help/autoblks/ref/motorcyclebodylongitudinalinplane.html) · [Mapped engine models](https://www.mathworks.com/help/autoblks/ug/internal-combustion-mapped-and-core-engine-models.html) | Begin with a longitudinal point-mass model and explicit drivetrain limits. Use a small, semi-empirical torque and fuel-flow map. Consider pitch and load transfer if validation shows they materially affect a target regime. |
 | A 125 cc motorcycle study used steady engine-dynamometer fuel maps for a carbureted engine and checked transient consumption on a chassis dynamometer. [SAE 2012-32-0067](https://saemobilus.sae.org/papers/experimental-numerical-comparison-fuel-economy-125cc-motorcycles-carburetor-electronic-port-fuel-injection-based-different-drive-cycles-2012-32-0067) | Start with an explicitly estimated warm-engine map, including dedicated idle and overrun fuel-flow behavior. Use the study to guide validation. Its measurements are for a different motorcycle. Validate the Haojue separately and add cold-start modeling if the intended runs require it. |
 | SUMO models limits per road segment and distinguishes the limit from how fast vehicles travel. [SUMO vehicle speed documentation](https://eclipse.dev/sumo/docs/Simulation/VehicleSpeed.html) | Keep segment bounds separate from average/reference speed. Use explicit synthetic assumptions and keep traffic interaction outside the first release. |
-| Dollar et al. use position discretization and work–energy equations for route-aware velocity planning. Their study minimizes wheel-input energy for a truck over slopes. [Automatica paper](https://doi.org/10.1016/j.automatica.2023.111483) | Use a bounded spatial planning grid, retaining grade and speed-condition breakpoints. Start with a small candidate search and verify each selected plan with time-domain forward simulation. Compare richer spatial methods when the benchmark demonstrates a need. |
+| Dollar et al. use position discretization and work–energy equations for route-aware velocity planning. Their study minimizes wheel-input energy for a truck over slopes. [Automatica paper](https://doi.org/10.1016/j.automatica.2023.111483) | Use a bounded spatial planning grid, retaining grade and speed-condition breakpoints. Use the work–energy equation to build a graph of reachable speed, gear, and clutch states. |
 | SciPy's ODE solver documents event detection and step-size limits, including when crossings can be missed. [SciPy integration documentation](https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.solve_ivp.html) | Keep the user-facing distance step separate from the time integrator. Verify convergence and resolve stops, shifts, and route boundaries explicitly before committing to integrator defaults. |
 
 ## First built-in motorcycle
@@ -38,24 +39,25 @@ For each proposed change, record the source, operating assumptions, expected
 effect, and a test that could reject the choice. Start with flat-road
 acceleration, steady-speed gradients, and an energy-balance check. Compare
 multiple discretizations on a hilly route with a speed-bound change. Test
-launch and stop behavior in time, then compare candidate plans on equivalent
-distance and endpoint conditions. Document runtime and sensitivity before
-changing the default step or adopting dynamic programming.
+launch and stop transitions, then compare plans on equivalent distance and
+endpoint conditions. Document runtime and sensitivity before changing the
+default step.
 
-Start with a deterministic candidate search and use SciPy when its
-integration or interpolation tools help. IBM's CPLEX Community Edition is
-free and limits models to 1,000 variables and 1,000 constraints. Evaluate
-it only after a benchmark calls for a compatible optimization formulation.
-[SciPy integration](https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.solve_ivp.html) ·
-[IBM CPLEX editions](https://www.ibm.com/products/ilog-cplex-optimization-studio/pricing).
+The graph formulation uses SciPy's compiled shortest-path solver for the
+additive problem. For coupled cases, the same edges become binary flow
+variables in SCIP through OR-Tools. Both run locally. IBM's CPLEX Community
+Edition caps problems at 1,000 variables and constraints, below the size of
+the default route graph. [SciPy shortest path](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.csgraph.dijkstra.html)
+· [OR-Tools integer optimization](https://developers.google.com/optimization/mip/mip_example)
+· [IBM CPLEX editions](https://www.ibm.com/products/ilog-cplex-optimization-studio/pricing).
 
 ## Speed-penalty calibration
 
 Hamednia et al. model soft speed limits for eco-driving with sharp objective
 penalties. MathWorks documents scaling and separate softening settings for
 lower and upper output limits in nonlinear model predictive control. Use
-these as starting points for MotoSim benchmarks. The vehicle model, route,
-units, and optimization objective determine meaningful weights for MotoSim.
+these as starting points for MotoLab benchmarks. The vehicle model, route,
+units, and optimization objective determine meaningful weights for MotoLab.
 [Eco-driving study](https://research.chalmers.se/en/publication/527007) ·
 [MathWorks constraint formulation](https://www.mathworks.com/help/mpc/ug/specify-constraints-for-nonlinear-mpc.html).
 
@@ -110,7 +112,7 @@ of the derived power curve across the operating range.
 Autodesk Fusion separates Setup and Results and shows status for each submitted
 study. SimScale groups post-processing under individual runs. Simulink's
 Simulation Data Inspector organizes signals by run and opens the latest run
-after simulation. MotoSim uses a prominent Results tab and one run selector for
+after simulation. MotoLab uses a prominent Results tab and one run selector for
 the whole project, with a separate editable draft and direct links to runs.
 [Fusion results](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-ACCESS-RESULTS-TASK.htm) ·
 [SimScale post-processing](https://www.simscale.com/docs/post-processing/) ·

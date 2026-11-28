@@ -1,20 +1,19 @@
-# MotoSim architecture
+# MotoLab architecture
 
-MotoSim aims to provide a configurable digital twin for longitudinal motorcycle
+MotoLab aims to provide a configurable digital twin for longitudinal motorcycle
 performance and energy analysis. It should answer how quickly a motorcycle
 accelerates between two speeds, how fast it can go in each gear, and which
 combinations of speed, gear, RPM, and throttle use the least fuel. It should also
 show how payload, grade, altitude, temperature, and wind change those results.
 For a given route and set of conditions, the user selects an economy,
-performance, or balanced objective. MotoSim generates a riding plan and
+performance, or balanced objective. MotoLab generates a riding plan and
 estimates its fuel use and travel time.
 
-The first reference vehicle is the Haojue Chopper Road 150. Engine and vehicle
-parameters will remain editable so that another motorcycle using supported
-engine technology can be added through data. The current repository establishes
-the package and specification. The models and examples below describe planned
-behavior. See the [roadmap](roadmap.md) for scope, dependencies, and acceptance
-criteria.
+The first reference vehicle is the Haojue Chopper Road 150. Editable vehicle
+profiles support additional motorcycles using the same engine technology.
+The [fixed-route MVP](fixed-route-mvp.md) specifies the implemented model and
+benchmarks. The architecture also describes future analyses and extensions.
+See the [roadmap](roadmap.md) for scope and acceptance criteria.
 
 ## System boundaries
 
@@ -29,9 +28,8 @@ independently of the UI, HTTP, external data, and persistence.
 | --- | --- |
 | Domain models | Vehicle, environment, route, scenario, state, controls, and result contracts |
 | Physics | Evaluates forces, torques, fuel flow, and other physical quantities |
-| Simulation | Evaluates route conditions and commands, integrates state, handles events, and records telemetry |
-| Controllers | Generate throttle, brake, clutch, and gear commands from state and context |
-| Optimization | Computes a feasible riding plan from the scenario, objective, and constraints |
+| Optimization | Maps MotoLab inputs to the route model and converts the selected transitions into a MotoLab plan |
+| Solver adapter | Compiles the neutral route path problem to SciPy or SCIP and normalizes solver output |
 | Route providers | Generate, import, or fetch source data and associated provenance |
 | Route processing | Enriches and normalizes data, validates the route, and evaluates conditions by position |
 | Calibration | Estimates parameters from observations and reports fit and uncertainty |
@@ -47,13 +45,10 @@ physically defensible approximations, explicit units and constants, and document
 validity limits. Add complexity when it improves a measurable outcome and can be
 supported by data.
 
-NumPy and SciPy are candidates for numerical work. FastAPI and Pydantic are
-candidates for HTTP and boundary validation. Plotly.js is a candidate for
-scientific charts. Use JSON for routes and generated artifacts and YAML for
-human-editable inputs such as vehicle profiles. Introduce
-specialized solvers when the problem warrants them and compilation tools such as
-Numba after profiling. A local Python package and development tools suffice for
-the foundation.
+The app uses NumPy to construct the route model, SciPy and SCIP to optimize
+it, FastAPI and Pydantic at the HTTP boundary, and React for charts and data
+entry. Use JSON for routes and generated artifacts and YAML for vehicle
+profiles. The app and both solver libraries run locally.
 
 ## Vehicle and scenario inputs
 
@@ -109,9 +104,8 @@ affect applicability. Estimated inputs are sufficient for early simulation.
 
 ## Longitudinal physics
 
-The simulator advances in response to controls, including when the target speed
-is infeasible. Prescribed speed cycles can serve as experiments or controller
-targets. Positive speed and force point along the route, positive grade is
+Prescribed speed cycles can serve as validation data. Positive speed and
+force point along the route, positive grade is
 uphill, and positive headwind opposes forward travel. Positive engine torque
 drives the wheel and negative torque can represent engine braking.
 
@@ -230,7 +224,7 @@ as warranted by the evidence. Check the implied torque and power peaks
 across the usable range and show conflicts instead of silently moving a
 supplied point. Extra samples constrain the curve near those operating
 points. Label inferred regions and retain the inputs and resolved curve in
-saved runs for repeatable replay.
+saved runs for repeatable offline execution.
 
 When the Vehicle editor gains curve previews, plot torque and derived
 power against RPM, distinguish catalog points, measured samples, and
@@ -266,20 +260,20 @@ the resolved values in saved results. See [fuel blend research](research.md#fuel
 
 ## Canonical routes
 
-Static mode uses a route authored in the editor or loaded from a MotoSim JSON
+Static mode uses a route authored in the editor or loaded from a MotoLab JSON
 file. Its conditions depend only on position and stay fixed throughout the run.
 Route Importer mode will add a provider adapter once an API is selected. Both
 paths produce the same versioned route JSON. Normalize provider units and
-resolve defaults before execution. The optimizer and forward simulator query
-the same local representation through `route.at(distance_m)`.
+resolve defaults before execution. The optimizer queries the local representation through `route.at(distance_m)`.
 
-The route is an ordered set of spatial points starting at zero and ending at
-total route length, with strictly increasing distances in meters and arbitrary
-positive intervals. Geographic coordinates are optional. Sampling resolution is
-independent of the solver's time integration. The Static editor requires a
-total length of at least 1,000 m. Default values seed a flat profile for each
-field across the whole route. Store explicit overrides at their distances and
-allow each graph to add further values at an existing distance.
+The route has strictly increasing authored point distances in meters.
+Resolution supplies endpoints at zero and total route length from the declared
+defaults and overrides. A future provider adapter can add geographic metadata.
+The Static
+editor requires a total length of at least 1,000 m. Default values seed a flat
+profile for each field across the whole route. Store explicit overrides at
+their distances and allow each graph to add further values at an existing
+distance.
 
 | Property | Proposed MVP semantics |
 | --- | --- |
@@ -338,12 +332,13 @@ bad gradients during preprocessing. Imported routes are also simulated offline.
 
 One run-wide switch enables the road speed profile and the optional travel-time
 goal. It applies to the whole route. Route files may omit the entire speed
-profile, and a run with targets enabled may leave the time goal blank. With
+profile and the travel-time goal. When present, the goal is stored in route
+JSON as `time_goal_s` and applies to Economy runs. With
 targets off, the authored values remain in the draft and saved route. Skip
 speed-tracking and band penalties, the time-goal penalty, and the speed-band
 finish minimum. The selected fuel or time objective, vehicle dynamics,
 initial states, route completion, and solver termination rules still apply.
-Persist the switch and effective settings so the same route can be replayed
+Persist the switch and effective settings so the same route can be run again
 and compared in either mode.
 
 Apply separate finite penalties below the route minimum and above the route
@@ -381,67 +376,23 @@ band edges and leaves further deviation to the outside-band terms. Integrate
 over simulated time so a long low-speed period contributes even when it covers
 little distance. Define the scales and the interaction with fuel and time
 objectives before settling weights. Record time and maximum excursion on each
-side, tracking error, and the cost components for forward replay and tuning.
+side, tracking error, and the cost components for diagnostics and tuning.
 Use published approaches, repeatable test routes, and feedback from actual use
 to calibrate and review defaults. See [speed-penalty research](research.md#speed-penalty-calibration).
 
 ## Batch simulation
 
-A run applies the route's declared conditions and vehicle constraints. Only
-simulated routes are in scope. Commands come from the optimizer or internal
-benchmarks and recorded plans can be replayed for verification.
+A fixed-route run evaluates the authored conditions and vehicle constraints.
+The backend resolves the input snapshot, submits it to the route model, and
+writes the selected plan and diagnostics to the result file.
 
-The simulation state includes elapsed simulation time, distance, speed, engine
-speed when independent, selected gear, clutch and shift state, and remaining
-fuel. A controller receives vehicle state, environment, route context, and the
-simulated step duration, then emits throttle, brake, clutch, and gear commands.
-Define exact types, ranges, actuator semantics, and event priority during
-implementation. Physics consumes the same commands from every source.
-
-For each advance, evaluate route conditions and controller commands, integrate
-the governing equations, update drivetrain and fuel state, and sample
-telemetry. Handle events such as changes in route segment, shift and clutch
-transitions, stops, stall, target speed, destination, and time limits. Define
-behavior when a target cannot be reached. Use time-domain integration for
-launches, stops, and other events. The editable distance step controls the
-spatial planning grid. Keep the authored positions in the route file. The
-engine aligns interior positions to the nearest, previous, or next grid
-station according to the run setting. Keep both endpoints exact even when
-the last interval is short. Default to nearest and break ties toward the next
-station. Preserve distinct chart fields at a shared station and report
-conflicting values for the same field so the user can adjust the route or
-resolution. Validate the effective route after alignment. Keep integration
-tolerances and chart sampling independent. Verify selected plans with forward
-integration and test convergence against finer time steps and spatial grids.
-
-Validate step size in the UI and backend. Benchmark the provisional range of
-5–250 m, default 25 m, and a maximum of 20,000 planning intervals including
-breakpoints. Reject a request that exceeds the budget and explain how to use a
-coarser step or a shorter route. Revisit these values with convergence and
-runtime evidence.
-
-### Benchmark and experimental controllers
-
-| Controller | Purpose |
-| --- | --- |
-| Constant speed | Track a target speed within actuator and vehicle limits |
-| Constant throttle | Hold a given throttle opening |
-| Constant RPM | Track a target RPM where feasible |
-| Pulse and glide | Alternate acceleration and coasting between speed bounds |
-| Maximum performance | Provide an acceleration or travel-time benchmark with a rule-based controller |
-| Optimized | Apply commands or a policy produced by optimization |
-| Replay | Reproduce a recorded sequence |
-
-Use predefined controllers as test cases, benchmarks, or candidate plans for
-the optimizer. The optimizer can search gear-shifting policies and pulse and
-glide parameters, including lower and upper speed, acceleration throttle and
-gear, and clutch-engaged or disengaged coasting. High-load operation can change
-pumping losses, efficiency, and enrichment. Varying speed changes drag.
-Coasting can still consume fuel, and engine braking, shifts, and rotational
-inertia affect the time and energy cost of a cycle. For controlled comparisons,
-match vehicle and environment inputs, distance, travel time or average speed,
-and initial and final states. Account for unequal endpoint kinetic energy when
-applicable.
+Keep authored positions in the route file. The route processor aligns interior
+positions to the nearest, previous, or next grid station according to the run
+setting. Both endpoints remain exact. Nearest ties go toward the next station.
+Distinct chart fields can share a station. Conflicting values for the same field
+require the user to adjust the route or resolution. The solver grid preserves
+effective breakpoints and may use a coarser spacing between them to control
+workload. The result records that spacing.
 
 ## Optimization
 
@@ -467,27 +418,19 @@ also account for sustained departures from the route's target pace. Evaluate
 how the cost trades off against the time goal in Economy. Retain the goal
 outcome as a separate result.
 
-An optimization result includes a riding plan, predicted fuel and travel time,
-and feasibility against the requested constraints. Present the speed profile,
-selected gear and shift points, and available throttle, braking, and clutch
-commands along the route by distance or elapsed time. Speed and RPM profiles
-are predicted states from the forward simulation. Preserve the corresponding
-control sequence for replay. When the request is infeasible, report which
-constraints prevent a plan where the solver can identify them.
+The route optimizer creates a layered graph over speed, gear, and clutch
+state. Each edge encodes a feasible transition derived from the work–energy
+equation, with time, fuel and cost coefficients. A solver-neutral path
+problem carries the graph and resource constraints. The solver adapter
+compiles it to a sparse SciPy shortest-path problem or a SCIP mixed-integer
+problem. It returns ordered edge indices, status, objective and bound.
+The optimizer maps those indices to MotoLab's interval plan, shifts and
+telemetry. The worker writes the MotoLab result, and the UI reads that file
+through the local API. Solver-native objects stay inside the adapter.
 
-Start by evaluating a small set of benchmark strategies. Then search candidate
-parameters with grid search or SciPy, estimate efficient steady-state speed and
-gear, and find shift points. A pulse and glide search can vary the two speed
-bounds, acceleration throttle, and gear selection. Progress to route-wide
-control when the simpler formulations have been validated.
-
-Evaluate dynamic programming for discretized route and gear decisions,
-CasADi with IPOPT for continuous nonlinear control, SCIP for mixed-integer
-nonlinear formulations, and CPLEX for compatible linear or quadratic
-formulations. Select tools after defining the problem. Use the simulation model
-or document each approximation, then replay candidate controls in the forward
-simulator to check feasibility and objective values. Generate nondominated
-fuel–time solutions so users can quantify the marginal fuel cost of saving time.
+Optimality applies to the discretized model. Show feasible status and the
+bound when the solver has a plan and an optimality gap. See
+[the fixed-route model](fixed-route-mvp.md) for limits and benchmark results.
 
 ## Frontend and analysis
 
@@ -518,7 +461,7 @@ on narrow screens and keep chart rows tall enough to read and edit.
 | Area | Planned capabilities |
 | --- | --- |
 | Vehicle profiles | Select the bundled Haojue or create, copy, and edit a local profile. Use **Save changes** to write the custom profile. Group fields by part with a schematic that highlights the group being edited. Show derived values, estimates, and sources. |
-| Static route | Select the motorcycle and objective. Set total distance and edit the route charts. Import and download route JSON. |
+| Static route | Select the motorcycle. Set total distance and an optional Economy time goal. Edit the route charts and import or download route JSON. |
 | Simulation (advanced) | Set the distance step, engine point placement, starting state and scenario assumptions. Enable route speed targets and the optional travel-time goal for the whole run. Configure the objective and speed-penalty weights. |
 | Results | Show the selected run's status, speed, gear and shifts, available commands, fuel and travel time, time-goal outcome, speed-penalty diagnostics, and feasibility. Download the route associated with that run. |
 
@@ -528,14 +471,17 @@ on narrow screens and keep chart rows tall enough to read and edit.
   length. Give each graph its own vertical scale and units. Start with speed
   (dashed minimum and maximum, solid average), altitude, temperature, and
   headwind. At startup show constant defaults across the full length.
-  Explain the preferred band, cruising target, and travel-time goal in
-  expandable details next to the route controls.
+  Explain the preferred band, cruising target, and travel-time goal beside
+  the **Speed targets** chart title. Hide the speed chart, speed
+  fields, and time-goal input while the global targets setting is off, and keep the
+  authored values in the route.
 - Show one vertical dashed cursor at the same distance across every chart.
   Hide it when the pointer leaves the plots outside an active drag.
-- Left-click empty chart space to add a point. Left-click an existing point
-  to select it and open the nearby menu with one input per series and a
-  delete action. Apply the validated values or cancel. Merge values at a
-  shared distance without changing other charts.
+- Use **Add point** or click empty chart space to open all active
+  measurements for one distance. Save the edited values and keep the
+  other measurements on their existing curves. Click an existing marker
+  to edit or delete its chart's values. Escape closes the point editor
+  and discards unapplied changes.
 - Hold and drag an existing point to move it. Clamp movement to the route
   and keep endpoint points anchored. Left and right arrow keys nudge the
   selected point by the configured distance step. Keep authored positions
@@ -547,7 +493,9 @@ on narrow screens and keep chart rows tall enough to read and edit.
   the draft and ask the user to resolve the conflict.
 - In Simulation (advanced), link the distance slider and numeric field. Validate range
   and workload before submission. Persist the applied step, placement
-  setting, and effective route with the saved run.
+  setting, and effective route with the saved run. Configure the objective
+  here, where the optimization settings are grouped. Offer field help
+  for the simulation, route, and vehicle parameters.
 - Accept the same versioned JSON that either screen downloads. Validate an
   import before replacing the draft and ask for confirmation when it would
   overwrite edits. Warn on in-app navigation away from dirty edits and use
@@ -591,7 +539,7 @@ following layout.
 | `route.json` | Immutable copy of the accepted route, for round-trip import and download |
 | `request.json` | Project and run IDs, authored configuration, resolved vehicle and reference fuel snapshots, scenario inputs, objective, numerical settings, and model and schema versions |
 | `status.json` | Queued, running, completed, infeasible, failed, or interrupted, with any diagnostic message |
-| `result.json` | Self-contained completed or infeasible result with authored and effective routes, resolved request, versions, feasibility, time-goal outcome and speed-penalty diagnostics, and available plan, commands, fuel, time, and sampled series |
+| `result.json` | Self-contained completed or infeasible result with authored and effective routes, resolved request, versions, feasibility, time-goal outcome and speed-penalty diagnostics, solver status, and available plan, fuel, time, and sampled series |
 
 Use local routes such as `/projects/:projectId` for the project and
 `/projects/:projectId/runs/:runId` for a specific run. Validate that the run
@@ -608,7 +556,7 @@ Use a bounded number of workers and start with one.
 Include payload, initial fuel and vehicle state, resolved environment,
 constraints, objective settings, numerical settings, and any random seed
 needed for reproduction. Include provider data used at execution time so a
-request can be replayed offline. Given equivalent inputs and model versions,
+request can be run again offline. Given equivalent inputs and model versions,
 results should agree within stated tolerances.
 
 ## Calibration and validation
@@ -639,9 +587,9 @@ datasets justify them.
 | --- | --- |
 | Configuration and contracts | Valid and invalid inputs, unit conversion, derived values and overrides, uneven route spacing, interpolation, boundaries, defaults, and missing-data handling |
 | Physical behavior | Engine-off and zero throttle, stationary and moving behavior, flat acceleration, climbing and descending, headwind and tailwind, atmosphere, coupled RPM, clutch states, drag scaling, fuel integration, energy accounting, and limits |
-| Numerical behavior | Analytical checks for simplified cases, time and spatial convergence, event and discontinuity handling, determinism, and forward replay |
+| Numerical behavior | Analytical checks for simplified cases, grid sensitivity, discontinuity handling, determinism, and analytical physics checks |
 | Workflow and persistence | Route round trips, canceled import and navigation protection, bounded workload, run-state transitions, restart behavior, and reading past results without recomputation |
-| Optimization | Feasibility, correct objective values, baseline comparison, infeasible constraints, and agreement with forward replay |
+| Optimization | Feasibility, correct objective values, baseline comparison, infeasible constraints, and selected-transition energy balance |
 | Experimental accuracy | Appropriately sourced comparisons with measurements or published results, with uncertainty and applicability stated |
 
 Report software correctness, numerical accuracy, physical plausibility, and

@@ -1,4 +1,7 @@
-# MotoSim development roadmap
+# MotoLab development roadmap
+
+The [fixed-route MVP](fixed-route-mvp.md) is implemented. Open items below
+cover subsequent features and calibration work.
 
 The first release is a local batch workflow. A user opens a project, sets its
 vehicle, route and objective in the draft, runs the simulation, and views the
@@ -9,7 +12,7 @@ Route Importer follows later and uses the same engine.
 
 See the [architecture](architecture.md) for contracts and the
 [engineering references](research.md) for evidence and model choices. Open the
-[interactive wireframe](wireframes/motosim.html) from a local checkout. It uses
+[interactive wireframe](wireframes/motolab.html) from a local checkout. It uses
 sample results and has no dependencies.
 
 ## First real fixed-route run
@@ -21,15 +24,12 @@ full editor. Verify the physics and optimization separately.
 | --- | --- | --- |
 | 1 | **DOM-01/02/03, SIM-00**. Define vehicle YAML, route JSON, and run inputs. Create one Haojue profile, a flat 1 km fixture, and a multi-segment hilly fixture. | Both routes load locally. Vehicle values distinguish manufacturer data from estimates. The same route supports runs with the speed profile and time goal on or off. |
 | 2 | **PHY-01, ENG-01/02**. Implement signed road loads, gearing, and a first warm-engine torque and fuel-flow model. Research in parallel with RES-01 and RES-02. | Tests cover units, hill and wind signs, gearing, power and torque anchors, idle, and closed throttle. Fuel-map uncertainty and assumptions are recorded. |
-| 3 | **SIM-01/02/03**. Run a deterministic command-driven forward simulation against the flat fixture. Add simplified launch and shifts, then run the hilly fixture. | The bike starts, shifts, and completes both routes. Output contains speed, gear, RPM, fuel, and travel time. Step refinement and energy checks pass. Stalled or unreachable runs terminate with a reason. |
-| 4 | **SIM-04**. Expose one local command for a saved run and replay. | The command writes a self-contained result that can be read after restart. Replaying its inputs produces equivalent outputs within stated tolerances. This is the first real simulation. |
-| 5 | **OPT-01/02, RES-03**. Evaluate a bounded set of cruise speeds and shift policies. Add a small set of segment-specific targets if the hilly benchmark needs it. | All objectives return the best feasible candidate found. Forward replay verifies the selected commands. Compare fuel, time, and speed diagnostics across the global on/off modes and tune provisional defaults. This is the first engine MVP. |
+| 3 | **SIM-01/02/03**. Model launch, shifts and road loads as spatial transitions. Check flat, hilly, downhill and stopped-finish routes. | Results include speed, gear, RPM, fuel and travel time. Energy and continuity checks pass. Infeasible runs report a reason. |
+| 4 | **SIM-04**. Expose local commands to run a scenario and read its result. | A self-contained result can be read after restart. |
+| 5 | **OPT-01/02/04, RES-03**. Formulate the route-wide model and solve it through an adapter. | All objectives return a solver-selected plan with feasibility and proof status. Compare fuel, time, and speed diagnostics across the global on/off modes. |
 | 6 | **UI-01/02/03/04/05/07, OPT-06**. Connect the project and Static workflow to the same runner and saved result. | A project opens on Results. A user can start a run from its draft, reopen the run and its exact inputs after restart, and reuse those inputs in a draft. Validate the optional targets before adding the importer or broader analyses. |
 
-Start with a bounded Python candidate search. Add SciPy through the project
-environment when integration, interpolation, or calibration calls for it.
-Compare other solvers after profiling representative routes and formulating
-the model they would solve. These fixed-route checkpoints run offline.
+These fixed-route checkpoints run offline with SciPy and OR-Tools' bundled SCIP.
 
 ## 0. Repository foundation
 
@@ -48,13 +48,13 @@ the model they would solve. These fixed-route checkpoints run offline.
 
 ## 1. MVP vehicle, route, and road loads
 
-- [ ] **DOM-01** Define the versioned vehicle YAML and SI unit contracts.
+- [x] **DOM-01** Define the versioned vehicle YAML and SI unit contracts.
   Decide the validation approach. Accept a complete
   configuration, reject invalid values, and test reference mass and fuel
   bookkeeping, catalog unit conversion, both peak value/RPM pairs, derived
   power and measured overrides. Keep provenance optional while supporting
   source and reference notes.
-- [ ] **DOM-02** Define and validate versioned JSON for static and provider
+- [x] **DOM-02** Define and validate versioned JSON for static and provider
   routes. Use cumulative road-path distance and a shared lookup contract.
   Tests cover a minimum length of 1 km in the Static editor, uneven points,
   per-field defaults and overrides, linear environment and stepwise speed
@@ -63,12 +63,12 @@ the model they would solve. These fixed-route checkpoints run offline.
   and invalid geometry.
   Produce flat, uphill, downhill, and multi-hill routes with different
   altitudes and weather, including routes that return to their starting altitude.
-- [ ] **DOM-03** Build the first bundled vehicle profile for the Haojue
+- [x] **DOM-03** Build the first bundled vehicle profile for the Haojue
   Chopper Road 150. Depends on DOM-01. Identify model year and market and
   start from the owner’s manual in the [engineering references](research.md).
   Record the mass basis and cite sourced values and estimates. Verify a local
   custom profile loads through the same schema without engine changes.
-- [ ] **PHY-01** Implement atmosphere, gearing, and longitudinal road loads.
+- [x] **PHY-01** Implement atmosphere, gearing, and longitudinal road loads.
   Depends on DOM-01 and DOM-02. Choose and document the atmosphere formula,
   pressure override and validity range. Check signed drag, rolling and grade
   resistance, gearing and RPM, reference values, and unit consistency against
@@ -76,7 +76,7 @@ the model they would solve. These fixed-route checkpoints run offline.
 
 ## 2. MVP carbureted engine and fuel use
 
-- [ ] **ENG-01** Compare evidence for small carbureted engines before choosing
+- [x] **ENG-01** Compare evidence for small carbureted engines before choosing
   the engine and fuel-flow formulation. Use DOM-03 and RES-02. Produce
   candidate maximum torque and efficiency curves with provenance, reference
   conditions, uncertainties, and applicability. Resolve the full-throttle
@@ -85,7 +85,7 @@ the model they would solve. These fixed-route checkpoints run offline.
   range and stated peaks, and reports conflicting inputs. State the reference
   fuel and whether it was measured or assumed. Use peak power and torque checks and
   suitable published measurements where available.
-- [ ] **ENG-02** Implement the RPM, throttle, atmosphere, and state contract
+- [x] **ENG-02** Implement the RPM, throttle, atmosphere, and state contract
   and the first semi-empirical carbureted model. Depends on ENG-01 and PHY-01.
   Return net torque, derived power, fuel flow, and useful diagnostics. Explain
   nonlinear partial load, airflow and mixture treatment, losses, possible
@@ -94,50 +94,34 @@ the model they would solve. These fixed-route checkpoints run offline.
   conversion between fuel mass and liters using the reference density.
   Document how fuel flow stays meaningful where BSFC is undefined.
 
-## 3. MVP forward simulation and batch analysis
+## 3. Fixed-route model and batch analysis
 
-- [ ] **SIM-00** Establish documented fixtures and pass criteria. Write
-  one flat and one hilly route, explicit initial and finish states, and a
-  repeatable command sequence. Use analytical simple cases to check
-  distance, time, and energy. Include a route with no speed profile or time
-  goal and confirm that switching targets off leaves geometry and environment
-  identical.
-
-- [ ] **SIM-01** Implement state, command, and event contracts and batch
-  forward integration. Depends on PHY-01 and ENG-02. Define actuator ranges,
-  RPM and traction limits, braking, simplified launch, clutch, shifts, and
-  stall behavior. Show acceleration and deceleration driven by commands,
-  including an unreachable target and clean termination at a route, target, or
-  time limit.
-- [ ] **SIM-02** Implement Python batch runs, telemetry and fuel integration.
-  Depends on SIM-01 and DOM-02. Evaluate local route conditions as position
-  changes. Record state, inputs, forces, and fuel, including time spent
-  stationary. Derive basic acceleration times and achievable speed. Replay
-  identical controls for the same version and inputs within stated tolerances.
-- [ ] **SIM-03** Validate the time integrator and spatial distance step.
-  Preserve authored points, align the engine's copy to the chosen grid
-  station, and keep both endpoints exact. Test tie-breaking and collisions.
-  Benchmark runtime and convergence on flat and hilly routes, including starts,
-  stops, speed transitions, shifts, and fuel and energy accounting. Coordinate UI and
-  backend bounds for spatial step and total work. Document tolerances and
-  unsupported operating regimes.
-- [ ] **SIM-04** Create one file-backed run directory per submission and
+- [x] **SIM-00** Establish flat, hilly, uphill and downhill fixtures. Check
+  time, distance, work and fuel. Cover runs without speed or time targets.
+- [x] **SIM-01** Model feasible transitions with longitudinal forces,
+  throttle, RPM, traction, braking, launch, clutch slip, and shifts.
+- [x] **SIM-02** Recover the solver-selected route, telemetry, controls,
+  fuel, distance and time. Validate route continuity and energy accounting.
+- [x] **SIM-03** Align effective route points to the requested distance step.
+  Preserve authored points and both endpoints. Test tie-breaking and
+  collisions, and document the control grid and solver work limits.
+- [x] **SIM-04** Create one file-backed run directory per submission and
   associate it with a project ID. Depends on SIM-02. Save the canonical
   route, input snapshot, resolved request, status and a
   self-contained JSON result with the effective route, speed exceptions,
   commands, versions and assumptions. Write status and results atomically.
   Verify completed runs reopen after restart, unfinished runs have an
-  interrupted state, and replay needs only saved inputs.
+  interrupted state, and saved plans load directly.
 
 ## 4. Static workflow
 
 - [x] **UI-00** Sketch the route, vehicle and results screens to establish the
   interaction model for the first workflow.
-- [ ] **UI-01** Set up React and TypeScript under `src/` and a local Python API
+- [x] **UI-01** Set up React and TypeScript under `src/` and a local Python API
   around the file-backed runner. Depends on SIM-02 and SIM-04 for a complete
   run. Start with fixture files to exercise the screen workflow. Demonstrate
   that the UI and a Python caller invoke the same engine.
-- [ ] **UI-02** Build the Static route editor and vehicle profile screen.
+- [x] **UI-02** Build the Static route editor and vehicle profile screen.
   Depends on DOM-01, DOM-02, and DOM-03. Show aligned graphs with constant
   defaults and a shared dashed cursor. Use dashed min and max speed and solid
   average. Test left-click creation and edit/delete, drag, fixed endpoints,
@@ -145,19 +129,19 @@ the model they would solve. These fixed-route checkpoints run offline.
   total length validation. Support built-in and custom profiles with an
   explicit Save changes action and a schematic to navigate field groups.
   Show peak power and torque with separate RPMs and selectable catalog units.
-- [ ] **UI-03** Implement route JSON import and download in the editor and
+- [x] **UI-03** Implement route JSON import and download in the editor and
   route download on results. Reject invalid imports without losing the draft,
   prompt before overwriting or leaving unsaved edits, and test preserved
   endpoints and units across download and import. Use the browser's native
   reload or close warning where supported.
-- [ ] **UI-04** Give Results visual emphasis as the first project tab.
+- [x] **UI-04** Give Results visual emphasis as the first project tab.
   Add Run simulation to the persistent header and give each run its own URL.
   Depends on UI-01 and SIM-04. Select the new run after
   submission. Poll the stored status, show an indeterminate indicator, then
   render persisted results and charts. Reopen a saved run after restart without recomputing.
   Report infeasible, failed and interrupted runs. Require a simple reliable
   progress measure before adding percentages.
-- [ ] **UI-05** Add Simulation (advanced) with a bounded step slider and
+- [x] **UI-05** Add Simulation (advanced) with a bounded step slider and
   numeric input, engine point placement, initial state, objective settings,
   and three separate speed-penalty weights. Add one run-wide switch for the
   route speed profile and time goal. Allow a blank time goal when on, preserve
@@ -168,25 +152,20 @@ the model they would solve. These fixed-route checkpoints run offline.
   to render both curves, mark sampled and inferred data, and let users enter
   additional torque or power samples at known RPMs. Show method selection and
   comparison once more than one estimator is available.
-- [ ] **UI-07** Build the project list and project-wide draft/run selector.
+- [x] **UI-07** Build the project list and project-wide draft/run selector.
   Add New project, create stable links, and open the latest run on Results. Check empty
   projects, searching by run metadata, read-only snapshots across all tabs,
   draft preservation while browsing, and confirmation before copying over
   edits. Verify a copied snapshot can be edited and submitted for a new run.
 
-## 5. Controller benchmarks and operating maps
+## 5. Benchmark scenarios and operating maps
 
-- [ ] **STR-01** Implement constant speed, constant throttle, constant RPM
-  where feasible, and rule-based maximum-performance controllers with
-  configurable shift policies. Use them as optimization baselines and test
-  cases. Depends on SIM-01. Verify tracking, limits, response when targets are
-  infeasible, and command replay.
-- [ ] **STR-02** Implement pulse and glide and compare it with steady baselines.
-  Depends on STR-01, SIM-04, and modeled clutch behavior. Configure both speed
-  bounds, acceleration throttle and gear, shift policy, and coasting clutch
-  state. Compare equivalent distances, travel times or average speeds,
-  environments, vehicle configurations, and endpoint states. Account for
-  different endpoint kinetic energy and report fuel, time, and assumptions.
+- [ ] **STR-01** Establish analytical or measured baselines at constant
+  speed and throttle where feasible. Use them to check fuel, timing and
+  the operating limits of solved plans.
+- [ ] **STR-02** Quantify when solved plans use pulse and glide. Compare
+  vehicles, distances, time goals and endpoint states on equivalent
+  scenarios, accounting for endpoint kinetic energy.
 - [ ] **STR-03** Generate performance and operating maps across speed, gear,
   RPM, throttle, grade, weather, and payload. Report acceleration intervals,
   maximum speed and sustainable grade per gear, fuel and efficiency maps, and
@@ -195,7 +174,7 @@ the model they would solve. These fixed-route checkpoints run offline.
 
 ## 6. Initial optimization
 
-- [ ] **OPT-01** Define the optimization request and result contracts. Accept
+- [x] **OPT-01** Define the optimization request and result contracts. Accept
   an economy, performance, or balanced objective, its settings, and the
   scenario constraints. Define the normalization of speed, fuel, and time
   costs and score late-but-feasible economy results. Verify separate
@@ -206,18 +185,13 @@ the model they would solve. These fixed-route checkpoints run offline.
   the time-goal penalty, and the speed-band finish condition are absent.
   Store the global mode, effective weights, and resolved settings for
   reproducibility. Depends on SIM-04.
-- [ ] **OPT-02** Generate riding plans from the selected objective. Start with
-  steady-state speed and gear, shift points, and candidate controller
-  parameters. Build a minimal forward-verified search for each objective,
-  then extend candidates after STR-01 and STR-02. Return the speed
-  profile, gear and shift schedule, available control commands, predicted
-  fuel and travel time, and feasibility. Compare grid search or simple SciPy
-  methods with baselines and verify the completed plan through forward replay.
-- [ ] **OPT-06** Connect objective selection and results to the API and UI.
+- [x] **OPT-02** Generate speed, gear, throttle, clutch and braking plans with
+  predicted fuel, time, and feasibility across the three objectives.
+- [x] **OPT-06** Connect objective selection and results to the API and UI.
   Depends on OPT-02, UI-02, and UI-04. From the same scenario, submit each of
   the three objectives with its applicable settings and display the resulting
   speed, gear, shifts, controls, fuel, and time. Test the infeasible result
-  flow and confirm the stored request and plan can be rerun or replayed.
+  flow and confirm the saved plan can be displayed after restart.
 - [ ] **OPT-03** Sweep time targets or normalized weights to compute a
   preliminary fuel–time trade-off. Show achievable solutions, identify
   nondominated points, and report additional fuel for an achievable time
@@ -234,14 +208,12 @@ the model they would solve. These fixed-route checkpoints run offline.
   on GEO-01 and DOM-02. Normalize fetched data into the same JSON as the
   Static editor. Verify the same engine and offline results workflow, including
   elevation noise, bad grades, bridges, and tunnels where relevant.
-- [ ] **OPT-04** Formulate route-wide speed and gear optimization and compare
-  discrete dynamic programming and other formulations before choosing solver
-  dependencies. Depends on OPT-02 and DOM-02. Add specialized approaches
-  where justified by benchmarked feasibility, accuracy, or runtime.
-- [ ] **OPT-05** Produce route-level Pareto analyses and improve optimal
-  control to include shift timing, throttle, clutch, and braking as warranted.
-  Depends on OPT-04 and OPT-03. Verify selected solutions through forward
-  replay, document approximations, and show the achievable fuel–time frontier.
+- [x] **OPT-04** Solve route-wide speed, gear and clutch choices on a
+  spatial grid. Use SciPy or SCIP through a solver I/O adapter and store the
+  normalized plan directly.
+- [ ] **OPT-05** Produce route-level Pareto analyses and assess sensitivity
+  to grid resolution, clutch slip estimates and fuel-map calibration.
+  Depends on OPT-04 and OPT-03.
 
 ## Parallel research and calibration
 

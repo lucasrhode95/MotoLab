@@ -3,25 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MotoSim interactive wireframe</title>
+  <title>MotoLab interactive wireframe</title>
   <style>
     html { color-scheme: light dark; }
     body { margin: 0; }
-    body > #motosim-wireframes {
+    body > #motolab-wireframes {
       display: flex;
       flex-direction: column;
       min-height: 100dvh;
       border: 0;
       border-radius: 0;
     }
-    body > #motosim-wireframes > .screen { flex: 1 0 auto; }
-    body > #motosim-wireframes > .masthead { border-radius: 0; }
+    body > #motolab-wireframes > .screen { flex: 1 0 auto; }
+    body > #motolab-wireframes > .masthead { border-radius: 0; }
   </style>
 </head>
 <body>
-<div id="motosim-wireframes">
+<div id="motolab-wireframes">
   <header class="masthead">
-    <strong>MotoSim</strong>
+    <strong>MotoLab</strong>
     <button type="button" id="ms-projects" hidden>Projects</button>
     <nav aria-label="Project tabs" hidden>
       <button type="button" class="results-tab" data-screen="results"><span class="chart-icon" aria-hidden="true"></span>Results</button>
@@ -185,127 +185,127 @@
   </section>
 </div>
 <style>
-  #motosim-wireframes{color-scheme:light dark;--surface:light-dark(#fafaf8,#181a20);--panel:light-dark(#fff,#20232a);--text:light-dark(#202323,#eceff1);--muted:light-dark(#565d60,#b7c0c8);--line:light-dark(#cfd6d7,#49505b);--accent:light-dark(#0e6257,#80d7bb);--on-accent:light-dark(#fff,#0d2b25);--wash:light-dark(#e8f4ef,#273b37);background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:12px;font:14px/1.4 system-ui,sans-serif}
-  #motosim-wireframes *{box-sizing:border-box}
-  #motosim-wireframes{--page-gutter:clamp(12px,2.2vw,36px);--workspace-gap:clamp(13px,1.7vw,28px);--axis-gutter:clamp(83px,10vw,116px);--route-plot-min:clamp(72px,9vw,110px);--result-plot-min:clamp(100px,15vw,160px);--result-gutter:78px}
-  #motosim-wireframes [hidden]{display:none!important}
-  #motosim-wireframes h2,#motosim-wireframes h3,#motosim-wireframes p,#motosim-wireframes figure{margin:0}
-  #motosim-wireframes h2{font-size:24px;font-weight:650;letter-spacing:-.025em}
-  #motosim-wireframes h3{font-size:17px}
-  #motosim-wireframes button,#motosim-wireframes input,#motosim-wireframes select{font:inherit;color:var(--text);min-height:35px;max-width:100%}
-  #motosim-wireframes button,#motosim-wireframes input:not([type=range]),#motosim-wireframes select{border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:6px 10px}
-  #motosim-wireframes button{cursor:pointer;display:inline-flex;gap:6px;align-items:center;justify-content:center}
-  #motosim-wireframes button:disabled{opacity:.55;cursor:default}
-  #motosim-wireframes button.main{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:650}
-  #motosim-wireframes .masthead,#motosim-wireframes .heading,#motosim-wireframes .graph-tools,#motosim-wireframes .result-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-  #motosim-wireframes .masthead{background:var(--panel);border-bottom:1px solid var(--line);padding:12px var(--page-gutter);border-radius:12px 12px 0 0;justify-content:flex-start;gap:clamp(9px,1.8vw,24px)}
-  #motosim-wireframes .masthead strong{font-size:19px;letter-spacing:-.03em}
-  #motosim-wireframes #ms-run{margin-left:auto}
-  #motosim-wireframes nav,#motosim-wireframes .actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
-  #motosim-wireframes nav button{border-color:transparent}
-  #motosim-wireframes nav [aria-current],#motosim-wireframes [aria-pressed=true]{background:var(--wash);color:var(--accent)}
-  #motosim-wireframes nav .results-tab{background:var(--wash);color:var(--accent);font-weight:650}
-  #motosim-wireframes nav .results-tab[aria-current]{background:var(--accent);color:var(--on-accent)}
-  #motosim-wireframes .chart-icon{width:13px;height:13px;flex:none;background:linear-gradient(currentColor,currentColor) left bottom/3px 42% no-repeat,linear-gradient(currentColor,currentColor) center bottom/3px 70% no-repeat,linear-gradient(currentColor,currentColor) right bottom/3px 100% no-repeat}
-  #motosim-wireframes .screen{padding:17px var(--page-gutter);display:flex;flex-direction:column;gap:13px;min-width:0}
-  #motosim-wireframes .fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.65fr) minmax(0,1fr);align-items:end;gap:10px}
-  #motosim-wireframes label{display:grid;gap:4px;font-weight:550}
-  #motosim-wireframes .fields>label,#motosim-wireframes .vehicle-form label{min-width:0}
-  #motosim-wireframes .fields label>*,#motosim-wireframes .vehicle-form label>*{min-width:0;width:100%}
-  #motosim-wireframes small,#motosim-wireframes .graph-tools span,#motosim-wireframes .message,#motosim-wireframes .result-top span{font-size:12px;color:var(--muted)}
-  #motosim-wireframes .message:empty{display:none}
-  #motosim-wireframes .route-workspace,#motosim-wireframes #ms-complete{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr;gap:var(--workspace-gap);flex:1}
-  #motosim-wireframes .route-controls,#motosim-wireframes .result-summary{display:grid;align-content:start;gap:12px;min-width:0}
-  #motosim-wireframes .route-plots,#motosim-wireframes .result-plots{display:flex;flex-direction:column;gap:6px;min-width:0}
-  #motosim-wireframes .graph-stack{position:relative;display:grid;grid-auto-rows:minmax(var(--route-plot-min),1fr);gap:5px;flex:1}
-  #motosim-wireframes .graph{display:grid;grid-template-columns:var(--axis-gutter) minmax(0,1fr);min-height:var(--route-plot-min);align-items:stretch}
-  #motosim-wireframes .graph-label{display:grid;align-content:center;gap:2px}
-  #motosim-wireframes .plot{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:4px;touch-action:none;cursor:crosshair}
-  #motosim-wireframes .plot svg{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
-  #motosim-wireframes .plot .grid{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
-  #motosim-wireframes .plot .series{stroke:var(--accent);stroke-width:1.8;fill:none;vector-effect:non-scaling-stroke}
-  #motosim-wireframes .plot .minimum,#motosim-wireframes .plot .maximum{stroke-dasharray:5 3}
-  #motosim-wireframes .plot .end-value{position:absolute;top:var(--y);right:4px;transform:translateY(-50%);font-size:11px;background:var(--panel);color:var(--text);white-space:nowrap}
-  #motosim-wireframes .point{position:absolute;top:var(--y);left:var(--x);height:17px;width:17px;min-height:0;padding:0;transform:translate(-50%,-50%);background:transparent;border:0;cursor:grab;z-index:2}
-  #motosim-wireframes .point::after{content:"";width:8px;height:8px;border:1.5px solid var(--accent);border-radius:50%;background:var(--panel)}
-  #motosim-wireframes .point[aria-pressed=true]::after{background:var(--accent)}
-  #motosim-wireframes .crosshair{position:absolute;inset:0 auto 0 0;border-left:1px dashed var(--accent);pointer-events:none;z-index:3}
-  #motosim-wireframes .crosshair output{position:absolute;top:0;transform:translate(-50%,-50%);padding:1px 5px;background:var(--wash);white-space:nowrap;font-size:11px}
-  #motosim-wireframes .draft-point{position:absolute;width:9px;height:9px;border:2px solid var(--accent);border-radius:50%;background:var(--panel);transform:translate(-50%,-50%);pointer-events:none;z-index:3}
-  #motosim-wireframes .distance-axis{display:flex;justify-content:space-between;margin-inline-start:var(--axis-gutter);font-size:12px;color:var(--muted)}
-  #motosim-wireframes .point-popup{position:absolute;z-index:4;width:min(246px,100%);padding:11px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px #0002}
-  #motosim-wireframes .popup-fields{display:grid;gap:6px;margin:7px 0}
-  #motosim-wireframes .popup-fields label{display:grid;grid-template-columns:1fr 90px;align-items:center;font-size:12px}
-  #motosim-wireframes details summary{cursor:pointer}
-  #motosim-wireframes .speed-details p{margin-top:6px;color:var(--muted)}
-  #motosim-wireframes .advanced-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
-  #motosim-wireframes .advanced-form>div{display:grid;gap:10px;align-content:start;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}
-  #motosim-wireframes .advanced-form label{min-width:0}
-  #motosim-wireframes .advanced-form label>*{min-width:0;width:100%}
-  #motosim-wireframes .advanced-form .mode-toggle{display:flex;align-items:center;gap:8px}
-  #motosim-wireframes .mode-toggle input{width:auto;margin:0}
-  #motosim-wireframes .advanced-form .tuning{grid-column:1 / -1}
-  #motosim-wireframes .tuning-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:10px}
-  #motosim-wireframes .step{display:flex;align-items:end;gap:8px;padding-top:8px}
-  #motosim-wireframes .step label{font-size:12px}
-  #motosim-wireframes .step input[type=number]{width:76px}
-  #motosim-wireframes dialog{max-width:min(360px,95%);padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text)}
-  #motosim-wireframes dialog p{margin:8px 0 12px}
-  #motosim-wireframes .vehicle-layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(19rem,42%,36rem);gap:var(--workspace-gap);flex:1}
-  #motosim-wireframes [data-view=vehicle] .fields{grid-template-columns:minmax(0,24rem) auto;justify-content:start}
-  #motosim-wireframes .bike-drawing,#motosim-wireframes .vehicle-form,#motosim-wireframes .result-body{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}
-  #motosim-wireframes .bike-drawing{display:grid;align-content:center;justify-items:center;gap:14px}
-  #motosim-wireframes .bike-drawing .motorcycle{display:block;width:100%;height:auto;max-height:540px;object-fit:contain}
-  #motosim-wireframes .vehicle-form>div{display:grid;gap:8px}
-  #motosim-wireframes .peak-spec{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr) minmax(0,1fr);gap:7px}
-  #motosim-wireframes .peak-spec input,#motosim-wireframes .peak-spec select{padding-inline:7px}
-  #motosim-wireframes #ms-profile-edit{margin-top:13px}
-  #motosim-wireframes .result-body{flex:1;min-height:125px;display:flex;align-items:center;justify-content:center;gap:10px}
-  #motosim-wireframes .project-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:14px var(--page-gutter);background:var(--panel);border-bottom:1px solid var(--line)}
-  #motosim-wireframes .project-bar h2{font-size:19px}
-  #motosim-wireframes .project-list,#motosim-wireframes #ms-run-list{list-style:none;padding:0;margin:0;display:grid;gap:7px}
-  #motosim-wireframes .project-list{grid-template-columns:repeat(auto-fill,minmax(min(100%,23rem),1fr))}
-  #motosim-wireframes .project-list a{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);text-decoration:none}
-  #motosim-wireframes .project-list a:hover{border-color:var(--accent)}
-  #motosim-wireframes .run-picker{position:relative}
-  #motosim-wireframes .run-picker summary{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 10px;white-space:nowrap}
-  #motosim-wireframes .run-menu{position:absolute;z-index:6;right:0;top:calc(100% + 5px);display:grid;gap:7px;width:min(310px,calc(100vw - 65px));padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:0 8px 24px #0002}
-  #motosim-wireframes .run-menu input,#motosim-wireframes .run-menu button{width:100%}
-  #motosim-wireframes .run-menu button{justify-content:flex-start;text-align:left}
-  #motosim-wireframes .run-menu button[aria-current=true]{color:var(--accent);background:var(--wash)}
-  #motosim-wireframes #ms-run-list{max-height:245px;overflow:auto}
-  #motosim-wireframes [data-history] .plot{cursor:default}
-  @media(max-width:640px){#motosim-wireframes .run-menu{left:0;right:auto}}
-  #motosim-wireframes .spinner{width:20px;height:20px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:ms-spin .8s linear infinite}
+  #motolab-wireframes{color-scheme:light dark;--surface:light-dark(#fafaf8,#181a20);--panel:light-dark(#fff,#20232a);--text:light-dark(#202323,#eceff1);--muted:light-dark(#565d60,#b7c0c8);--line:light-dark(#cfd6d7,#49505b);--accent:light-dark(#0e6257,#80d7bb);--on-accent:light-dark(#fff,#0d2b25);--wash:light-dark(#e8f4ef,#273b37);background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:12px;font:14px/1.4 system-ui,sans-serif}
+  #motolab-wireframes *{box-sizing:border-box}
+  #motolab-wireframes{--page-gutter:clamp(12px,2.2vw,36px);--workspace-gap:clamp(13px,1.7vw,28px);--axis-gutter:clamp(83px,10vw,116px);--route-plot-min:clamp(72px,9vw,110px);--result-plot-min:clamp(100px,15vw,160px);--result-gutter:78px}
+  #motolab-wireframes [hidden]{display:none!important}
+  #motolab-wireframes h2,#motolab-wireframes h3,#motolab-wireframes p,#motolab-wireframes figure{margin:0}
+  #motolab-wireframes h2{font-size:24px;font-weight:650;letter-spacing:-.025em}
+  #motolab-wireframes h3{font-size:17px}
+  #motolab-wireframes button,#motolab-wireframes input,#motolab-wireframes select{font:inherit;color:var(--text);min-height:35px;max-width:100%}
+  #motolab-wireframes button,#motolab-wireframes input:not([type=range]),#motolab-wireframes select{border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:6px 10px}
+  #motolab-wireframes button{cursor:pointer;display:inline-flex;gap:6px;align-items:center;justify-content:center}
+  #motolab-wireframes button:disabled{opacity:.55;cursor:default}
+  #motolab-wireframes button.main{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:650}
+  #motolab-wireframes .masthead,#motolab-wireframes .heading,#motolab-wireframes .graph-tools,#motolab-wireframes .result-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  #motolab-wireframes .masthead{background:var(--panel);border-bottom:1px solid var(--line);padding:12px var(--page-gutter);border-radius:12px 12px 0 0;justify-content:flex-start;gap:clamp(9px,1.8vw,24px)}
+  #motolab-wireframes .masthead strong{font-size:19px;letter-spacing:-.03em}
+  #motolab-wireframes #ms-run{margin-left:auto}
+  #motolab-wireframes nav,#motolab-wireframes .actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+  #motolab-wireframes nav button{border-color:transparent}
+  #motolab-wireframes nav [aria-current],#motolab-wireframes [aria-pressed=true]{background:var(--wash);color:var(--accent)}
+  #motolab-wireframes nav .results-tab{background:var(--wash);color:var(--accent);font-weight:650}
+  #motolab-wireframes nav .results-tab[aria-current]{background:var(--accent);color:var(--on-accent)}
+  #motolab-wireframes .chart-icon{width:13px;height:13px;flex:none;background:linear-gradient(currentColor,currentColor) left bottom/3px 42% no-repeat,linear-gradient(currentColor,currentColor) center bottom/3px 70% no-repeat,linear-gradient(currentColor,currentColor) right bottom/3px 100% no-repeat}
+  #motolab-wireframes .screen{padding:17px var(--page-gutter);display:flex;flex-direction:column;gap:13px;min-width:0}
+  #motolab-wireframes .fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.65fr) minmax(0,1fr);align-items:end;gap:10px}
+  #motolab-wireframes label{display:grid;gap:4px;font-weight:550}
+  #motolab-wireframes .fields>label,#motolab-wireframes .vehicle-form label{min-width:0}
+  #motolab-wireframes .fields label>*,#motolab-wireframes .vehicle-form label>*{min-width:0;width:100%}
+  #motolab-wireframes small,#motolab-wireframes .graph-tools span,#motolab-wireframes .message,#motolab-wireframes .result-top span{font-size:12px;color:var(--muted)}
+  #motolab-wireframes .message:empty{display:none}
+  #motolab-wireframes .route-workspace,#motolab-wireframes #ms-complete{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr;gap:var(--workspace-gap);flex:1}
+  #motolab-wireframes .route-controls,#motolab-wireframes .result-summary{display:grid;align-content:start;gap:12px;min-width:0}
+  #motolab-wireframes .route-plots,#motolab-wireframes .result-plots{display:flex;flex-direction:column;gap:6px;min-width:0}
+  #motolab-wireframes .graph-stack{position:relative;display:grid;grid-auto-rows:minmax(var(--route-plot-min),1fr);gap:5px;flex:1}
+  #motolab-wireframes .graph{display:grid;grid-template-columns:var(--axis-gutter) minmax(0,1fr);min-height:var(--route-plot-min);align-items:stretch}
+  #motolab-wireframes .graph-label{display:grid;align-content:center;gap:2px}
+  #motolab-wireframes .plot{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:4px;touch-action:none;cursor:crosshair}
+  #motolab-wireframes .plot svg{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
+  #motolab-wireframes .plot .grid{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+  #motolab-wireframes .plot .series{stroke:var(--accent);stroke-width:1.8;fill:none;vector-effect:non-scaling-stroke}
+  #motolab-wireframes .plot .minimum,#motolab-wireframes .plot .maximum{stroke-dasharray:5 3}
+  #motolab-wireframes .plot .end-value{position:absolute;top:var(--y);right:4px;transform:translateY(-50%);font-size:11px;background:var(--panel);color:var(--text);white-space:nowrap}
+  #motolab-wireframes .point{position:absolute;top:var(--y);left:var(--x);height:17px;width:17px;min-height:0;padding:0;transform:translate(-50%,-50%);background:transparent;border:0;cursor:grab;z-index:2}
+  #motolab-wireframes .point::after{content:"";width:8px;height:8px;border:1.5px solid var(--accent);border-radius:50%;background:var(--panel)}
+  #motolab-wireframes .point[aria-pressed=true]::after{background:var(--accent)}
+  #motolab-wireframes .crosshair{position:absolute;inset:0 auto 0 0;border-left:1px dashed var(--accent);pointer-events:none;z-index:3}
+  #motolab-wireframes .crosshair output{position:absolute;top:0;transform:translate(-50%,-50%);padding:1px 5px;background:var(--wash);white-space:nowrap;font-size:11px}
+  #motolab-wireframes .draft-point{position:absolute;width:9px;height:9px;border:2px solid var(--accent);border-radius:50%;background:var(--panel);transform:translate(-50%,-50%);pointer-events:none;z-index:3}
+  #motolab-wireframes .distance-axis{display:flex;justify-content:space-between;margin-inline-start:var(--axis-gutter);font-size:12px;color:var(--muted)}
+  #motolab-wireframes .point-popup{position:absolute;z-index:4;width:min(246px,100%);padding:11px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px #0002}
+  #motolab-wireframes .popup-fields{display:grid;gap:6px;margin:7px 0}
+  #motolab-wireframes .popup-fields label{display:grid;grid-template-columns:1fr 90px;align-items:center;font-size:12px}
+  #motolab-wireframes details summary{cursor:pointer}
+  #motolab-wireframes .speed-details p{margin-top:6px;color:var(--muted)}
+  #motolab-wireframes .advanced-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+  #motolab-wireframes .advanced-form>div{display:grid;gap:10px;align-content:start;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}
+  #motolab-wireframes .advanced-form label{min-width:0}
+  #motolab-wireframes .advanced-form label>*{min-width:0;width:100%}
+  #motolab-wireframes .advanced-form .mode-toggle{display:flex;align-items:center;gap:8px}
+  #motolab-wireframes .mode-toggle input{width:auto;margin:0}
+  #motolab-wireframes .advanced-form .tuning{grid-column:1 / -1}
+  #motolab-wireframes .tuning-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:10px}
+  #motolab-wireframes .step{display:flex;align-items:end;gap:8px;padding-top:8px}
+  #motolab-wireframes .step label{font-size:12px}
+  #motolab-wireframes .step input[type=number]{width:76px}
+  #motolab-wireframes dialog{max-width:min(360px,95%);padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text)}
+  #motolab-wireframes dialog p{margin:8px 0 12px}
+  #motolab-wireframes .vehicle-layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(19rem,42%,36rem);gap:var(--workspace-gap);flex:1}
+  #motolab-wireframes [data-view=vehicle] .fields{grid-template-columns:minmax(0,24rem) auto;justify-content:start}
+  #motolab-wireframes .bike-drawing,#motolab-wireframes .vehicle-form,#motolab-wireframes .result-body{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}
+  #motolab-wireframes .bike-drawing{display:grid;align-content:center;justify-items:center;gap:14px}
+  #motolab-wireframes .bike-drawing .motorcycle{display:block;width:100%;height:auto;max-height:540px;object-fit:contain}
+  #motolab-wireframes .vehicle-form>div{display:grid;gap:8px}
+  #motolab-wireframes .peak-spec{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr) minmax(0,1fr);gap:7px}
+  #motolab-wireframes .peak-spec input,#motolab-wireframes .peak-spec select{padding-inline:7px}
+  #motolab-wireframes #ms-profile-edit{margin-top:13px}
+  #motolab-wireframes .result-body{flex:1;min-height:125px;display:flex;align-items:center;justify-content:center;gap:10px}
+  #motolab-wireframes .project-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:14px var(--page-gutter);background:var(--panel);border-bottom:1px solid var(--line)}
+  #motolab-wireframes .project-bar h2{font-size:19px}
+  #motolab-wireframes .project-list,#motolab-wireframes #ms-run-list{list-style:none;padding:0;margin:0;display:grid;gap:7px}
+  #motolab-wireframes .project-list{grid-template-columns:repeat(auto-fill,minmax(min(100%,23rem),1fr))}
+  #motolab-wireframes .project-list a{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);text-decoration:none}
+  #motolab-wireframes .project-list a:hover{border-color:var(--accent)}
+  #motolab-wireframes .run-picker{position:relative}
+  #motolab-wireframes .run-picker summary{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 10px;white-space:nowrap}
+  #motolab-wireframes .run-menu{position:absolute;z-index:6;right:0;top:calc(100% + 5px);display:grid;gap:7px;width:min(310px,calc(100vw - 65px));padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:0 8px 24px #0002}
+  #motolab-wireframes .run-menu input,#motolab-wireframes .run-menu button{width:100%}
+  #motolab-wireframes .run-menu button{justify-content:flex-start;text-align:left}
+  #motolab-wireframes .run-menu button[aria-current=true]{color:var(--accent);background:var(--wash)}
+  #motolab-wireframes #ms-run-list{max-height:245px;overflow:auto}
+  #motolab-wireframes [data-history] .plot{cursor:default}
+  @media(max-width:640px){#motolab-wireframes .run-menu{left:0;right:auto}}
+  #motolab-wireframes .spinner{width:20px;height:20px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:ms-spin .8s linear infinite}
   @keyframes ms-spin{to{transform:rotate(360deg)}}
-  @media(prefers-reduced-motion:reduce){#motosim-wireframes .spinner{animation:none}}
-  #motosim-wireframes .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-  #motosim-wireframes .metrics>div{display:grid;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:8px}
-  #motosim-wireframes .metrics strong{font-size:16px}
-  #motosim-wireframes .result-chart{display:grid;grid-template-columns:var(--result-gutter) minmax(0,1fr);align-items:center;position:relative;flex:1;min-height:var(--result-plot-min)}
-  #motosim-wireframes .result-chart svg{position:absolute;inset:0 0 0 var(--result-gutter);width:calc(100% - var(--result-gutter));height:100%;background:var(--panel);border:1px solid var(--line)}
-  #motosim-wireframes .result-chart path{stroke:var(--accent);stroke-width:2;fill:none;vector-effect:non-scaling-stroke}
-  #motosim-wireframes .result-axis{display:flex;justify-content:space-between;margin-inline-start:var(--result-gutter);color:var(--muted)}
+  @media(prefers-reduced-motion:reduce){#motolab-wireframes .spinner{animation:none}}
+  #motolab-wireframes .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  #motolab-wireframes .metrics>div{display:grid;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:8px}
+  #motolab-wireframes .metrics strong{font-size:16px}
+  #motolab-wireframes .result-chart{display:grid;grid-template-columns:var(--result-gutter) minmax(0,1fr);align-items:center;position:relative;flex:1;min-height:var(--result-plot-min)}
+  #motolab-wireframes .result-chart svg{position:absolute;inset:0 0 0 var(--result-gutter);width:calc(100% - var(--result-gutter));height:100%;background:var(--panel);border:1px solid var(--line)}
+  #motolab-wireframes .result-chart path{stroke:var(--accent);stroke-width:2;fill:none;vector-effect:non-scaling-stroke}
+  #motolab-wireframes .result-axis{display:flex;justify-content:space-between;margin-inline-start:var(--result-gutter);color:var(--muted)}
   @media(min-width:960px){
-    #motosim-wireframes .route-workspace,#motosim-wireframes #ms-complete{grid-template-columns:clamp(13rem,22%,20rem) minmax(0,1fr);grid-template-rows:auto}
-    #motosim-wireframes .route-controls .fields,#motosim-wireframes .metrics{grid-template-columns:1fr}
-    #motosim-wireframes .advanced-form{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr)}
-    #motosim-wireframes .advanced-form .tuning{grid-column:auto}
-    #motosim-wireframes .advanced-form input:not([type=checkbox]),#motosim-wireframes .advanced-form select{max-width:24rem}
+    #motolab-wireframes .route-workspace,#motolab-wireframes #ms-complete{grid-template-columns:clamp(13rem,22%,20rem) minmax(0,1fr);grid-template-rows:auto}
+    #motolab-wireframes .route-controls .fields,#motolab-wireframes .metrics{grid-template-columns:1fr}
+    #motolab-wireframes .advanced-form{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr)}
+    #motolab-wireframes .advanced-form .tuning{grid-column:auto}
+    #motolab-wireframes .advanced-form input:not([type=checkbox]),#motolab-wireframes .advanced-form select{max-width:24rem}
   }
   @media(max-width:640px){
-    #motosim-wireframes .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
-    #motosim-wireframes .vehicle-layout,#motosim-wireframes .advanced-form{grid-template-columns:minmax(0,1fr)}
-    #motosim-wireframes .masthead{display:grid;grid-template-columns:auto minmax(min-content,1fr) auto}
-    #motosim-wireframes #ms-projects{grid-column:2;grid-row:1;justify-self:start;padding-inline:7px}
-    #motosim-wireframes .masthead nav{grid-column:1 / -1;grid-row:2}
-    #motosim-wireframes #ms-run{grid-column:3;grid-row:1}
+    #motolab-wireframes .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+    #motolab-wireframes .vehicle-layout,#motolab-wireframes .advanced-form{grid-template-columns:minmax(0,1fr)}
+    #motolab-wireframes .masthead{display:grid;grid-template-columns:auto minmax(min-content,1fr) auto}
+    #motolab-wireframes #ms-projects{grid-column:2;grid-row:1;justify-self:start;padding-inline:7px}
+    #motolab-wireframes .masthead nav{grid-column:1 / -1;grid-row:2}
+    #motolab-wireframes #ms-run{grid-column:3;grid-row:1}
   }
-  @media(max-width:410px){#motosim-wireframes .screen,#motosim-wireframes .masthead{padding:12px;gap:9px}#motosim-wireframes .graph-label,#motosim-wireframes .graph-tools{font-size:12px}#motosim-wireframes #ms-run{padding-inline:7px;font-size:13px}}
+  @media(max-width:410px){#motolab-wireframes .screen,#motolab-wireframes .masthead{padding:12px;gap:9px}#motolab-wireframes .graph-label,#motolab-wireframes .graph-tools{font-size:12px}#motolab-wireframes #ms-run{padding-inline:7px;font-size:13px}}
 </style>
 <script>
 (() => {
-  const root = document.getElementById("motosim-wireframes");
+  const root = document.getElementById("motolab-wireframes");
   const find = (selector) => root.querySelector(selector);
   const all = (selector) => [...root.querySelectorAll(selector)];
   const length = find("#ms-length");
@@ -717,7 +717,7 @@
       pendingImport = data;
       find("#ms-confirm").showModal();
     } catch {
-      message("Choose a valid MotoSim route JSON file. Speeds must satisfy max > average > min.");
+      message("Choose a valid MotoLab route JSON file. Speeds must satisfy max > average > min.");
     }
   });
   find("[data-keep]").addEventListener("click", () => find("#ms-confirm").close());
@@ -921,7 +921,7 @@
   }
 
   const initialConfig = readSettings();
-  const storageKey = "motosim-wireframe-projects-v1";
+  const storageKey = "motolab-wireframe-projects-v1";
   const newId = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16)).join("-");
   const exampleConfig = structuredClone(initialConfig);
   exampleConfig.route.defaults.elevation_m = 110;

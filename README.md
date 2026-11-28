@@ -1,37 +1,78 @@
-# MotoSim
+# MotoLab
 
-MotoSim is a project to build a configurable motorcycle physics simulator for
-studying acceleration, fuel consumption, and riding strategies. For a given
-motorcycle, route, and set of riding conditions, the user will select an economy,
-performance, or balanced objective. MotoSim will calculate a riding plan with
-speeds and gears along the route and estimate its fuel use and travel time. The
-first planned reference motorcycle is the Haojue Chopper Road 150.
+MotoLab simulates motorcycle riding plans on fixed routes. Choose a motorcycle
+and an economy, performance, or balanced objective. The simulator estimates the
+speed, gear changes, fuel use, and travel time for a solver-selected riding plan.
+The bundled reference motorcycle is the Brazilian Haojue Chopper Road 150.
 
-The first release will run offline simulations on static routes authored in
-the route editor. A future route importer will feed the same engine. Routes and
-saved results use JSON. Vehicle profiles use YAML.
+The application runs offline and saves drafts and immutable run snapshots
+locally. Static routes and results use JSON. Vehicle profiles use YAML. Python
+runs the model and a local API, and the interface uses React and TypeScript.
 
-The repository currently contains an importable Python package and development
-checks. The simulator and interface are planned. Python will handle modeling
-and simulation, with a React and TypeScript interface for configuration and
-analysis.
+## Run locally
+
+From the repository root, use Python 3.12 or newer through
+[uv](https://docs.astral.sh/uv/getting-started/installation/) and Node.js 22.12
+or newer.
+
+```shell
+npm ci
+npm run build
+uv run --locked motolab serve
+```
+
+Open [MotoLab](http://127.0.0.1:8000) and choose **New project**. The default
+1 km route is ready to simulate. The project retains one draft and a history of
+read-only runs. **Use settings as draft** restores the inputs of a selected run
+for editing. In **Simulation (advanced)**, turn off the global speed/time
+switch to optimize without those targets.
+
+The default data directory is `outputs/` in the working directory. Set
+`--data-dir` before the subcommand to use a different directory. The server
+binds to loopback. No external API, cloud service, or commercial solver is
+required to run a simulation.
+
+## Run from PyCharm
+
+Open the MotoLab repository as a project and use its `.venv` as the Python
+interpreter. Run `uv sync --locked` from the repository root to create that
+environment. Select **MotoLab** in the Run widget. The shared run
+configuration builds the frontend and opens [MotoLab](http://127.0.0.1:8000)
+in your default browser once the local server is listening.
+
+## Run and inspect results from the command line
+
+```shell
+uv run --locked motolab run --fixture hills --objective economy --time-goal-min 6
+uv run --locked motolab run --route my-route.json --vehicle my-bike.yaml --no-targets
+uv run --locked motolab show path/to/result.json
+```
+
+The run command prints the saved result path. `show` reads the summary and
+solver status from that file. MotoLab saves the solver-selected plan directly.
+Clutch slip during launch and re-engagement is approximated in the model.
+Use a different data directory for CLI writes while the server is open, or
+stop the server first.
+
+## Model and development
+
+Fuel predictions use an estimated warm-engine map and have yet to be validated
+against a Haojue dynamometer or road dataset. SciPy solves the route path model,
+and OR-Tools supplies SCIP when trip-wide constraints require a mixed-integer
+solve. An optimal result is optimal on the modeled grid. The model notes cover
+the assumptions, operating limits, and fixture benchmarks.
 
 - [Architecture](docs/architecture.md)
 - [Development roadmap](docs/roadmap.md)
-- [Interactive wireframe](docs/wireframes/motosim.html)
+- [Interactive wireframe](docs/wireframes/motolab.html)
 - [Engineering references and model choices](docs/research.md)
-
-## Development setup
-
-Use [uv](https://docs.astral.sh/uv/getting-started/installation/) with Python 3.12
-or newer. Run these commands from the repository root.
+- [Fixed-route model and benchmarks](docs/fixed-route-mvp.md)
 
 ```shell
-uv sync --locked
-uv run --locked python -c "import moto_sim"
 uv run --locked pytest
 uv run --locked ruff check .
 uv run --locked ruff format --check .
+npm run build
 ```
 
-MotoSim is distributed under the [MIT License](LICENSE).
+MotoLab is distributed under the [MIT License](LICENSE).
