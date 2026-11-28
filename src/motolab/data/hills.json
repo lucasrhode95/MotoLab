@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "name": "Rolling hills",
+  "length_m": 4500,
+  "defaults": {
+    "elevation_m": 240,
+    "temperature_k": 295.15,
+    "headwind_mps": 0,
+    "min_speed_mps": 8.333333333333334,
+    "reference_speed_mps": 15.277777777777779,
+    "max_speed_mps": 20.833333333333332
+  },
+  "points": [
+    {"distance_m": 623, "elevation_m": 264, "headwind_mps": 4},
+    {"distance_m": 1414, "elevation_m": 324, "temperature_k": 291.15},
+    {"distance_m": 1987, "elevation_m": 286, "headwind_mps": -3},
+    {"distance_m": 2526, "min_speed_mps": 5.555555555555555, "reference_speed_mps": 10.555555555555555, "max_speed_mps": 13.88888888888889},
+    {"distance_m": 3023, "elevation_m": 303},
+    {"distance_m": 3870, "elevation_m": 253, "headwind_mps": 2}
+  ]
+}

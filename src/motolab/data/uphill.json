@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "name": "Uphill 1 km",
+  "length_m": 1000,
+  "defaults": {"elevation_m": 1000, "temperature_k": 288.15, "headwind_mps": 3},
+  "points": [{"distance_m": 1000, "elevation_m": 1070}]
+}

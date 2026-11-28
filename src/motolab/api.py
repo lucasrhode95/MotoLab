@@ -1,0 +1,156 @@
+"""Loopback HTTP interface for the local React application."""
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
+
+from .domain import Draft, Input, Name, Route, Vehicle
+from .storage import Store, Worker, read_json, route_data
+
+
+class ProjectName(Input):
+    name: Name
+
+
+def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
+    store = Store(data_dir)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        with store.writer():
+            app.state.worker = Worker(store)
+            try:
+                yield
+            finally:
+                app.state.worker.close()
+
+    app = FastAPI(title="MotoLab local API", lifespan=lifespan)
+
+    @app.middleware("http")
+    async def local_origin(request: Request, call_next):
+        origin = request.headers.get("origin")
+        host = request.headers.get("host", "")
+        allowed = host.split(":")[0] in {
+            "127.0.0.1",
+            "localhost",
+            "testserver",
+        } or host.startswith("[::1]")
+        if (
+            not allowed
+            or origin
+            and origin not in {f"http://{host}", f"https://{host}"}
+        ):
+            return JSONResponse(
+                {"detail": "MotoLab accepts requests from its own local origin."},
+                status_code=403,
+            )
+        return await call_next(request)
+
+    @app.exception_handler(ValueError)
+    async def invalid(_request, error):
+        detail = (
+            "; ".join(item["msg"] for item in error.errors())
+            if isinstance(error, ValidationError)
+            else str(error)
+        )
+        return JSONResponse({"detail": detail}, status_code=422)
+
+    @app.exception_handler(FileNotFoundError)
+    async def missing(_request, _error):
+        return JSONResponse(
+            {"detail": "The requested local file or record was not found."},
+            status_code=404,
+        )
+
+    @app.get("/api/projects")
+    def projects():
+        return store.projects()
+
+    @app.post("/api/projects", status_code=201)
+    def create(body: ProjectName):
+        return store.create_project(body.name)
+
+    @app.get("/api/projects/{project}")
+    def detail(project: str):
+        return {
+            "project": read_json(store.project(project) / "project.json"),
+            "draft": store.draft(project),
+            "runs": store.runs(project),
+        }
+
+    @app.put("/api/projects/{project}/draft")
+    def save(project: str, draft: Draft):
+        return store.save_draft(project, draft)
+
+    @app.post("/api/projects/{project}/runs", status_code=202)
+    def submit(project: str, draft: Draft, request: Request):
+        return request.app.state.worker.submit(project, draft)
+
+    @app.get("/api/projects/{project}/runs/{run}")
+    def run_info(project: str, run: str):
+        folder = store.run_folder(project, run)
+        return {
+            "status": read_json(folder / "status.json"),
+            "request": read_json(folder / "request.json"),
+        }
+
+    @app.get("/api/projects/{project}/runs/{run}/result")
+    def result(project: str, run: str):
+        path = store.run_folder(project, run) / "result.json"
+        if not path.is_file():
+            raise HTTPException(404, "This run has no saved result.")
+        return FileResponse(path, media_type="application/json")
+
+    @app.get("/api/projects/{project}/runs/{run}/route")
+    def route(project: str, run: str):
+        return FileResponse(
+            store.run_folder(project, run) / "route.json",
+            filename="motolab-route.json",
+            media_type="application/json",
+        )
+
+    @app.post("/api/projects/{project}/runs/{run}/use-as-draft")
+    def use_settings(project: str, run: str):
+        return store.use_run(project, run)
+
+    @app.post("/api/routes/validate")
+    def validate_route(route: Route):
+        return route_data(route)
+
+    @app.get("/api/vehicles")
+    def vehicles():
+        return store.vehicles()
+
+    @app.post("/api/vehicles", status_code=201)
+    def create_vehicle(vehicle: Vehicle):
+        return store.save_vehicle(vehicle)
+
+    @app.put("/api/vehicles/{vehicle_id}")
+    def update_vehicle(vehicle_id: str, vehicle: Vehicle):
+        return store.save_vehicle(vehicle, vehicle_id)
+
+    if frontend is not None and (frontend / "index.html").is_file():
+        app.mount(
+            "/assets",
+            StaticFiles(directory=frontend / "assets"),
+            name="frontend-assets",
+        )
+
+        @app.get("/", include_in_schema=False)
+        @app.get("/projects/{project}", include_in_schema=False)
+        @app.get("/projects/{project}/runs/{run}", include_in_schema=False)
+        def ui():
+            return FileResponse(frontend / "index.html")
+    else:
+
+        @app.get("/", include_in_schema=False)
+        def startup():
+            return {
+                "detail": "Build the frontend with npm ci and npm run build. API documentation is at /docs."
+            }
+
+    return app

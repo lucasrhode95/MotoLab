@@ -17,14 +17,19 @@ node_modules/
 .vite/
 coverage/
 
-# Local secrets, editor settings, and OS files
+# Local IDE files. Shared PyCharm configurations in .run/ stay trackable.
+.idea/
+*.iml
+.vscode/
+.vs/
+
+# Local secrets and OS files
 .env
 .env.*
 .envrc
-.idea/
-.vscode/
 .DS_Store
 Thumbs.db
 
-# Generated simulation output
+# Local data and generated simulation runs, including custom data directories
 /outputs/
+**/projects/*/runs/

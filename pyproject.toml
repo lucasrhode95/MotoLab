@@ -3,24 +3,40 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "moto-sim"
+name = "motolab"
 version = "0.1.0"
 description = "Motorcycle physics, energy analysis, and riding strategy simulation"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = []
+dependencies = [
+    "fastapi>=0.115,<1",
+    "filelock>=3,<4",
+    "numpy>=1.26,<3",
+    "ortools>=9.12,<10",
+    "pydantic>=2,<3",
+    "pyyaml>=6,<7",
+    "scipy>=1.13,<2",
+    "uvicorn>=0.34,<1",
+]
+
+[project.scripts]
+motolab = "motolab.__main__:main"
+
+[tool.setuptools.package-data]
+motolab = ["data/*.yaml", "data/*.json"]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28,<1",
     "pytest>=8",
     "ruff>=0.11",
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["moto_sim", "moto_sim.*"]
+include = ["motolab", "motolab.*"]
 namespaces = false
 
 [tool.pytest.ini_options]

@@ -1,0 +1,60 @@
+schema_version: 1
+name: Haojue Chopper Road 150
+market: Brazil (Chopper RC/RL/RH manual; exact model year unverified)
+engine:
+  idle_rpm: 1500
+  redline_rpm: 9500
+  peak_power: {value: 11.27, unit: cv, rpm: 8000}
+  peak_torque: {value: 1.16, unit: kgf_m, rpm: 6000}
+  idle_fuel_gps: 0.045
+  base_bsfc_g_kwh: 355
+  overrun_torque_nm: 1.8
+drivetrain:
+  primary_ratio: 3.333
+  final_ratio: 3.000
+  gears: [3.083, 1.941, 1.450, 1.173, 0.960]
+  efficiency: 0.91
+  shift_time_s: 0.35
+chassis:
+  reference_mass_kg: 128
+  mass_basis: running_order
+  reference_fuel_l: 8.1
+  tank_l: 9
+  wheel_radius_m: 0.283
+  drag_area_m2: 0.65
+  rolling_coefficient: 0.015
+  grip_coefficient: 0.75
+  brake_limit_mps2: 6
+fuel:
+  name: Reference gasoline blend (assumed)
+  density_kg_l: 0.755
+provenance:
+  drivetrain_ratios:
+    kind: manufacturer
+    reference: https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
+    note: Brazil RC/RL/RH manual, pp. 45–46. Exact model year unspecified.
+  chassis_mass:
+    kind: manufacturer
+    reference: https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
+    note: 128 kg running order and 9 L total capacity. Reference fuel assumes exactly the stated minimum 90% fill. The separate catalog lists 9.5 L and dry mass.
+  engine_idle:
+    kind: manufacturer
+    reference: https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
+    note: Midpoint of the 1,400–1,600 RPM warm idle specification.
+  engine_peaks:
+    kind: manufacturer
+    reference: https://haojuemotos.com.br/storage/catalogos/CONHECA-A-CHOPPER-ROAD-150.pdf
+    note: Catalog supplies RPM for both peaks. Converted peak power agrees with the manual within its rounding.
+  engine_map:
+    kind: estimated
+    reference: https://doi.org/10.4271/2012-32-0067
+    note: The related 125 cc study supports mapped fuel modeling. No Haojue part-load, overrun, redline or reference-fuel measurements were used.
+  wheel_radius:
+    kind: estimated
+    note: Starts from the 3.50-16 rear tire nominal geometry with a small loaded-radius allowance.
+  losses:
+    kind: estimated
+    note: Drag area represents upright rider posture. Rolling resistance, grip, braking capacity, drivetrain efficiency and shift delay are provisional.
+  fuel:
+    kind: estimated
+    note: Assumed density only. Historical test blend and ambient reference conditions are unverified.
