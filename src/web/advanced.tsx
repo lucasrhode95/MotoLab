@@ -55,6 +55,9 @@ export function Advanced({ settings, readonly, update }: {
         {settings.objective === "balanced" && <Numeric label="Fuel weight (%)" help="The share of the Balanced score assigned to fuel use. The remaining share goes to travel time."
           value={settings.fuel_weight * 100} min={0} max={100} disabled={readonly}
           change={v => { if (v !== null) set("fuel_weight", v / 100); }} />}
+        <Numeric label="Clutch cycle penalty (mL)" help="Fuel-equivalent cost of each declutch and re-engage, standing for rider effort and clutch wear. The physics already charges engagement time and slip energy. 0 optimizes fuel alone; about 0.1 mL roughly halves the clutch cycles of pulse and glide for about 2% more fuel; around 1 mL removes declutched gliding."
+          value={settings.clutch_penalty_ml} min={0} max={50} disabled={readonly}
+          change={v => { if (v !== null) set("clutch_penalty_ml", v); }} />
         <Check label="Use route speed targets and time goal" help="Apply the route's speed profile and its optional Economy arrival goal. Turning this off hides both inputs in Route and keeps their values for later."
           checked={settings.use_route_targets} disabled={readonly} change={v => set("use_route_targets", v)} />
         <small>The switch applies to the entire run. A route can omit its speed profile.</small>

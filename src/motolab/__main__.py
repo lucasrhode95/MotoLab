@@ -90,6 +90,12 @@ def main():
     run.add_argument(
         "--speed-step-mps", type=float, default=0.5, help="Optimizer speed grid"
     )
+    run.add_argument(
+        "--clutch-penalty-ml",
+        type=float,
+        default=0,
+        help="Fuel-equivalent cost per declutch and re-engage cycle",
+    )
     run.add_argument("--project", help="Use an existing project")
     show = actions.add_parser("show", help="Read a saved simulation result")
     show.add_argument(
@@ -147,6 +153,7 @@ def main():
                 if args.max_time_min is None
                 else args.max_time_min * 60,
                 speed_step_mps=args.speed_step_mps,
+                clutch_penalty_ml=args.clutch_penalty_ml,
             )
             draft = store.draft(args.project) if args.project else default_draft()
             draft.route = route

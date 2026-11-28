@@ -193,6 +193,9 @@ class RouteModel:
             "balanced": (self.settings.fuel_weight, 1 - self.settings.fuel_weight),
         }
         self.fuel_weight, self.time_weight = weights[self.settings.objective]
+        self.clutch_penalty = (
+            settings.clutch_penalty_ml / 1000 * vehicle.fuel.density_kg_l
+        )
         powered_limit = redline / self.rpm_factors[-1]
         # Keep the solver control grid separate from the authored route grid.
         # A typical control interval can contain the driveline's shift delay.
@@ -722,6 +725,10 @@ class RouteModel:
                 )
                 if shifting:
                     costs = costs + SHIFT_COST_S / self.time_scale
+                elif prior is None:
+                    # Re-engaging after a declutched glide completes one clutch
+                    # cycle: a rider-effort and wear cost, like a start-up cost.
+                    costs = costs + self.clutch_penalty / self.fuel_scale
                 blocks.append(
                     Edges(
                         self.node(from_state, rows[keep]),
@@ -990,6 +997,10 @@ def plan_result(model, edges, path):
             "clutch_slip_j": slip_j,
             "declutched_time_s": sum(
                 step["duration_s"] for step in plan if not step["clutch"]
+            ),
+            "clutch_engagements": sum(
+                not left["clutch"] and right["clutch"]
+                for left, right in zip(plan, plan[1:])
             ),
             "energy_j": energy,
             "energy_residual_j": energy["drive_j"]

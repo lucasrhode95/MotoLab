@@ -180,6 +180,26 @@ deviation. A rolling finish must meet the minimum of the final traversed
 section when targets are enabled. The global switch removes speed and
 time-goal penalties, diagnostics, and the rolling finish minimum from the run.
 
+The clutch is modeled as engaged or declutched, with re-engagement time and
+slip energy charged by the physics. A slipping clutch while riding only turns
+engine power into heat, so it is never the cheapest way to cover distance
+above first-gear idle speed. Each declutch-and-re-engage cycle can also carry
+a **clutch cycle penalty** in fuel-equivalent millilitres, for rider effort
+and wear, much like a start-up cost in unit commitment. It is off by default.
+At 40 km/h on a flat 3 km road, Economy with matched average and finish speed:
+
+| Penalty per cycle | Clutch cycles | Economy | Speed swing |
+| --- | ---: | ---: | --- |
+| 0 | 24 (5.3/min) | 62.6 km/L | 31–45 km/h |
+| 0.1 mL | 11 (2.5/min) | 61.6 km/L | 29–56 km/h |
+| 0.5 mL | 7 (1.6/min) | 59.6 km/L | 25–58 km/h |
+| 1 mL or more | 0 | 54.5 km/L | 38–56 km/h |
+
+A small penalty halves the clutch work for about 2% more fuel; the plan
+glides less often with a larger speed swing. Pulse-and-glide studies for cars
+report the same trade-off with comfort penalties.
+[Whitehair, Denlinger and Fathy](https://arxiv.org/abs/2012.11435).
+
 To compare strategies fairly, set **Maximum travel time**, a hard limit that
 fixes the Economy plan's average speed, and **Finish at starting speed**, so
 no plan gains by shedding kinetic energy before the line.

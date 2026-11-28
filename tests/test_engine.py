@@ -533,3 +533,13 @@ def test_default_speed_grid_matches_a_finer_grid(vehicle):
         assert (solver["objective"] - solver["best_bound"]) / solver["objective"] < 0.02
     ratio = default["summary"]["fuel_l"] / finer["summary"]["fuel_l"]
     assert 0.98 < ratio < 1.025
+
+
+def test_clutch_cycle_penalty_trades_fuel_for_fewer_cycles(vehicle):
+    free = matched(vehicle, 40)
+    penalized = matched(vehicle, 40, clutch_penalty_ml=0.5)
+    steady = matched(vehicle, 40, clutch_penalty_ml=5)
+    cycles = [r["summary"]["clutch_engagements"] for r in (free, penalized, steady)]
+    assert cycles[0] > cycles[1] > cycles[2] == 0
+    fuel = [r["summary"]["fuel_l"] for r in (free, penalized, steady)]
+    assert fuel[0] < fuel[2] and fuel[1] < fuel[2]

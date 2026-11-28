@@ -20,6 +20,7 @@ export type Settings = {
   finish: "rolling" | "stop" | "start_speed";
   max_time_s: number | null;
   speed_step_mps: number;
+  clutch_penalty_ml: number;
   payload_kg: number;
   initial_fuel_l: number;
   use_route_targets: boolean;
@@ -88,7 +89,7 @@ export type Result = {
   summary?: {
     distance_m: number; travel_time_s: number; fuel_l: number; max_speed_mps: number;
     finish_speed_mps: number; acceleration_to_50_kph_s: number | null;
-    clutch_slip_s: number; clutch_slip_j: number; declutched_time_s?: number;
+    clutch_slip_s: number; clutch_slip_j: number; declutched_time_s?: number; clutch_engagements?: number;
   };
   speed_tracking?: {
     below_s: number; above_s: number; max_below_mps: number; max_above_mps: number; reference_rmse_mps: number;
