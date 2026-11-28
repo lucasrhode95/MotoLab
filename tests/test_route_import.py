@@ -108,7 +108,7 @@ def fake_provider(*, wind_from=90.0, elevation=lambda lat, lon: 700 + 0.0 * lat)
             "hourly": {
                 "time": hours,
                 "temperature_2m": [25.0] * 48,
-                "surface_pressure": [930.0] * 48,
+                "pressure_msl": [1013.25] * 48,
                 "wind_speed_10m": [5.0] * 48,
                 "wind_direction_10m": [wind_from] * 48,
             }
@@ -142,6 +142,34 @@ def test_elevation_smoothing_removes_spikes_and_caps_grade():
     assert smoothed.max() < 520
 
 
+def test_route_events_use_osm_node_order_merge_signals_and_filter_direction():
+    from motolab.route_import import route_events
+
+    annotation = {
+        "distance": [50.0, 20.0, 100.0, 100.0, 200.0],
+        "nodes": [1, 2, 3, 4, 5, 6],
+    }
+    overpass = {
+        "elements": [
+            {"type": "node", "id": 2, "tags": {"highway": "traffic_signals"}},
+            {"type": "node", "id": 3, "tags": {"crossing": "traffic_signals"}},
+            {
+                "type": "node",
+                "id": 4,
+                "tags": {"highway": "traffic_signals", "direction": "backward"},
+            },
+            {"type": "node", "id": 5, "tags": {"highway": "stop"}},
+            {"type": "way", "id": 9, "nodes": [1, 2, 3, 4, 5, 6], "tags": {}},
+        ]
+    }
+    events = route_events(annotation, overpass)
+    assert len(events) == 2
+    assert events[0]["distance_m"] == 50
+    assert events[0]["source"] == "osm-node:2"
+    assert events[1]["distance_m"] == 267
+    assert events[1]["kind"] == "stop_sign"
+
+
 def test_import_builds_a_route_the_simulator_accepts(tmp_path):
     fetch = fake_provider(
         wind_from=90.0, elevation=lambda lat, lon: 700 + (lon - START.longitude) * 2000
@@ -165,7 +193,11 @@ def test_import_builds_a_route_the_simulator_accepts(tmp_path):
         5 * WIND_HEIGHT_FACTOR, abs=0.05
     )
     assert lookup.at(1000).temperature_k == pytest.approx(298.15)
-    assert lookup.at(1000).pressure_pa == pytest.approx(93000)
+    sample = lookup.at(1000)
+    expected_pressure = (
+        101325 * (1 - 0.0065 * sample.elevation_m / sample.temperature_k) ** 5.25588
+    )
+    assert sample.pressure_pa == pytest.approx(expected_pressure)
     # Routing speeds become the average speed: slower first half, faster second.
     assert lookup.at(300).band[1] < lookup.at(1800).band[1]
     assert set(raw) >= {"osrm", "elevation", "weather", "request", "providers"}

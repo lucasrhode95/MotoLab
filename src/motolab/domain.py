@@ -11,7 +11,13 @@ RPM_TO_RAD_S = 2 * pi / 60
 POWER_UNITS = {"cv": 735.49875, "kW": 1000.0, "hp": 745.699872}
 TORQUE_UNITS = {"kgf_m": 9.80665, "Nm": 1.0}
 SPEED_FIELDS = ("min_speed_mps", "reference_speed_mps", "max_speed_mps")
-ENV_FIELDS = ("elevation_m", "temperature_k", "headwind_mps", "pressure_pa")
+ENV_FIELDS = (
+    "elevation_m",
+    "temperature_k",
+    "headwind_mps",
+    "pressure_pa",
+    "sea_level_pressure_pa",
+)
 Positive = Annotated[float, Field(gt=0)]
 Fraction = Annotated[float, Field(ge=0, le=1)]
 Name = Annotated[str, Field(min_length=1, max_length=80)]
@@ -73,6 +79,12 @@ class FuelInjection(Input):
     idle_equivalence: Annotated[float, Field(ge=0.8, le=1.6)] = 1.0
     full_load_equivalence: Annotated[float, Field(ge=0.8, le=1.6)] = 1.10
     fuel_cut_rpm: Annotated[float, Field(ge=0, le=24000)] | None = 2000
+
+
+class StartStop(Input):
+    enabled: bool = False
+    minimum_stop_s: Annotated[float, Field(ge=0, le=60)] = 3
+    restart_fuel_idle_s: Annotated[float, Field(ge=0, le=60)] = 5
 
 
 FuelSystem = Annotated[Carburetor | FuelInjection, Field(discriminator="kind")]
@@ -190,6 +202,7 @@ class Vehicle(Input):
     drivetrain: Drivetrain
     chassis: Chassis
     fuel: Fuel = Field(default_factory=Fuel)
+    start_stop: StartStop = Field(default_factory=StartStop)
     sources: str = Field(default="", max_length=20000)
 
     @model_validator(mode="before")
@@ -241,6 +254,7 @@ class Conditions(Input):
     temperature_k: Annotated[float, Field(ge=233.15, le=333.15)] | None = None
     headwind_mps: Annotated[float, Field(ge=-60, le=60)] | None = None
     pressure_pa: Annotated[float, Field(ge=50000, le=110000)] | None = None
+    sea_level_pressure_pa: Annotated[float, Field(ge=80000, le=110000)] | None = None
     min_speed_mps: Annotated[float, Field(ge=0, le=300)] | None = None
     reference_speed_mps: Annotated[float, Field(gt=0, le=300)] | None = None
     max_speed_mps: Annotated[float, Field(gt=0, le=500)] | None = None
@@ -248,6 +262,17 @@ class Conditions(Input):
 
 class Point(Conditions):
     distance_m: Annotated[float, Field(ge=0)]
+
+
+class RouteEvent(Input):
+    distance_m: Annotated[float, Field(ge=0)]
+    kind: Literal["traffic_light", "stop_sign", "give_way", "level_crossing"]
+    mode: Literal["probabilistic", "open", "closed"] | None = None
+    closed_s: Annotated[float, Field(gt=0, le=600)] | None = None
+    open_s: Annotated[float, Field(gt=0, le=600)] | None = None
+    probability_closed: Fraction | None = None
+    wait_s: Annotated[float, Field(ge=0, le=3600)] | None = None
+    source: str = Field(default="", max_length=100)
 
 
 class Route(Input):
@@ -262,6 +287,7 @@ class Route(Input):
     track: list[tuple[float, float, float]] = Field(
         default_factory=list, max_length=20000
     )  # (distance_m, latitude_deg, longitude_deg)
+    events: list[RouteEvent] = Field(default_factory=list, max_length=20000)
 
     @model_validator(mode="after")
     def check_path(self):
@@ -283,6 +309,11 @@ class Route(Input):
                 "The map track must start at zero with increasing distances and valid coordinates"
             )
         RouteLookup(self)
+        if any(event.distance_m > self.length_m for event in self.events):
+            raise ValueError("Route event distances must fall within the route")
+        distances = sorted(event.distance_m for event in self.events)
+        if any(right - left < 5 for left, right in zip(distances, distances[1:])):
+            raise ValueError("Route events must be at least 5 m apart")
         return self
 
 
@@ -367,8 +398,10 @@ class RouteLookup:
                     raise ValueError(
                         f"Speed limits must satisfy min < max at {distance:g} m"
                     )
+        self.events = route.events
         self.knots = sorted(
             {x for series in self.series.values() for x in series.x if x > 0}
+            | {event.distance_m for event in self.events if event.distance_m > 0}
             | {self.length}
         )
 
@@ -393,13 +426,19 @@ class RouteLookup:
         if not 0 <= distance_m <= self.length:
             raise ValueError("Distance is outside the route")
         elevation, slope = self.series["elevation_m"].at(distance_m)
+        temperature = self.series["temperature_k"].at(distance_m)[0]
+        pressure = None
+        if "pressure_pa" in self.series:
+            pressure = self.series["pressure_pa"].at(distance_m)[0]
+        elif "sea_level_pressure_pa" in self.series:
+            sea_level_pressure = self.series["sea_level_pressure_pa"].at(distance_m)[0]
+            ratio = max(1e-6, 1 - 0.0065 * elevation / temperature)
+            pressure = sea_level_pressure * ratio**5.25588
         return LocalRoad(
             elevation,
-            self.series["temperature_k"].at(distance_m)[0],
+            temperature,
             self.series["headwind_mps"].at(distance_m)[0],
-            self.series["pressure_pa"].at(distance_m)[0]
-            if "pressure_pa" in self.series
-            else None,
+            pressure,
             slope,
             self.band_at(distance_m),
         )
@@ -428,6 +467,12 @@ class Settings(Input):
     below_weight: Annotated[float, Field(ge=0, le=10000)] = 22
     above_weight: Annotated[float, Field(ge=0, le=10000)] = 55
     reference_weight: Annotated[float, Field(ge=0, le=10000)] = 5
+    event_visibility_m: Annotated[float, Field(ge=20, le=1000)] = 100
+    traffic_light_closed_s: Annotated[float, Field(gt=0, le=600)] = 50
+    traffic_light_open_s: Annotated[float, Field(gt=0, le=600)] = 40
+    traffic_light_probability_closed: Fraction = 0.56
+    traffic_light_wait_s: Annotated[float, Field(ge=0, le=600)] = 25
+    stop_sign_wait_s: Annotated[float, Field(ge=0, le=600)] = 3
 
     @model_validator(mode="after")
     def ordered_steps(self):

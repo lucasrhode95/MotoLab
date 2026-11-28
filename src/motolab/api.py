@@ -177,7 +177,11 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
         )
         with store.lock:
             key = store.save_import(route, raw)
-        return {"route": route_data(route), "import_id": key}
+        return {
+            "route": route_data(route),
+            "import_id": key,
+            "event_import_warning": raw.get("event_import_warning"),
+        }
 
     @app.get("/api/vehicles")
     def vehicles():

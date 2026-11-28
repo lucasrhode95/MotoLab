@@ -26,6 +26,7 @@ import numpy as np
 from .domain import Route
 
 OSRM_URL = "https://router.project-osrm.org/route/v1/driving/"
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODER_URL = "https://photon.komoot.io/api/"
@@ -230,7 +231,7 @@ def osrm_route(start, end, fetch):
         {
             "overview": "full",
             "geometries": "geojson",
-            "annotations": "distance,duration,speed",
+            "annotations": "distance,duration,speed,nodes",
         },
     )
     if response.get("code") != "Ok" or not response.get("routes"):
@@ -238,6 +239,150 @@ def osrm_route(start, end, fetch):
             f"OSRM found no route: {response.get('message', response.get('code'))}"
         )
     return response
+
+
+def fetch_overpass(node_ids):
+    """Fetch route nodes and their parent ways in a single Overpass query."""
+    ids = ",".join(map(str, node_ids))
+    query = (
+        "[out:json][timeout:25];"
+        f"node(id:{ids})->.route_nodes;.route_nodes out tags;"
+        "way(bn.route_nodes);out body;"
+    )
+    request = Request(
+        OVERPASS_URL,
+        data=query.encode("utf-8"),
+        headers={
+            "User-Agent": USER_AGENT,
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=35) as response:
+            return json.load(response)
+    except (HTTPError, URLError, TimeoutError, ValueError) as error:
+        raise ImportFailed(f"Overpass could not be reached: {error}") from error
+
+
+def route_events(annotation, overpass):
+    """Project exact tagged OSRM route nodes and merge intersection signals."""
+    node_ids = annotation.get("nodes") or []
+    distances = np.r_[0.0, np.cumsum(annotation["distance"])]
+    elements = overpass.get("elements", [])
+    nodes = {
+        element["id"]: element for element in elements if element["type"] == "node"
+    }
+    ways = [element for element in elements if element["type"] == "way"]
+    parent_ways = {}
+    for way in ways:
+        for node_id in way.get("nodes", []):
+            parent_ways.setdefault(node_id, []).append(way)
+    positions = {}
+    for index, node_id in enumerate(node_ids):
+        positions.setdefault(node_id, []).append(index)
+
+    def direction_matches(tags, node_index, way):
+        tags_by_node = tags
+        direction_tags = [
+            tags_by_node.get("direction"),
+            tags_by_node.get("traffic_signals:direction"),
+            tags_by_node.get("stop:direction"),
+        ]
+        if not any(value in {"forward", "backward"} for value in direction_tags):
+            return True
+        way_nodes = way.get("nodes", [])
+        way_positions = {node_id: index for index, node_id in enumerate(way_nodes)}
+        for at in positions.get(node_ids[node_index], []):
+            previous = next(
+                (
+                    way_positions[node_ids[i]]
+                    for i in range(at - 1, -1, -1)
+                    if node_ids[i] in way_positions
+                ),
+                None,
+            )
+            following = next(
+                (
+                    way_positions[node_ids[i]]
+                    for i in range(at + 1, len(node_ids))
+                    if node_ids[i] in way_positions
+                ),
+                None,
+            )
+            if previous is None or following is None or previous == following:
+                continue
+            forward = following > previous
+            return all(
+                value not in {"forward", "backward"} or (value == "forward") == forward
+                for value in direction_tags
+            )
+        return True
+
+    signals = []
+    result = []
+    for node_id, node in nodes.items():
+        tags = node.get("tags", {})
+        indexes = positions.get(node_id, [])
+        if not indexes:
+            continue
+        index = indexes[0]
+        node_ways = parent_ways.get(node_id, [])
+        if node_ways and not any(
+            direction_matches(tags, index, way) for way in node_ways
+        ):
+            continue
+        kind = None
+        event = {"distance_m": float(distances[index]), "source": f"osm-node:{node_id}"}
+        if tags.get("highway") == "traffic_signals":
+            kind = "traffic_light"
+        elif tags.get("crossing") == "traffic_signals":
+            kind = "traffic_light"
+            event.update(
+                closed_s=25.0, open_s=45.0, probability_closed=25 / 70, wait_s=12.5
+            )
+        elif tags.get("highway") == "stop" or tags.get("stop") == "all":
+            kind = "stop_sign"
+            event["distance_m"] = max(0.0, event["distance_m"] - 3.0)
+            event["wait_s"] = 3.0
+        elif tags.get("highway") == "give_way":
+            kind = "give_way"
+        if kind == "traffic_light":
+            event["kind"] = kind
+            signals.append(event)
+        elif kind:
+            event["kind"] = kind
+            result.append(event)
+
+    merged_signals = []
+    for signal in sorted(signals, key=lambda event: event["distance_m"]):
+        if (
+            merged_signals
+            and signal["distance_m"] - merged_signals[-1]["distance_m"] <= 30
+        ):
+            continue
+        signal.setdefault("closed_s", 50.0)
+        signal.setdefault("open_s", 40.0)
+        signal.setdefault("probability_closed", 0.56)
+        signal.setdefault("wait_s", 25.0)
+        merged_signals.append(signal)
+    result.extend(merged_signals)
+
+    result = [
+        event for event in result if 20 <= event["distance_m"] <= distances[-1] - 20
+    ]
+    result.sort(key=lambda event: event["distance_m"])
+    merged = []
+    for event in result:
+        if merged and event["distance_m"] - merged[-1]["distance_m"] < 5:
+            if (
+                event["kind"] == "traffic_light"
+                and merged[-1]["kind"] != "traffic_light"
+            ):
+                merged[-1] = event
+            continue
+        merged.append(event)
+    return merged
 
 
 @lru_cache(maxsize=12)
@@ -273,7 +418,14 @@ def preview_route(start, end):
 
 
 def import_route(
-    start, end, *, departure=None, name=None, spacing_m=50.0, fetch=fetch_json
+    start,
+    end,
+    *,
+    departure=None,
+    name=None,
+    spacing_m=50.0,
+    fetch=fetch_json,
+    overpass_provider=None,
 ):
     """Build route JSON and the raw provider responses for a trip.
 
@@ -296,6 +448,31 @@ def import_route(
     segment_ends = np.r_[0.0, np.cumsum(annotation["distance"])]
     segment_speeds = np.asarray(annotation["speed"], dtype=float)
     segment_times = np.r_[0.0, np.cumsum(annotation["duration"])]
+    events = []
+    node_ids = annotation.get("nodes") or []
+    if node_ids and len(node_ids) == len(annotation["distance"]) + 1:
+        try:
+            provider = overpass_provider or fetch_overpass
+            replies = []
+            for first in range(0, len(node_ids), 3000):
+                replies.append(provider(node_ids[first : first + 3000]))
+            overpass = {
+                "elements": list(
+                    {
+                        (item["type"], item["id"]): item
+                        for reply in replies
+                        for item in reply.get("elements", [])
+                    }.values()
+                )
+            }
+            raw["overpass"] = overpass
+            events = route_events(annotation, overpass)
+        except (ImportFailed, KeyError, TypeError, ValueError) as error:
+            raw["event_import_warning"] = str(error)
+    else:
+        raw["event_import_warning"] = (
+            "OSRM did not provide node IDs, so route events were not imported."
+        )
 
     track = route_track(path, round(float(segment_ends[-1]), 2))
 
@@ -345,7 +522,7 @@ def import_route(
             {
                 "latitude": ",".join(f"{latitudes[i]:.5f}" for i in idx),
                 "longitude": ",".join(f"{longitudes[i]:.5f}" for i in idx),
-                "hourly": "temperature_2m,surface_pressure,wind_speed_10m,wind_direction_10m",
+                "hourly": "temperature_2m,pressure_msl,wind_speed_10m,wind_direction_10m",
                 "wind_speed_unit": "ms",
                 "timezone": "UTC",
                 "forecast_days": min(16, days),
@@ -371,7 +548,7 @@ def import_route(
             values = item["hourly"]
             fields[float(distances[i])].update(
                 temperature_k=round(values["temperature_2m"][hour] + 273.15, 2),
-                pressure_pa=round(values["surface_pressure"][hour] * 100, 1),
+                sea_level_pressure_pa=round(values["pressure_msl"][hour] * 100, 1),
                 headwind_mps=round(
                     float(
                         headwind(
@@ -400,6 +577,7 @@ def import_route(
             "track": track,
             "defaults": {},
             "points": points,
+            "events": events,
         }
     )
     raw["request"] = {
