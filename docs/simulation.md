@@ -1,6 +1,6 @@
-# Fixed-route MVP model and benchmarks
+# Simulation model and benchmarks
 
-The CLI and local API use the same route-wide optimization model and save the
+The local API runs the route-wide optimization model and saves the
 selected transitions with speed, gear, clutch, engine load, braking, fuel and
 time. The result includes the exact route, vehicle and settings used.
 
@@ -101,24 +101,51 @@ cold that narrowed when warm.
   energy balance includes aerodynamic, rolling, grade, drive and braking work
   and the kinetic energy of the wheels. The model omits rollback, cold start,
   lateral and pitch dynamics, and thermal effects.
-- Declutched intervals idle and the selected gear is free: a glide can end in
-  any gear. Clutch engagement brings the crank from its free speed `ω₀` to
-  the gearbox speed `ω`. The wheels supply `J·ω·(ω − ω₀)`, of which
-  `½J·(ω − ω₀)²` is slip heat. After a gear change the crank starts from the
-  previous gear's speed, slowed by friction and pumping during the shift
-  delay. First gear may slip at low speed during launch.
-- The editable route step aligns authored breakpoints. The control grid
-  preserves those effective breakpoints and uses a nominal interval at least
-  as large as the chosen step, 12.5 m, the route length divided by 1,000,
-  and an allowance based on geared speed and shift time. Speeds are spaced at
-  the configured speed step (0.5 m/s by default) in the powered region, with
-  explicit initial and terminal values. The stopped finish uses 0.35 m/s.
+- Drive force uses the rear tire's available grip. The normal load transfers
+  rearward by `(m·a + F_grade)·h/L`, where `h` is combined rider and bike
+  center-of-gravity height and `L` is wheelbase. The model rejects positive
+  drive when the front normal force would be negative. The Haojue's 1.285 m
+  wheelbase comes from the manual. The 55% rear share, 0.59 m CG height and
+  16 N·m crank-side clutch capacity are estimates. Braking still uses both wheels.
+  [Haojue owner's manual](https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAJOUE-CHOPPER-ROAD-150.pdf)
+  · [Motorcycle load-transfer derivation](https://fenix.tecnico.ulisboa.pt/downloadFile/1407770020547901/Master%20Thesis.pdf).
+- A standing start can select 1,800, 2,250, 3,000, 4,500 or 6,000 RPM on the
+  bundled bike. The graph charges time and fuel for the initial spin-up.
+  It holds the chosen RPM while the clutch slips until the gearbox catches up.
+  Fuel uses separate slip and locked operating points within an interval
+  that crosses lock-up. The clutch transmits finite torque and dissipates
+  heat at the speed difference. The crank accelerates with the wheel after
+  lock-up. Optional comfort and minimum release-time limits are off by default.
+  A creeping start below first-gear idle speed can also start in slip mode,
+  with its initial engine speed already set to the chosen RPM.
+- Declutched intervals idle. Each sequential click takes 0.25 s by default.
+  A coupled shift includes its configured shift time and clutch synchronization.
+  Short intervals can share a coast-to-engaged transition. Re-engagement
+  brings the crank from its free speed `ω₀` to gearbox speed `ω` at a wheel
+  work cost of `J·ω·(ω − ω₀)`. Slip heat is `½J·(ω − ω₀)²`.
+- Speed and RPM traces include stationary spin-up, slip, lock and the two
+  sides of a shift boundary. Engine load is a held interval estimate.
+- The adaptive grid preserves route breakpoints exactly. A bisection chooses
+  the time scale `τ`, and the regular step is expected speed times `τ`,
+  bounded by the selected minimum, maximum and interval budget. Expected
+  speed follows the reference pace with acceleration and stopping envelopes.
+  Extra caps resolve standing starts, stopped finishes and the 120 m around
+  speed-band and grade changes. Regular step lengths are rounded down to a
+  small set to reuse calculations. Authored points and zone boundaries can
+  create shorter remainders.
+- The speed lattice is normally 0.5 m/s. At the first half meter, the model
+  adds speeds that split the initial constant-acceleration 1 m command.
+  Short cells at high speed would hide gentle speed changes on a discrete
+  lattice. The mesh keeps such cells mainly where conditions demand them,
+  and natural glide edges cross several cells before snapping to grid speed.
+  If the graph exceeds its limit, the solver first reduces the distance
+  interval budget, then coarsens the speed lattice as a fallback.
 
 ## Solver model
 
 The optimizer maps route conditions, vehicle parameters and settings to a
-directed acyclic graph. A node records the station, speed and either the
-engaged gear or the declutched state. Each edge represents an allowed
+directed acyclic graph. A node records the station, speed, selected gear and
+clutch state. During launch the state also carries the selected slip RPM. Each edge represents an allowed
 transition, with predicted time, fuel, and objective cost. For a distance
 interval `ds`, the required acceleration is `(v_end² - v_start²) / (2 ds)`.
 The necessary wheel force follows from effective mass times acceleration
@@ -154,8 +181,8 @@ runs an exact time-constrained label search on the union of every plan found.
 For an Economy time goal, weighted shortest-path solves provide an incumbent
 and a lower bound for the piecewise-linear lateness cost. SCIP handles small
 coupled cases, up to 60,000 transitions and 15 seconds, and never replaces a
-better plan. A graph projected above 8 million transitions is rebuilt with
-a coarser speed grid (1, then 2 m/s), which lets routes of 15 km and more run.
+better plan. A graph projected above 8 million transitions first reduces the distance
+budget. Only then does it try the coarser 1 or 2 m/s speed lattice.
 
 ### Continuous speeds for long routes
 
@@ -174,12 +201,15 @@ grid:
   of the force curve are lowered to stay under it, and chords of 1/v lie
   above it. Drag uses the mean of squared speeds, which never understates
   resistance. Clutch re-engagement costs force, spin-up work and idle fuel.
-- Launches and stops below 3 m/s keep the graph's speeds.
+- Standing-start slip, spanning shifts and intervals below 3 m/s keep
+  their validated graph speeds.
 - The continuous plan is replayed through the exact physics, and kept only
   if it scores better than the graph plan.
 
 **Continuous speeds** is automatic by default: it runs when a route needed a
 coarser grid. Fits are cached per vehicle, gear and air density.
+
+Measurements from the earlier uniform-distance mesh illustrate the refinement's effect.
 
 | Route | Grid only | With continuous speeds |
 | --- | --- | --- |
@@ -215,32 +245,113 @@ Traffic sets the pace: the effective band then stretches to include the
 average, so riding with traffic carries no band penalty.
 The provisional weights are 22 for below, 55 for above, and 5 for average
 deviation. A rolling finish must meet the minimum of the final traversed
-section when targets are enabled. The global switch removes speed and
-time-goal penalties, diagnostics, and the rolling finish minimum from the run.
+section when targets are enabled. The speed chart switch ignores its saved speed targets, penalties, diagnostics,
+and rolling finish minimum when off. The optional Economy arrival goal is
+independent of that switch.
 
 The clutch is modeled as engaged or declutched, with re-engagement time and
 slip energy charged by the physics. A slipping clutch while riding only turns
 engine power into heat, so it is never the cheapest way to cover distance
 above first-gear idle speed. Each declutch-and-re-engage cycle can also carry
 a **clutch cycle penalty** in fuel-equivalent millilitres, for rider effort
-and wear, much like a start-up cost in unit commitment. It is off by default.
+and wear, much like a start-up cost in unit commitment. The default penalty is 0.1 mL per cycle.
 At 40 km/h on a flat 3 km road, Economy with matched average and finish speed:
 
 | Penalty per cycle | Clutch cycles | Economy | Speed swing |
 | --- | ---: | ---: | --- |
-| 0 | 24 (5.3/min) | 62.6 km/L | 31–45 km/h |
-| 0.1 mL | 11 (2.5/min) | 61.6 km/L | 29–56 km/h |
-| 0.5 mL | 7 (1.6/min) | 59.6 km/L | 25–58 km/h |
-| 1 mL or more | 0 | 54.5 km/L | 38–56 km/h |
+| 0 mL | 24 (5.4/min) | 62.3 km/L | 34–49 km/h |
+| 0.1 mL | 11 (2.4/min) | 61.5 km/L | 25–54 km/h |
+| 0.5 mL | 7 (1.6/min) | 60.1 km/L | 25–58 km/h |
+| 1 mL | 0 (0.0/min) | 54.5 km/L | 38–58 km/h |
 
-A small penalty halves the clutch work for about 2% more fuel; the plan
-glides less often with a larger speed swing. Pulse-and-glide studies for cars
+A nonzero penalty reduces clutch cycling and can change the speed swing. Pulse-and-glide studies for cars
 report the same trade-off with comfort penalties.
 [Whitehair, Denlinger and Fathy](https://arxiv.org/abs/2012.11435).
+
+## Route events and stop-start
+
+The map importer matches OSRM's ordered route-node annotation to OSM nodes
+queried from Overpass. It imports `highway=traffic_signals`,
+`crossing=traffic_signals`, `highway=stop` / `stop=all`, and `highway=give_way`.
+Directional node and parent-way tags are checked against the route's direction.
+Signals within 30 m along the route are merged at the first signal reached;
+stop nodes are placed 3 m before their mapped point. Events within 20 m of
+either route endpoint are omitted. Source node and way IDs are preserved. OSM
+coverage is incomplete, particularly for stop signs; imported events are
+editable and raw provider responses are stored with the import.
+
+Stop signs and closed lights require arrival at `STOP_SPEED = 0.35 m/s`. Their
+wait is added to trip time and the route objective. A running engine burns its
+modeled idle flow during the wait. A vehicle profile may enable start-stop:
+after its configured minimum wait, idle fuel is replaced by a restart-fuel
+estimate. Stationary waiting does not count as a speed-band violation. Open
+lights do not add a stop or wait. Give-way events are displayed but do not yet
+alter the riding plan.
+
+Default estimates are 50 s closed / 40 s open with a 0.56 closed probability
+and 25 s wait for a vehicle signal, 25 s / 45 s and 12.5 s wait for a
+signalized pedestrian crossing, and 3 s for a stop sign. These are editable
+engineering assumptions, not timings specified by the [Brazilian MBST Volume
+V](https://www.gov.br/transportes/pt-br/assuntos/transito/arquivos-senatran/docs/Sinalizacao_semaforicavol_V_alterado.pdf/%40%40display-file/file).
+That manual describes signal phases and requires local signal programs to be
+assessed; a uniform cycle cannot be inferred for every intersection.
+
+For probabilistic signals, MotoLab currently solves all-open, all-closed, and
+most-likely traces with the signal state known from the start. The visibility
+setting is recorded, but a shared plan before the reveal point is not yet
+modeled. One-light expected fuel, time, and score are probability-weighted
+exactly. With multiple lights, mixed outcomes use a most-likely representative,
+so expected totals are approximate. The phase is treated as static during each
+approach. Probabilistic route events skip pooled-label/SCIP and continuous-LP
+refinement; the result detail reports these solver limitations.
 
 To compare strategies fairly, set **Maximum travel time**, a hard limit that
 fixes the Economy plan's average speed, and **Finish at starting speed**, so
 no plan gains by shedding kinetic energy before the line.
+
+## Standing-start benchmark
+
+The flat 1 km benchmark starts from rest with the bundled Haojue, an 80 kg
+rider, and 4 L fuel. The reference speed is 50 km/h and the soft band is
+0–50.4 km/h until 100 m, then 49.0–50.4 km/h. The reference-deviation weight
+is 0.1 so the initial speed error does less to dictate launch intensity.
+Balanced uses its default 50% fuel weight. Rider limits are off. The cruise
+column measures the next 500 m after the first crossing of 50 km/h.
+
+| Objective | Into second (s) | Into second (m) | Slip RPM | 0–50 km/h (s) | First 100 m fuel (mL) | Share of trip fuel | Next 500 m (km/h) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Economy | 5.09 | 21.4 | 1,800 | 16.74 | 4.05 | 17.2% | 49.4 |
+| Balanced | 3.45 | 14.9 | 3,000 | 14.23 | 5.41 | 22.2% | 50.1 |
+| Performance | 3.98 | 22.2 | 6,000 | 8.71 | 7.77 | 16.8% | 50.4 |
+
+First-meter mean acceleration is 2.00, 3.13 and 4.50 m/s² for Economy,
+Balanced and Performance, respectively. Performance uses the high-RPM
+engine torque and keeps first longer. A higher launch intensity does not
+necessarily mean an earlier upshift.
+
+| Minimum step | Economy first 100 m (s / mL) | Balanced first 100 m (s / mL) | Performance first 100 m (s / mL) |
+| --- | ---: | ---: | ---: |
+| 2 m | 14.033 / 4.329 | 12.603 / 5.013 | 10.745 / 7.455 |
+| 1 m | 14.920 / 4.048 | 11.825 / 5.413 | 10.664 / 7.766 |
+| 0.5 m | 14.920 / 4.048 | 11.825 / 5.413 | 10.664 / 7.766 |
+
+The 1 m and 0.5 m runs differ by less than 0.01% in first-100 m time and
+fuel. Both hold one acceleration command through the first metre. The
+0.5 m mesh integrates that command in two pieces and can resolve later
+controls more finely when the budget permits. The 2 m mesh changes some
+gear and clutch decisions, so the convergence claim applies to the stated
+benchmark and the 1 m to 0.5 m comparison.
+
+The owner's approximate 2–3 s to settle the clutch and reach second is a
+calibration reference. An example rider setting is a 0.65 s minimum slip
+release time and 2.8 m/s² comfortable launch acceleration. With Balanced
+on this route it chooses 1,800 RPM and selects second at 3.68 s. Use
+measured starts to tune such settings for a particular rider and route.
+
+A flat 15 km route and a 15 km route with the bundled rolling-hills
+profile extended to 15 km retained the default 0.5 m/s speed lattice.
+Routes with many mandatory points can still need a coarser lattice.
+The selected lattice and interval count are saved with the result.
 
 ## Fixture results
 
@@ -249,31 +360,33 @@ fuel, a standing start, and a rolling finish. These are model predictions.
 
 | Route | Targets | Objective | Time (s) | Fuel (mL) | Finish (km/h) |
 | --- | --- | --- | ---: | ---: | ---: |
-| Flat, 1 km | On | Economy | 80.1 | 21.5 | 37.8 |
-| Flat, 1 km | On | Balanced | 76.8 | 23.4 | 41.4 |
-| Flat, 1 km | On | Performance | 73.6 | 30.7 | 52.2 |
-| Hills, 4.5 km | On | Economy | 366.5 | 92.9 | 32.4 |
-| Hills, 4.5 km | Off | Economy | 637.5 | 65.9 | 21.6 |
-| Downhill, 1 km | Off | Economy | 70.5 | 3.3 | 77.4 |
+| Flat, 1 km | On | Economy | 79.5 | 22.4 | 39.6 |
+| Flat, 1 km | On | Balanced | 75.9 | 24.6 | 41.4 |
+| Flat, 1 km | On | Performance | 72.7 | 36.9 | 52.2 |
+| Hills, 4.5 km | On | Economy | 365.4 | 93.7 | 32.4 |
+| Hills, 4.5 km | Off | Economy | 638.9 | 65.5 | 19.8 |
+| Downhill, 1 km | Off | Economy | 70.3 | 3.2 | 77.4 |
 
 ## Riding strategy study
 
 Flat 3 km road, Economy, hard travel-time limit at the stated average speed,
-starting and finishing at that speed, 25 m and 0.5 m/s grid. Steady cruise
+starting and finishing at that speed, using the adaptive distance mesh and a
+0.5 m/s speed lattice. Steady cruise
 is the best gear at constant speed. Solver gaps were below 2%.
 
-| Average | Carburetor steady | Carburetor optimal | Gain | Declutched | Speed swing | Injection steady | Injection optimal | Gain |
+| Average | Carburetor steady | Carburetor solved | Gain | Declutched | Speed swing | Injection steady | Injection solved | Gain |
 | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
-| 30 km/h | 64.7 km/L | 73.3 km/L | +13% | 64% | 23–38 km/h | 70.4 km/L | 81.0 km/L | +15% |
-| 40 km/h | 54.1 km/L | 62.6 km/L | +16% | 60% | 31–45 km/h | 58.9 km/L | 67.7 km/L | +15% |
-| 50 km/h | 44.5 km/L | 50.1 km/L | +13% | 53% | 41–63 km/h | 48.5 km/L | 54.2 km/L | +12% |
-| 60 km/h | 36.6 km/L | 39.7 km/L | +9% | 44% | 52–70 km/h | 39.8 km/L | 43.0 km/L | +8% |
-| 70 km/h | 30.3 km/L | 31.4 km/L | +4% | 31% | 59–79 km/h | 33.0 km/L | 34.0 km/L | +3% |
-| 80 km/h | 25.4 km/L | ≈ steady | 0% | 0% | — | 27.7 km/L | ≈ steady | 0% |
+| 30 km/h | 64.7 km/L | 73.1 km/L | +13.1% | 64% | 23–38 km/h | 70.4 km/L | 80.7 km/L | +14.6% |
+| 40 km/h | 54.1 km/L | 62.3 km/L | +15.1% | 60% | 34–49 km/h | 58.9 km/L | 68.4 km/L | +16.0% |
+| 50 km/h | 44.5 km/L | 50.2 km/L | +12.7% | 53% | 41–63 km/h | 48.5 km/L | 54.1 km/L | +11.6% |
+| 60 km/h | 36.6 km/L | 39.7 km/L | +8.7% | 44% | 52–70 km/h | 39.8 km/L | 42.8 km/L | +7.5% |
+| 70 km/h | 30.3 km/L | 31.4 km/L | +3.6% | 31% | 59–79 km/h | 33.0 km/L | 34.0 km/L | +3.0% |
+| 80 km/h | 25.4 km/L | 25.3 km/L | -0.2% | 3% | 67–81 km/h | 27.7 km/L | 27.6 km/L | -0.1% |
 
 Pulse and glide, a pulse in top gear near 80–90% load followed by a
 declutched glide, beats steady cruise at low and medium speed. Its advantage
-shrinks as aerodynamic drag grows, and steady cruise is optimal by 80 km/h.
+shrinks as aerodynamic drag grows. At 80 km/h the steady baseline and the
+solved plan have similar fuel use.
 This agrees with optimal-control studies of the strategy for cars, which
 find a critical speed above which steady driving is optimal.
 [Whitehair, Denlinger and Fathy](https://arxiv.org/abs/2012.11435)
@@ -283,16 +396,15 @@ penalty, idle fuel and drivetrain losses, all of which need measurement.
 
 Grid convergence on a 2 km version at 40 and 50 km/h, carburetor:
 
-| Speed step | 40 km/h, 25 m | 50 km/h, 25 m |
+| Speed step | 40 km/h | 50 km/h |
 | --- | ---: | ---: |
-| 1.0 m/s | 60.3 km/L | 48.2 km/L |
-| 0.5 m/s (default) | 61.7 km/L | 49.9 km/L |
-| 0.25 m/s | 62.6 km/L | 49.9 km/L |
+| 1 m/s | 60.7 km/L | 48.3 km/L |
+| 0.5 m/s (default) | 62.2 km/L | 50.1 km/L |
+| 0.25 m/s | 62.3 km/L | 50.3 km/L |
 
-A 1 m/s grid understates the optimum by 3–4%. The 0.5 m/s default is within
-about 1.5% of the 0.25 m/s grid at roughly a quarter of the graph size. A
-regression test fails if halving the default step moves the optimum by more
-than about 2%.
+On these runs the 0.5 m/s lattice is within 0.3% of the 0.25 m/s
+lattice. The adaptive mesh also changes the number of spatial intervals
+when the speed lattice changes its estimated workload.
 
 ### Why convergence needed care
 
@@ -362,4 +474,4 @@ outputs/
 A completed or infeasible run has a result file. Failed and interrupted runs
 retain their request, route and status. The server loads the saved result
 after restart, and marks runs interrupted if their worker stopped before
-writing a result. The CLI can inspect the saved summary with `motolab show`.
+writing a result. Open saved results from the project in the application.

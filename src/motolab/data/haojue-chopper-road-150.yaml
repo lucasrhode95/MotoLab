@@ -1,6 +1,6 @@
 schema_version: 2
 name: Haojue Chopper Road 150
-market: Brazil (Chopper RC/RL/RH manual; exact model year unverified)
+description: Brazilian-market Chopper Road 150
 engine:
   displacement_cc: 149
   idle_rpm: 1500
@@ -24,6 +24,8 @@ drivetrain:
   gears: [3.083, 1.941, 1.450, 1.173, 0.960]
   efficiency: 0.91
   shift_time_s: 0.35
+  click_time_s: 0.25
+  clutch_capacity_nm: 16
 chassis:
   reference_mass_kg: 128
   mass_basis: running_order
@@ -31,51 +33,47 @@ chassis:
   tank_l: 9
   wheel_inertia_kg_m2: 0.7
   wheel_radius_m: 0.283
+  wheelbase_m: 1.285
+  rear_share: 0.55
+  cg_height_m: 0.59
   drag_area_m2: 0.65
-  rolling_coefficient: 0.015
+  rolling_coefficient: 0.0165
   grip_coefficient: 0.75
   brake_limit_mps2: 6
 fuel:
   name: Reference gasoline blend (assumed)
   density_kg_l: 0.755
   lower_heating_value_mj_kg: 38.4
-provenance:
-  drivetrain_ratios:
-    kind: manufacturer
-    reference: https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
-    note: Brazil RC/RL/RH manual, pp. 45–46. Exact model year unspecified.
-  chassis_mass:
-    kind: manufacturer
-    reference: https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
-    note: 128 kg running order and 9 L total capacity. Reference fuel assumes exactly the stated minimum 90% fill. The separate catalog lists 9.5 L and dry mass.
-  engine_idle:
-    kind: manufacturer
-    reference: https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
-    note: Midpoint of the 1,400–1,600 RPM warm idle specification.
-  engine_peaks:
-    kind: manufacturer
-    reference: https://haojuemotos.com.br/storage/catalogos/CONHECA-A-CHOPPER-ROAD-150.pdf
-    note: Catalog supplies RPM for both peaks. Converted peak power agrees with the manual within its rounding.
-  engine_displacement:
-    kind: manufacturer
-    reference: https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
-    note: 149 cm³ single-cylinder four-stroke engine.
-  engine_map:
-    kind: estimated
-    reference: https://doi.org/10.4271/890836
-    note: Willans-type mean-effective-pressure model. Friction follows the quadratic speed form of Patton, Nitschke and Heywood with coefficients chosen for a small air-cooled single. Closed-throttle pumping, indicated efficiency and carburetor equivalence ratios are typical literature values. No Haojue part-load, overrun, idle-fuel or reference-fuel measurements were used.
-  accessory_load:
-    kind: estimated
-    note: Mechanical power for the alternator with the headlight always on. Small motorcycles usually use shunt regulators, which load the stator near full output whatever the electrical demand. Unmeasured.
-  rotating_inertia:
-    kind: estimated
-    note: Crank, flywheel rotor and clutch inertia referred to the crankshaft, scaled from published 125 cc flywheel measurements. Wheel inertia sums both spoked wheels with tyres.
-  wheel_radius:
-    kind: estimated
-    note: Starts from the 3.50-16 rear tire nominal geometry with a small loaded-radius allowance.
-  losses:
-    kind: estimated
-    note: Drag area represents upright rider posture. Rolling resistance, grip, braking capacity, drivetrain efficiency and shift delay are provisional.
-  fuel:
-    kind: estimated
-    note: Density and lower heating value assume Brazilian regular gasoline with about 30% ethanol by volume, using a mass-weighted mixing rule. Historical test blend and ambient reference conditions are unverified.
+sources: |-
+  Wheelbase of 1,285 mm from the owner's manual.
+  https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAJOUE-CHOPPER-ROAD-150.pdf
+
+  Rear weight share and CG height refer to the motorcycle with a seated rider. Clutch capacity is referred to the crankshaft and is roughly 1.4 times peak torque. Gear click duration is an estimate. These values have not been measured on this bike.
+
+  Brazil RC/RL/RH manual, pp. 45–46. Exact model year unspecified.
+  https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
+
+  128 kg running order and 9 L total capacity. Reference fuel assumes exactly the stated minimum 90% fill. The separate catalog lists 9.5 L and dry mass.
+  https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
+
+  Midpoint of the 1,400–1,600 RPM warm idle specification.
+  https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
+
+  Catalog supplies RPM for both peaks. Converted peak power agrees with the manual within its rounding.
+  https://haojuemotos.com.br/storage/catalogos/CONHECA-A-CHOPPER-ROAD-150.pdf
+
+  149 cm³ single-cylinder four-stroke engine.
+  https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
+
+  Willans-type mean-effective-pressure model. Friction follows the quadratic speed form of Patton, Nitschke and Heywood with coefficients chosen for a small air-cooled single. Closed-throttle pumping, indicated efficiency and carburetor equivalence ratios are typical literature values. No Haojue part-load, overrun, idle-fuel or reference-fuel measurements were used.
+  https://doi.org/10.4271/890836
+
+  Mechanical power for the alternator with the headlight always on. Small motorcycles usually use shunt regulators, which load the stator near full output whatever the electrical demand. Unmeasured.
+
+  Crank, flywheel rotor and clutch inertia referred to the crankshaft, scaled from published 125 cc flywheel measurements. Wheel inertia sums both spoked wheels with tyres.
+
+  Starts from the 3.50-16 rear tire nominal geometry with a small loaded-radius allowance.
+
+  Drag area represents upright rider posture. Rolling resistance was increased modestly after observed coastdown in simulation; it remains unmeasured. Grip, braking capacity, drivetrain efficiency and shift delay are also provisional.
+
+  Density and lower heating value assume Brazilian regular gasoline with about 30% ethanol by volume, using a mass-weighted mixing rule. Historical test blend and ambient reference conditions are unverified.

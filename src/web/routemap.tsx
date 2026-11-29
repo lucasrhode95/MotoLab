@@ -1,0 +1,138 @@
+import { useEffect, useRef } from "react";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+import type { RouteEvent, Track } from "./model";
+
+export type Spot = { lat: number; lng: number };
+export type MapView = Spot & { zoom: number };
+const emptyTrack: Track = [];
+
+export function valueOnTrack(track: Track, distance: number): Spot {
+  let low = 0;
+  let high = track.length - 1;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (track[middle][0] < distance) low = middle + 1;
+    else high = middle;
+  }
+  const [to, lat, lng] = track[low];
+  if (low === 0) return { lat, lng };
+  const [from, startLat, startLng] = track[low - 1];
+  const share = Math.min(1, (distance - from) / (to - from));
+  const deltaLng = ((lng - startLng + 540) % 360) - 180;
+  return { lat: startLat + (lat - startLat) * share, lng: startLng + deltaLng * share };
+}
+
+export function RouteMap({ label = "Route map", track = emptyTrack, distance = null, distanceRange, events = [], start, end, pick, center, onDrag }: {
+  label?: string; track?: Track; distance?: number | null; start?: Spot | null; end?: Spot | null;
+  distanceRange?: [number, number]; events?: RouteEvent[]; pick?: (spot: Spot) => void; center?: MapView | null; onDrag?: () => void;
+}) {
+  const holder = useRef<HTMLDivElement>(null);
+  const map = useRef<L.Map | null>(null);
+  const route = useRef<L.LayerGroup | null>(null);
+  const picks = useRef<L.LayerGroup | null>(null);
+  const eventMarkers = useRef<L.LayerGroup | null>(null);
+  const marker = useRef<L.CircleMarker | null>(null);
+  const onPick = useRef(pick);
+  onPick.current = pick;
+  const onDragStart = useRef(onDrag);
+  onDragStart.current = onDrag;
+
+  useEffect(() => {
+    if (!holder.current) return;
+    const view = L.map(holder.current).setView([0, 0], 2);
+    map.current = view;
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+    }).addTo(view);
+    route.current = L.layerGroup().addTo(view);
+    picks.current = L.layerGroup().addTo(view);
+    eventMarkers.current = L.layerGroup().addTo(view);
+    view.on("click", event => onPick.current?.(view.wrapLatLng(event.latlng)));
+    view.on("dragstart", () => onDragStart.current?.());
+    const size = new ResizeObserver(() => view.invalidateSize());
+    size.observe(holder.current);
+    return () => { size.disconnect(); marker.current = null; view.remove(); };
+  }, []);
+
+  useEffect(() => {
+    if (center) map.current?.setView([center.lat, center.lng], center.zoom);
+  }, [center]);
+
+  useEffect(() => {
+    route.current?.clearLayers();
+    if (!map.current || !route.current || !track.length) return;
+    const coordinates: L.LatLngTuple[] = track.map(([, lat, lon]) => [lat, lon]);
+    L.polyline(coordinates, { color: "#1764c3", weight: 5, interactive: false }).addTo(route.current);
+    const frame = requestAnimationFrame(() => {
+      map.current?.invalidateSize();
+      map.current?.fitBounds(L.latLngBounds(coordinates), { padding: [20, 20], maxZoom: 17 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [track]);
+
+  useEffect(() => {
+    if (!map.current || !track.length || !distanceRange) return;
+    const [start, end] = distanceRange;
+    const coordinates: L.LatLngTuple[] = [];
+    if (start <= 0 && end >= track.at(-1)![0]) {
+      coordinates.push(...track.map(([, lat, lng]) => [lat, lng] as L.LatLngTuple));
+    } else {
+      const first = valueOnTrack(track, start);
+      coordinates.push([first.lat, first.lng]);
+      for (const [distance, lat, lng] of track) {
+        if (distance > start && distance < end) coordinates.push([lat, lng]);
+      }
+      const last = valueOnTrack(track, end);
+      coordinates.push([last.lat, last.lng]);
+    }
+    const frame = requestAnimationFrame(() => {
+      map.current?.invalidateSize();
+      map.current?.fitBounds(L.latLngBounds(coordinates), { padding: [20, 20], maxZoom: 17 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [track, distanceRange?.[0], distanceRange?.[1]]);
+
+  useEffect(() => {
+    const group = picks.current;
+    if (!group) return;
+    group.clearLayers();
+    for (const [point, text, color] of [[start, "Start", "#187361"], [end, "Destination", "#9c4b08"]] as const) {
+      if (point) L.circleMarker(point, { radius: 7, color: "white", fillColor: color, fillOpacity: 1 })
+        .addTo(group).bindTooltip(text);
+    }
+  }, [start, end]);
+
+  useEffect(() => {
+    const group = eventMarkers.current;
+    if (!group) return;
+    group.clearLayers();
+    for (const event of events) {
+      const spot = valueOnTrack(track, event.distance_m);
+      const label = event.kind === "traffic_light" ? "Traffic light" : event.kind === "stop_sign" ? "Stop sign"
+        : event.kind === "give_way" ? "Give way" : "Level crossing";
+      const symbol = event.kind === "traffic_light" ? "🚦" : event.kind === "stop_sign" ? "🛑"
+        : event.kind === "give_way" ? "▽" : "🚧";
+      L.marker([spot.lat, spot.lng], {
+        icon: L.divIcon({ className: "route-event-pin", html: symbol, iconSize: [26, 26], iconAnchor: [13, 13] }),
+      }).addTo(group).bindTooltip(() => {
+        const tooltip = document.createElement("span");
+        tooltip.textContent = label + (event.source ? " · " + event.source : "");
+        return tooltip;
+      });
+    }
+  }, [events, track]);
+
+  useEffect(() => {
+    if (!map.current) return;
+    if (distance === null || !track.length) { marker.current?.remove(); return; }
+    const position = valueOnTrack(track, distance);
+    marker.current ??= L.circleMarker(position, {
+      radius: 8, color: "white", weight: 3, fillColor: "#ec6d27", fillOpacity: 1,
+      className: "route-chart-position", interactive: false,
+    });
+    marker.current.setLatLng(position).addTo(map.current).bringToFront();
+  }, [distance, track]);
+
+  return <div className="map-holder" role="region" aria-label={label} ref={holder} />;
+}

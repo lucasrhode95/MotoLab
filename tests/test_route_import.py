@@ -1,0 +1,291 @@
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from motolab.api import create_app
+from motolab.domain import RouteLookup, Settings
+from motolab.optimizer import solve
+from motolab.route_import import (
+    MAX_GRADE,
+    WIND_HEIGHT_FACTOR,
+    ImportFailed,
+    Place,
+    bearing,
+    haversine,
+    headwind,
+    import_route,
+    resample,
+    smooth_elevation,
+)
+from motolab.storage import BUILTIN, Store
+
+START, END = Place(-23.5000, -46.6000), Place(-23.5000, -46.5800)  # ~2 km east
+
+
+def test_address_search_maps_full_label_and_coordinates(tmp_path, monkeypatch):
+    def fetch(url, params):
+        assert url == "https://photon.komoot.io/api/"
+        assert params == {"q": "Paulista 1578", "lat": -23.6, "lon": -46.6, "limit": 5}
+        return {
+            "features": [
+                {
+                    "geometry": {"coordinates": [-46.65, -23.56]},
+                    "properties": {
+                        "name": "MASP",
+                        "street": "Avenida Paulista",
+                        "housenumber": "1578",
+                        "city": "São Paulo",
+                        "state": "São Paulo",
+                        "country": "Brasil",
+                    },
+                }
+            ]
+        }
+
+    monkeypatch.setattr("motolab.route_import.fetch_json", fetch)
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.post(
+            "/api/routes/search",
+            json={
+                "query": " Paulista 1578 ",
+                "near": {"latitude": -23.6, "longitude": -46.6},
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["matches"] == [
+            {
+                "label": "MASP, Avenida Paulista 1578, São Paulo, Brasil",
+                "lat": -23.56,
+                "lng": -46.65,
+            }
+        ]
+        assert (
+            client.post("/api/routes/search", json={"query": "  "}).status_code == 422
+        )
+
+
+def fake_provider(*, wind_from=90.0, elevation=lambda lat, lon: 700 + 0.0 * lat):
+    """Stand-in for OSRM and Open-Meteo that answers like them."""
+    calls = []
+
+    def fetch(url, params):
+        calls.append(url)
+        if "router" in url:
+            lons = np.linspace(START.longitude, END.longitude, 41)
+            path = [[lon, START.latitude] for lon in lons]
+            steps = haversine(START.latitude, lons[:-1], START.latitude, lons[1:])
+            speed = np.where(np.arange(40) < 20, 11.0, 16.0)
+            return {
+                "code": "Ok",
+                "routes": [
+                    {
+                        "geometry": {"coordinates": path},
+                        "legs": [
+                            {
+                                "annotation": {
+                                    "distance": steps.tolist(),
+                                    "speed": speed.tolist(),
+                                    "duration": (steps / speed).tolist(),
+                                }
+                            }
+                        ],
+                    }
+                ],
+            }
+        latitudes = [float(x) for x in params["latitude"].split(",")]
+        longitudes = [float(x) for x in params["longitude"].split(",")]
+        if url.endswith("elevation"):
+            return {
+                "elevation": [elevation(a, b) for a, b in zip(latitudes, longitudes)]
+            }
+        base = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        hours = [
+            (base + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M") for h in range(48)
+        ]
+        reply = {
+            "hourly": {
+                "time": hours,
+                "temperature_2m": [25.0] * 48,
+                "pressure_msl": [1013.25] * 48,
+                "wind_speed_10m": [5.0] * 48,
+                "wind_direction_10m": [wind_from] * 48,
+            }
+        }
+        return [reply] * len(latitudes) if len(latitudes) > 1 else reply
+
+    fetch.calls = calls
+    return fetch
+
+
+def test_geometry_helpers():
+    assert haversine(0, 0, 0, 1) == pytest.approx(111_195, rel=1e-3)
+    assert bearing(0, 0, 0, 1) == pytest.approx(90)
+    assert bearing(0, 0, 1, 0) == pytest.approx(0)
+    distances, lats, lons = resample([(0, 0), (0, 0.01)], 100)
+    assert distances[-1] == pytest.approx(1112, rel=1e-3)
+    assert np.all(np.diff(distances) <= 100 + 1e-6)
+    # Wind from the direction of travel opposes the rider; from behind, it helps.
+    assert headwind(10, 90, 90) == pytest.approx(10 * WIND_HEIGHT_FACTOR)
+    assert headwind(10, 270, 90) == pytest.approx(-10 * WIND_HEIGHT_FACTOR)
+    assert abs(headwind(10, 0, 90)) < 1e-9
+
+
+def test_elevation_smoothing_removes_spikes_and_caps_grade():
+    distances = np.arange(0, 1001, 50.0)
+    heights = np.full(len(distances), 500.0)
+    heights[10] = 540.0  # A bridge artefact in the terrain model.
+    smoothed = smooth_elevation(distances, heights)
+    grades = np.abs(np.diff(smoothed) / np.diff(distances))
+    assert grades.max() <= MAX_GRADE + 1e-9
+    assert smoothed.max() < 520
+
+
+def test_route_events_use_osm_node_order_merge_signals_and_filter_direction():
+    from motolab.route_import import route_events
+
+    annotation = {
+        "distance": [50.0, 20.0, 100.0, 100.0, 200.0],
+        "nodes": [1, 2, 3, 4, 5, 6],
+    }
+    overpass = {
+        "elements": [
+            {"type": "node", "id": 2, "tags": {"highway": "traffic_signals"}},
+            {"type": "node", "id": 3, "tags": {"crossing": "traffic_signals"}},
+            {
+                "type": "node",
+                "id": 4,
+                "tags": {"highway": "traffic_signals", "direction": "backward"},
+            },
+            {"type": "node", "id": 5, "tags": {"highway": "stop"}},
+            {"type": "way", "id": 9, "nodes": [1, 2, 3, 4, 5, 6], "tags": {}},
+        ]
+    }
+    events = route_events(annotation, overpass)
+    assert len(events) == 2
+    assert events[0]["distance_m"] == 50
+    assert events[0]["source"] == "osm-node:2;osm-way:9"
+    assert events[1]["distance_m"] == 267
+    assert events[1]["kind"] == "stop_sign"
+
+
+def test_signalized_crossing_uses_short_cycle_estimate():
+    from motolab.route_import import route_events
+
+    events = route_events(
+        {"distance": [100.0, 100.0], "nodes": [1, 2, 3]},
+        {
+            "elements": [
+                {"type": "node", "id": 2, "tags": {"crossing": "traffic_signals"}}
+            ]
+        },
+    )
+    assert events == [
+        {
+            "distance_m": 100.0,
+            "source": "osm-node:2",
+            "closed_s": 25.0,
+            "open_s": 45.0,
+            "probability_closed": 25 / 70,
+            "wait_s": 12.5,
+            "kind": "traffic_light",
+        }
+    ]
+
+
+def test_overpass_failure_keeps_route_and_reports_warning():
+    fetch = fake_provider()
+
+    def route_with_node_ids(url, params):
+        reply = fetch(url, params)
+        if "router" in url:
+            annotation = reply["routes"][0]["legs"][0]["annotation"]
+            annotation["nodes"] = list(range(len(annotation["distance"]) + 1))
+        return reply
+
+    def unavailable(_node_ids):
+        raise ImportFailed("Overpass timed out")
+
+    route, raw = import_route(
+        START,
+        END,
+        fetch=route_with_node_ids,
+        overpass_provider=unavailable,
+    )
+    assert route.length_m > 0 and len(route.track) > 1
+    assert route.events == []
+    assert raw["event_import_warning"] == "Overpass timed out"
+
+
+def test_import_builds_a_route_the_simulator_accepts(tmp_path):
+    fetch = fake_provider(
+        wind_from=90.0, elevation=lambda lat, lon: 700 + (lon - START.longitude) * 2000
+    )
+    route, raw = import_route(
+        START, END, departure=datetime.now(timezone.utc), name="Test trip", fetch=fetch
+    )
+    assert route.length_m == pytest.approx(2040, rel=0.02)
+    geometry = raw["osrm"]["routes"][0]["geometry"]["coordinates"]
+    assert [tuple(point[1:]) for point in route.track] == [
+        (lat, lon) for lon, lat in geometry
+    ]
+    assert route.track[0][0] == 0
+    assert route.track[-1][0] == route.length_m
+    assert route.source and "OpenStreetMap" in route.source
+    lookup = RouteLookup(route)
+    # Elevation rises eastward; an eastbound rider climbs.
+    assert lookup.at(1500).elevation_m > lookup.at(500).elevation_m
+    # East wind at 5 m/s meets an eastbound rider at rider height.
+    assert lookup.at(1000).headwind_mps == pytest.approx(
+        5 * WIND_HEIGHT_FACTOR, abs=0.05
+    )
+    assert lookup.at(1000).temperature_k == pytest.approx(298.15)
+    sample = lookup.at(1000)
+    expected_pressure = (
+        101325 * (1 - 0.0065 * sample.elevation_m / sample.temperature_k) ** 5.25588
+    )
+    assert sample.pressure_pa == pytest.approx(expected_pressure)
+    # Routing speeds become the average speed: slower first half, faster second.
+    assert lookup.at(300).band[1] < lookup.at(1800).band[1]
+    assert set(raw) >= {"osrm", "elevation", "weather", "request", "providers"}
+    store = Store(tmp_path)
+    key = store.save_import(route, raw)
+    assert (store.imports_root / key / "providers.json").is_file()
+    vehicle = store.vehicle(BUILTIN)
+    result = solve(route, vehicle, Settings(objective="economy"))
+    assert result["feasible"]
+
+
+def test_import_without_departure_skips_weather():
+    fetch = fake_provider()
+    route, raw = import_route(START, END, fetch=fetch)
+    assert "weather" not in raw
+    assert not any("forecast" in url for url in fetch.calls)
+    assert all(point.headwind_mps is None for point in route.points)
+
+
+def test_map_preview_reuses_road_path_for_import(monkeypatch):
+    from motolab import route_import
+
+    fake = fake_provider()
+    monkeypatch.setattr(route_import, "fetch_json", fake)
+    route_import.requested_path.cache_clear()
+    try:
+        preview = route_import.preview_route(START, END)
+        assert len(fake.calls) == 1
+        route, _ = route_import.import_route(START, END, fetch=fake)
+        assert route.track == preview
+        assert len([url for url in fake.calls if "router" in url]) == 1
+    finally:
+        route_import.requested_path.cache_clear()
+
+
+def test_provider_errors_are_reported():
+    def refusing(url, params):
+        if "router" in url:
+            return fake_provider()(url, params)
+        return {"error": True, "reason": "Daily API request limit exceeded."}
+
+    with pytest.raises(ImportFailed, match="limit exceeded"):
+        import_route(START, END, fetch=refusing)

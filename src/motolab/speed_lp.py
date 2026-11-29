@@ -258,17 +258,14 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
     injected = model.engine.injected
 
     def mode(row):
-        """Graph mode of a row: None declutched, or (gear, fuel cut)."""
+        """Engine mode: None declutched, or (gear, fuel cut)."""
         gear = row[4]
-        if gear is None:
+        if gear < 0:
             return None
         return gear, injected and row[6] == 0
 
     # Stations: squared speed u, and speed v ≤ √u from chords of the root.
-    u = [
-        solver.NumVar(1.0001 if 0 < i < count else 0.0, u_max, f"u{i}")
-        for i in range(count + 1)
-    ]
+    u = [solver.NumVar(0.0, u_max, f"u{i}") for i in range(count + 1)]
     v = [solver.NumVar(0.0, speeds_max, f"v{i}") for i in range(count + 1)]
     root_knots = np.r_[0.0, np.geomspace(0.25, u_max, 28)]
     root_lines = chords(root_knots, np.sqrt(root_knots), root_knots)
@@ -295,7 +292,11 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
         fuel = solver.NumVar(0.0, infinity, f"f{k}")
         times.append(time)
         fuels.append(fuel)
-        if min(row[1], row[2]) < FREEZE_SPEED:
+        if (
+            min(row[1], row[2]) < FREEZE_SPEED
+            or model.launch_option(row[3]) is not None
+            or len(row) > 10
+        ):
             # Launches and stops keep the graph's speeds, time and fuel.
             solver.Add(u[k] == row[1] ** 2)
             solver.Add(u[k + 1] == row[2] ** 2)
@@ -330,6 +331,9 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
         if current is None:
             solver.Add(mass * acceleration + resist == -brake)
             solver.Add(fuel >= idle * time)
+            clicks = abs(abs(row[3]) - abs(row[4]))
+            if clicks:
+                solver.Add(time >= clicks * vehicle.drivetrain.click_time_s)
         else:
             gear, cut = current
             fit = cached_fit(model, gear, groups[k])
@@ -367,10 +371,10 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
                     / model.clutch_torque_limit,
                 )
                 delay = sync + (
-                    vehicle.drivetrain.shift_time_s if previous is not None else 0.0
+                    vehicle.drivetrain.shift_time_s if previous > 0 else 0.0
                 )
                 lost = min(1.0, delay * quick / length) * fit.peak
-                if previous is not None:
+                if previous > 0:
                     solver.Add(time >= SHIFT_MIN_S)
                 else:
                     solver.Add(brake == 0)  # The graph omits braking re-engagements.
@@ -380,9 +384,22 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
                 mass * acceleration + resist + crank + work * (1 / length)
                 == force - brake
             )
+            chassis = vehicle.chassis
+            normal = float(model.road["normal"][k])
+            grade = float(model.segments[k][1].grade_n)
+            transfer = (
+                (model.mass * acceleration + grade)
+                * chassis.cg_height_m
+                / chassis.wheelbase_m
+            )
+            solver.Add(transfer <= normal * (1 - chassis.rear_share))
             solver.Add(
                 force - crank
-                <= float(model.road["normal"][k]) * vehicle.chassis.grip_coefficient
+                <= chassis.grip_coefficient * (normal * chassis.rear_share + transfer)
+            )
+            solver.Add(
+                force - crank
+                <= model.clutch_torque_limit * ratio * vehicle.drivetrain.efficiency
             )
             if cut:
                 solver.Add(mean_u >= fit.u_cut)
@@ -409,7 +426,8 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
 
     elapsed = sum(times)
     solver.Add(elapsed <= model.time_limit_s)
-    solver.Add(sum(fuels) <= model.initial_fuel * 1e6)
+    if model.initial_fuel < float("inf"):
+        solver.Add(sum(fuels) <= model.initial_fuel * 1e6)
     if time_penalty is not None:
         lateness = solver.NumVar(0.0, infinity, "lateness")
         objective.SetCoefficient(lateness, 1)
@@ -427,6 +445,10 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
     # Replay the continuous plan through the exact physics.
     plan, total = [], 0.0
     for k, row in enumerate(rows):
+        if len(row) > 10:
+            plan.append(row)
+            total += row[10].cost
+            continue
         start_speed = plan[-1][2] if plan else model.settings.start_speed_mps
         end_speed = float(np.sqrt(max(u[k + 1].solution_value(), 0.0)))
         if k + 1 == count and model.settings.finish == "stop":

@@ -1,0 +1,174 @@
+import { useEffect, useRef, useState } from "react";
+import { AddressSearch } from "./addresssearch";
+import type { Endpoint } from "./addresssearch";
+import { Check, Field } from "./inputs";
+import { api } from "./model";
+import type { Route, RouteEvent, Track } from "./model";
+import { RouteMap } from "./routemap";
+import type { MapView, Spot } from "./routemap";
+
+const locationKey = "motolab.recentRouteArea";
+
+function recentArea(): MapView | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(locationKey) ?? "null");
+    if (value && Number.isFinite(value.lat) && Number.isFinite(value.lng) &&
+      Math.abs(value.lat) <= 90 && Math.abs(value.lng) <= 180)
+      return { lat: value.lat, lng: value.lng, zoom: 9 };
+  } catch { /* Storage can be unavailable. */ }
+  return null;
+}
+
+const localNow = () => {
+  const now = new Date();
+  now.setMinutes(now.getMinutes() - now.getTimezoneOffset(), 0, 0);
+  return now.toISOString().slice(0, 16);
+};
+
+/** Pick a start and a destination on the map and build a route from them. */
+export function MapImport({ open, track, close, imported }: {
+  open: boolean; track?: Track; close: () => void; imported: (route: Route) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [start, setStart] = useState<Endpoint | null>(null);
+  const [end, setEnd] = useState<Endpoint | null>(null);
+  const [center, setCenter] = useState<MapView | null>(recentArea);
+  const pendingLocation = useRef<AbortController | null>(null);
+  const [locationStatus, setLocationStatus] = useState("");
+  const [departure, setDeparture] = useState(localNow);
+  const [weather, setWeather] = useState(true);
+  const [preview, setPreview] = useState<Track>();
+  const [built, setBuilt] = useState<{ route: Route; warning?: string | null }>();
+  const [previewError, setPreviewError] = useState("");
+  const buildRequest = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const endpoints = start && end ? {
+    start: { latitude: start.lat, longitude: start.lng },
+    end: { latitude: end.lat, longitude: end.lng },
+  } : null;
+  const hasTrack = !!track?.length;
+
+  function locate(automatic = false) {
+    pendingLocation.current?.abort();
+    const controller = new AbortController();
+    pendingLocation.current = controller;
+    const unavailable = () => {
+      if (!controller.signal.aborted) setLocationStatus(automatic ? "" :
+        "Location is unavailable. Search an address or choose points on the map.");
+    };
+    if (!navigator.geolocation) { unavailable(); return; }
+    if (!automatic) setLocationStatus("Finding your location…");
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      if (controller.signal.aborted) return;
+      const zoom = Math.max(3, Math.min(15, Math.floor(Math.log2(20_000_000 / Math.max(1, coords.accuracy)))));
+      setCenter({ lat: coords.latitude, lng: coords.longitude, zoom });
+      setLocationStatus("");
+    }, unavailable, { timeout: 6000, maximumAge: 300_000 });
+  }
+
+  useEffect(() => {
+    if (open) {
+      dialog.current?.showModal();
+      setError(""); setLocationStatus("");
+      if (!hasTrack && !start && !end) locate(true);
+    }
+    return () => {
+      buildRequest.current?.abort();
+      pendingLocation.current?.abort();
+    };
+  }, [open]); // Only center automatically when the picker opens.
+
+  useEffect(() => {
+    setPreview(undefined);
+    setBuilt(undefined);
+    setPreviewError("");
+    if (!open || !start || !end) return;
+    const request = new AbortController();
+    api<{ track: Track }>("/routes/preview", "POST", {
+      start: { latitude: start.lat, longitude: start.lng },
+      end: { latitude: end.lat, longitude: end.lng },
+    }, request.signal)
+      .then(reply => { if (!request.signal.aborted) setPreview(reply.track); })
+      .catch(problem => { if (!request.signal.aborted) setPreviewError(problem.message); });
+    return () => request.abort();
+  }, [open, start, end]);
+
+  async function build() {
+    if (!endpoints || !preview || busy) return;
+    const request = new AbortController();
+    buildRequest.current = request;
+    setBusy(true); setError("");
+    try {
+      const reply = await api<{ route: Route; event_import_warning?: string | null }>("/routes/import", "POST", {
+        ...endpoints, departure: weather ? new Date(departure).toISOString() : null,
+      }, request.signal);
+      if (!request.signal.aborted) setBuilt({ route: reply.route, warning: reply.event_import_warning });
+    } catch (problem) {
+      if (!request.signal.aborted) setError((problem as Error).message);
+    } finally {
+      if (buildRequest.current === request) setBusy(false);
+    }
+  }
+
+  function pickEndpoint(which: "start" | "end", endpoint: Endpoint, focus: boolean) {
+    pendingLocation.current?.abort();
+    setLocationStatus("");
+    setPreview(undefined);
+    if (which === "start") setStart(endpoint);
+    else setEnd(endpoint);
+    if (focus) setCenter({ ...endpoint, zoom: 15 });
+    try {
+      localStorage.setItem(locationKey, JSON.stringify({
+        lat: Math.round(endpoint.lat * 10) / 10, lng: Math.round(endpoint.lng * 10) / 10,
+      }));
+    } catch { /* Storage can be unavailable. */ }
+  }
+
+  const near = start ?? end ?? (track?.[0] ? { lat: track[0][1], lng: track[0][2] } : center);
+  const eventCount = (kind: RouteEvent["kind"]) => built?.route.events.filter(event => event.kind === kind).length ?? 0;
+  return <dialog ref={dialog} className="map-dialog" onClose={close}>
+    <div className="heading"><h2>Route from the map</h2>
+      <button type="button" className="icon-button" aria-label="Close" onClick={() => dialog.current?.close()}>×</button></div>
+    {open && <div className="address-fields form-grid">
+      <AddressSearch label="Start" selected={start} near={near} disabled={busy} pick={point => pickEndpoint("start", point, true)} />
+      <AddressSearch label="Destination" selected={end} near={near} disabled={busy} pick={point => pickEndpoint("end", point, true)} />
+    </div>}
+    <div className="heading">
+      <p className="muted">You can also click the map to choose each point.</p>
+      <button type="button" disabled={busy} onClick={() => locate()}>Use my location</button>
+    </div>
+    {locationStatus && <small role="status">{locationStatus}</small>}
+    {open && <RouteMap label="Pick route endpoints" track={built?.route.track ?? (start || end ? preview : track)} events={built?.route.events} start={start} end={end}
+      center={center} onDrag={() => { pendingLocation.current?.abort(); setLocationStatus(""); }}
+      pick={spot => {
+        if (busy) return;
+        const endpoint = { ...spot, label: `${spot.lat.toFixed(5)}, ${spot.lng.toFixed(5)}` };
+        if (start && end) setEnd(null);
+        pickEndpoint(start && !end ? "end" : "start", endpoint, false);
+      }} />}
+    {start && end && !preview && !previewError && <small role="status">Finding the road path…</small>}
+    {previewError && <p className="error" role="alert">{previewError}</p>}
+    {built && <div className="route-event-summary" role="status">
+      <strong>{eventCount("traffic_light")} traffic lights, {eventCount("stop_sign")} stop signs from OpenStreetMap</strong>
+      {eventCount("give_way") > 0 && <small>{eventCount("give_way")} give-way signs recorded for reference.</small>}
+      {built.warning && <small>{built.warning}</small>}
+    </div>}
+      <Field label="Departure" help="Selects the forecast hour at each point along the route, from the routing travel times. Forecasts reach about 16 days ahead.">
+        <input type="datetime-local" value={departure} disabled={!weather} onChange={e => setDeparture(e.target.value)} /></Field>
+    <Check label="Include weather forecast" help="Temperature, air pressure and wind along the route. Without it, the route uses standard air and no wind."
+      checked={weather} change={setWeather} />
+    <small>Address search: <a href="https://github.com/komoot/photon" target="_blank" rel="noreferrer">Photon</a> with OpenStreetMap data.
+      Road path and typical speeds: OpenStreetMap via OSRM. Elevation and weather: Open-Meteo (CC BY 4.0).
+      Speed limits and live traffic are not included yet, so the speed band is estimated from typical road speeds.</small>
+    {error && <p className="error" role="alert">{error}</p>}
+    <div className="actions">
+      <button type="button" onClick={() => dialog.current?.close()}>Cancel</button>
+      {built ? <>
+        <button type="button" disabled={busy} onClick={() => setBuilt(undefined)}>Change route</button>
+        <button type="button" className="primary" onClick={() => { imported(built.route); dialog.current?.close(); }}>Use this route</button>
+      </> : <button type="button" className="primary" disabled={!preview || busy} onClick={() => void build()}>
+        {busy ? "Building route…" : "Build route"}</button>}
+    </div>
+  </dialog>;
+}

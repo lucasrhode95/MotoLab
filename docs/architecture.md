@@ -11,14 +11,14 @@ estimates its fuel use and travel time.
 
 The first reference vehicle is the Haojue Chopper Road 150. Editable vehicle
 profiles support additional motorcycles using the same engine technology.
-The [fixed-route MVP](fixed-route-mvp.md) specifies the implemented model and
+The [simulation model](simulation.md) specifies the implemented model and
 benchmarks. The architecture also describes future analyses and extensions.
 See the [roadmap](roadmap.md) for scope and acceptance criteria.
 
 ## System boundaries
 
-The application runs local batch simulations of routes. The first release
-supports hand-authored routes. A future importer produces the same route input.
+The application runs local batch simulations on hand-authored and imported
+routes using the same route model.
 Python owns the physics, simulation, optimization, and application services.
 React and TypeScript own configuration and visualization.
 A Python caller must be able to run a scenario in-process using local inputs,
@@ -180,7 +180,7 @@ throttle cuts fuel. The optimizer uses only this contract:
 | `idle_fuel(density)` | Fuel flow at declutched idle |
 
 A future engine technology, such as a two-stroke or an electric motor,
-implements the same calls. The [fixed-route MVP](fixed-route-mvp.md#engine-core)
+implements the same calls. The [simulation model](simulation.md#engine-core)
 documents the equations and the current parameters.
 
 ### Earlier carbureted design notes
@@ -278,7 +278,7 @@ the resolved values in saved results. See [fuel blend research](research.md#fuel
 
 Static mode uses a route authored in the editor or loaded from a MotoLab JSON
 file. Its conditions depend only on position and stay fixed throughout the run.
-Route Importer mode will add a provider adapter once an API is selected. Both
+The map importer uses OSRM for the road path and Open-Meteo for conditions. Both
 paths produce the same versioned route JSON. Normalize provider units and
 resolve defaults before execution. The optimizer queries the local representation through `route.at(distance_m)`.
 
@@ -291,7 +291,7 @@ profile for each field across the whole route. Store explicit overrides at
 their distances and allow each graph to add further values at an existing
 distance.
 
-| Property | Proposed MVP semantics |
+| Property | Route semantics |
 | --- | --- |
 | Elevation, temperature, humidity, longitudinal wind | Linear interpolation between resolved values |
 | Explicit pressure | Linear if a valid series is supplied. Otherwise use the atmosphere model where pressure is absent, following a documented normalization rule |
@@ -340,22 +340,52 @@ strictly increasing distances, merged speed intervals, physical ranges,
 required fields, and grade geometry. Preserve missing optional information
 and distinguish synthetic assumptions from imported observations and limits.
 
-Choose the importer API later based on geometry, elevation quality, conditions
-coverage, licensing, and limits. Handle bridges, tunnels, elevation noise, and
+The first importer uses OSRM's public OpenStreetMap router for the road path
+and per-segment typical speed, and Open-Meteo for terrain elevation
+(Copernicus DEM) and the hourly forecast of temperature, surface pressure and
+10 m wind. The path is resampled every 50 m. Elevation is smoothed over 200 m
+and its grade capped at 15%, because terrain models spike at bridges and
+cuttings. Weather is sampled every 3 km at the hour the motorcycle reaches
+each point, from the router's travel times. Wind is projected onto the travel
+bearing and scaled by 0.6 from 10 m to rider height, using a logarithmic
+profile over open terrain. Typical speeds, averaged over 400 m and rounded to
+5 km/h, become the average speed, with half of it as the minimum and 1.25
+times it as the maximum. The route records its sources and the sampled
+track, and the raw responses are stored locally. A traffic provider such as
+TomTom can later supply speed limits and live speeds through the same route
+fields. Choose further providers based on geometry, elevation quality,
+conditions coverage, licensing, and limits. Handle bridges, tunnels, elevation noise, and
 bad gradients during preprocessing. Imported routes are also simulated offline.
+
+For route controls, request OSRM's ordered OSM node annotations and match those
+IDs against Overpass in batches. Keep signal, stop, and give-way nodes only when
+the route direction agrees with any directional tags on the node or parent way.
+Merge nearby signal heads along the route into one event, retain OSM node/way
+IDs as provenance, and omit events close to the route endpoints. The importer
+stores raw Overpass data alongside OSRM and Open-Meteo responses. OpenStreetMap
+coverage is incomplete; an unavailable Overpass service leaves a usable route
+and returns a warning. The importer does not currently use Mapillary.
+
+Route events are distance-indexed route JSON. Stop signs and closed traffic
+lights add an exact optimizer station, a required stop, a configurable wait,
+and a relaunch. An open traffic light has no physical effect. Give-way signs
+are retained for display and traceability but do not yet constrain speed.
+Probabilistic lights use an open/closed scenario mixture. The current optimizer
+solves each scenario with the signal state known from the route start; it does
+not yet enforce a shared approach policy until the configured visibility point.
+For one light, expected fuel, time, and score are the exact probability-weighted
+open/closed totals. For multiple lights, mixed outcomes are represented by the
+most-likely all-open or all-closed scenario, so expected totals are approximate.
+Signal timing defaults are modeling estimates, not values prescribed by the
+Brazilian manual. Phase changes during an approach are out of scope.
 
 ### Speed penalties and transitions
 
-One run-wide switch enables the road speed profile and the optional travel-time
-goal. It applies to the whole route. Route files may omit the entire speed
-profile and the travel-time goal. When present, the goal is stored in route
-JSON as `time_goal_s` and applies to Economy runs. With
-targets off, the authored values remain in the draft and saved route. Skip
-speed-tracking and band penalties, the time-goal penalty, and the speed-band
-finish minimum. The selected fuel or time objective, vehicle dynamics,
-initial states, route completion, and solver termination rules still apply.
-Persist the switch and effective settings so the same route can be run again
-and compared in either mode.
+The switch beside the speed chart applies to the whole route. When it is
+off, the draft and saved route retain the speed values, and the solver omits
+speed tracking, band penalties, and the speed-band finish minimum. The
+optional Economy arrival goal is independent and stored as `time_goal_s`.
+Leaving it blank omits the lateness penalty.
 
 Apply separate finite penalties below the route minimum and above the route
 maximum in all three objectives. Increase cost with the magnitude and duration
@@ -402,13 +432,18 @@ A fixed-route run evaluates the authored conditions and vehicle constraints.
 The backend resolves the input snapshot, submits it to the route model, and
 writes the selected plan and diagnostics to the result file.
 
-Keep authored positions in the route file. The route processor aligns interior
-positions to the nearest, previous, or next grid station according to the run
-setting. Both endpoints remain exact. Nearest ties go toward the next station.
-Distinct chart fields can share a station. Conflicting values for the same field
-require the user to adjust the route or resolution. The solver grid preserves
-effective breakpoints and may use a coarser spacing between them to control
-workload. The result records that spacing.
+The solver mesh preserves every authored route point. Between points it uses
+expected route speed and a time scale chosen to fit an interval budget.
+Acceleration and braking envelopes refine starts and stops. Shorter spacings
+also cover grade and speed-band changes. If graph size requires a retry, the
+solver first lowers the interval budget, then coarsens the speed lattice if
+needed. The result records the applied budget, interval count and speed spacing.
+
+The standing-start state carries a candidate slip RPM through clutch lock.
+The graph includes crank spin-up, fuel at the slip and locked operating
+points, clutch heat, and the rear traction and front-load constraints.
+Timed open-clutch gear selection can span several spatial intervals.
+The result saves separate phase samples for the speed, RPM and clutch charts.
 
 ## Optimization
 
@@ -446,7 +481,7 @@ through the local API. Solver-native objects stay inside the adapter.
 
 Optimality applies to the discretized model. Show feasible status and the
 bound when the solver has a plan and an optimality gap. See
-[the fixed-route model](fixed-route-mvp.md) for limits and benchmark results.
+[the fixed-route model](simulation.md) for limits and benchmark results.
 
 ## Frontend and analysis
 
@@ -457,31 +492,38 @@ history of runs. Each run has its own ID, status, and immutable copy of the
 configuration used at submission.
 
 Open a project on the **Results** tab. Put it first and give it distinct
-visual emphasis next to Route, Vehicles, and Simulation (advanced). Select
+visual emphasis next to Route, Vehicle, and Simulation (advanced). Select
 the latest run by default, or open a specific run through its link. With no
 runs, show the empty state and leave the draft active.
 
 Use one project-wide selector for **Draft settings** and individual runs.
 Sort runs newest first and search by run number, objective, date, or status.
-Keep the selection while switching tabs. Route, Vehicles, and Simulation show
+Keep the selection while switching tabs. Route, Vehicle, and Simulation show
 the snapshot when a saved run is selected. Mark that mode read-only and
 disable **Run simulation**. **Use settings as draft** copies that snapshot
 into the editable draft. Confirm before replacing draft edits. Browsing runs
-preserves the draft. Keep the MVP focused on one run at a time.
+preserves the draft.
 
 Use the full available workspace. On wide screens, keep controls and result
 summaries in narrower columns beside the charts. Give charts the remaining
 width and let them grow with the available height. Stack controls and charts
 on narrow screens and keep chart rows tall enough to read and edit.
 
-| Area | Planned capabilities |
+| Area | Controls and data |
 | --- | --- |
-| Vehicle profiles | Select the bundled Haojue or create, copy, and edit a local profile. Use **Save changes** to write the custom profile. Group fields by part with a schematic that highlights the group being edited. Show derived values, estimates, and sources. |
-| Static route | Select the motorcycle. Set total distance and an optional Economy time goal. Edit the route charts and import or download route JSON. |
-| Simulation (advanced) | Set the distance step, engine point placement, starting state and scenario assumptions. Enable route speed targets and the optional travel-time goal for the whole run. Configure the objective and speed-penalty weights. |
-| Results | Show the selected run's status, speed, gear and shifts, available commands, fuel and travel time, time-goal outcome, speed-penalty diagnostics, and feasibility. Download the route associated with that run. |
+| Vehicle | Select or edit a profile by part. Each profile can include a free-text description and sources. |
+| Route | Set a manual distance or preview a road path, edit conditions and stop/signal events, toggle speed targets, set an optional time goal, and transfer route JSON through the actions menu. |
+| Simulation (advanced) | Set the adaptive mesh, starting state, optional fuel and launch limits, objective, and penalties. |
+| Results | Show the saved plan, let the chart cursor locate it on the map, and export its route or result. |
 
-### Static route editor
+### Route workspace
+
+The map importer previews the OSRM road path after endpoint selection. Route
+JSON and run snapshots carry distance-indexed map coordinates independently
+of the environmental sampling. Hovering a route chart moves a marker along
+that track. Results with a time axis first convert the hover time to distance
+using the saved plan. Manual routes can omit the track.
+
 
 - Stack graphs with a shared horizontal distance axis from zero to the route
   length. Give each graph its own vertical scale and units. Start with speed
@@ -500,16 +542,16 @@ on narrow screens and keep chart rows tall enough to read and edit.
   and discards unapplied changes.
 - Hold and drag an existing point to move it. Clamp movement to the route
   and keep endpoint points anchored. Left and right arrow keys nudge the
-  selected point by the configured distance step. Keep authored positions
+  selected point by the configured minimum distance step. Keep authored positions
   at their entered precision. Provide an explicit add or edit action for
   touch and keyboard users.
 - When the total distance changes, redraw the shared axis. Keep interior
   samples at their entered distances and move the terminal endpoint with
   the total length. If shortening would discard custom samples, preserve
   the draft and ask the user to resolve the conflict.
-- In Simulation (advanced), link the distance slider and numeric field. Validate range
-  and workload before submission. Persist the applied step, placement
-  setting, and effective route with the saved run. Configure the objective
+- In Simulation (advanced), validate the distance range and interval budget.
+  Persist the requested settings, applied mesh and exact route with the
+  saved run. Configure the objective
   here, where the optimization settings are grouped. Offer field help
   for the simulation, route, and vehicle parameters.
 - Accept the same versioned JSON that either screen downloads. Validate an

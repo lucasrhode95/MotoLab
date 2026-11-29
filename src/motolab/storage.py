@@ -20,7 +20,7 @@ import yaml
 from filelock import FileLock
 from pydantic import ValidationError
 
-from .domain import Draft, Route, RouteLookup, Vehicle, normalize_route
+from .domain import Draft, Route, RouteLookup, Vehicle
 from .optimizer import MODEL_VERSION, OPTIMIZER_VERSION, solve
 from .physics import CURVE_METHOD, CurvePoint, TorqueCurve, estimate_curve
 
@@ -102,20 +102,17 @@ def read_vehicle(text):
 
 
 def make_request(draft, vehicle, project_id, run_id):
-    if draft.settings.initial_fuel_l > vehicle.chassis.tank_l:
-        raise ValueError(
-            "Starting fuel exceeds the selected motorcycle's tank capacity."
-        )
     curve = estimate_curve(vehicle.engine)
-    effective = normalize_route(draft.route, draft.settings)
+    effective = draft.route
     settings = draft.settings
     effective_settings = settings.model_dump(
         mode="json",
         exclude={"below_weight", "above_weight", "reference_weight"},
     )
+    effective_settings["initial_fuel_l"] = settings.fuel_in_tank_l(vehicle)
     if (time_goal := settings.active_time_goal(effective)) is not None:
         effective_settings["time_goal_s"] = time_goal
-    if settings.use_route_targets and RouteLookup(effective).has_speed:
+    if settings.use_speed_targets and RouteLookup(effective).has_speed:
         for key in ("below_weight", "above_weight", "reference_weight"):
             effective_settings[key] = getattr(settings, key)
     return {
@@ -180,6 +177,7 @@ class Store:
         self.root = root.resolve()
         self.projects_root = self.root / "projects"
         self.profiles_root = self.root / "vehicles"
+        self.imports_root = self.root / "imports"
         self.lock = RLock()
 
     @contextmanager
@@ -227,16 +225,36 @@ class Store:
         require_current_model(read_json(path / "request.json"))
         return path
 
+    def project_card(self, path):
+        metadata = read_json(path / "project.json")
+        try:
+            vehicle_name = self.vehicle(self.draft(metadata["id"]).vehicle_id).name
+        except (FileNotFoundError, ValueError):
+            vehicle_name = None
+        return {**metadata, "vehicle_name": vehicle_name}
+
     def projects(self):
-        return sorted(
-            (
-                read_json(p)
-                for p in self.projects_root.glob("*/project.json")
-                if fullmatch(r"[0-9a-f]{32}", p.parent.name)
-            ),
-            key=lambda item: item["created_at"],
-            reverse=True,
-        )
+        with self.lock:
+            return sorted(
+                (
+                    self.project_card(p.parent)
+                    for p in self.projects_root.glob("*/project.json")
+                    if fullmatch(r"[0-9a-f]{32}", p.parent.name)
+                ),
+                key=lambda item: item["created_at"],
+                reverse=True,
+            )
+
+    def delete_project(self, project):
+        with self.lock:
+            path = self.project(project)
+            if any(item["status"] in PENDING for item in self.runs(project)):
+                raise ValueError(
+                    "Wait for this project's simulation to finish before deleting it."
+                )
+            deleted = self.root / "deleted-projects"
+            deleted.mkdir(exist_ok=True)
+            path.rename(deleted / project)
 
     def create_project(self, name, draft=None):
         key = uuid4().hex
@@ -252,7 +270,7 @@ class Store:
         finally:
             if stage.exists():
                 rmtree(stage)
-        return metadata
+        return self.project_card(self.projects_root / key)
 
     def runs(self, project):
         root = self.project(project) / "runs"
@@ -267,11 +285,22 @@ class Store:
         )
 
     def draft(self, project):
-        return Draft.model_validate(read_json(self.project(project) / "draft.json"))
+        record = read_json(self.project(project) / "draft.json")
+        # Retain editable projects created before the distance grid became adaptive.
+        # A subsequent save writes the canonical schema. Saved runs have their own version gate.
+        settings = record.get("settings", {})
+        settings.pop("step_m", None)
+        settings.pop("placement", None)
+        if "use_route_targets" in settings:
+            settings.setdefault("use_speed_targets", settings.pop("use_route_targets"))
+        return Draft.model_validate(record)
 
     def save_draft(self, project, draft):
-        self.vehicle(draft.vehicle_id)
-        atomic_json(self.project(project) / "draft.json", draft.model_dump(mode="json"))
+        with self.lock:
+            self.vehicle(draft.vehicle_id)
+            atomic_json(
+                self.project(project) / "draft.json", draft.model_dump(mode="json")
+            )
         return draft
 
     def use_run(self, project, run):
@@ -287,6 +316,14 @@ class Store:
                 recovered = self.save_vehicle(original)
                 draft.vehicle_id = recovered["id"]
             return self.save_draft(project, draft)
+
+    def save_import(self, route, raw):
+        """Keep an imported route and its raw provider responses locally."""
+        key = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid4().hex[:8]}"
+        folder = self.imports_root / key
+        atomic_json(folder / "route.json", route_data(route))
+        atomic_json(folder / "providers.json", raw)
+        return key
 
     def vehicle(self, key):
         if key == BUILTIN:

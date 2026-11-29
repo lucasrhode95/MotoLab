@@ -9,7 +9,7 @@ import { RouteEditor } from "./route";
 import { Vehicles } from "./vehicles";
 import "./style.css";
 
-const tabs = ["Results", "Route", "Vehicles", "Simulation (advanced)"] as const;
+const tabs = ["Results", "Route", "Vehicle", "Simulation (advanced)"] as const;
 type Tab = typeof tabs[number];
 type Location = { project?: string; run?: string; draft: boolean; url: string };
 const readLocation = (): Location => {
@@ -72,6 +72,16 @@ function Landing({ navigate }: { navigate: Navigate }) {
     } catch (problem) { setError((problem as Error).message); }
     finally { setBusy(false); }
   }
+  async function remove(project: Project) {
+    if (!window.confirm(`Delete “${project.name}” and its saved runs?`)) return;
+    setBusy(true); setError("");
+    try {
+      await api(`/projects/${project.id}`, "DELETE");
+      setProjects(items => items?.filter(item => item.id !== project.id));
+    } catch (problem) { setError((problem as Error).message); }
+    finally { setBusy(false); }
+  }
+
   return <Layout navigate={navigate}>
     <main className="landing">
       <div className="page-heading"><h1>Projects</h1>
@@ -81,9 +91,18 @@ function Landing({ navigate }: { navigate: Navigate }) {
       {!projects && !error && <p role="status">Loading projects…</p>}
       {projects?.length === 0 && <section className="panel landing-empty"><h2>No projects yet</h2><p>Create a project to set up a route and save its simulations.</p></section>}
       {projects && projects.length > 0 && <ul className="projects-list">
-        {projects.map(project => <li key={project.id}><a className="panel" href={projectPath(project.id)} onClick={event => {
-          if (!event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) { event.preventDefault(); navigate(projectPath(project.id)); }
-        }}><div><strong>{project.name}</strong><small>Created {new Date(project.created_at).toLocaleDateString()}</small></div><span aria-hidden="true">→</span></a></li>)}
+        {projects.map(project => <li key={project.id} className="project-card">
+          <a className="panel" href={projectPath(project.id)} onClick={event => {
+            if (!event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) { event.preventDefault(); navigate(projectPath(project.id)); }
+          }}>
+            <div className="project-card-title"><h2>{project.name}</h2><time dateTime={project.created_at}>
+              {new Date(project.created_at).toLocaleDateString()}
+            </time></div>
+            <small>{project.vehicle_name ?? "Vehicle unavailable"}</small>
+          </a>
+          <button type="button" className="icon-button delete-project" aria-label={`Delete ${project.name}`}
+            disabled={busy} onClick={() => void remove(project)}>×</button>
+        </li>)}
       </ul>}
       <dialog ref={dialog}>
         <form className="controls" onSubmit={create}><h2>New project</h2>
@@ -146,6 +165,7 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef }: {
   const run = current?.status ?? detail?.runs.find(item => item.id === runId);
   const result = savedResult?.run === runId ? savedResult?.result : undefined;
   const displayed = runId ? current?.request.draft : draft;
+  const activeProfile = profiles.find(profile => profile.id === displayed?.vehicle_id);
   const activeRun = detail?.runs.some(item => isPending(item.status)) ?? false;
 
   useEffect(() => {
@@ -209,7 +229,7 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef }: {
 
   function selectTab(next: Tab) {
     if (next === tab || busy) return;
-    if (tab === "Vehicles" && !permitVehicleLeave()) return;
+    if (tab === "Vehicle" && !permitVehicleLeave()) return;
     setError(""); setTab(next);
   }
 
@@ -285,13 +305,12 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef }: {
     {runId && runError && <p className="error top-error" role="alert">{runError}</p>}
     <main className="project-main" aria-busy={busy}>
       {tab === "Results" && <Results project={detail.project} run={run} result={result} edit={() => selectTab("Route")} />}
-      {tab === "Route" && displayed && <RouteEditor key={runId ?? "draft"} draft={displayed} readonly={!!runId} profiles={
-        current ? [{ id: current.request.draft.vehicle_id, builtin: false, vehicle: current.request.vehicle }] : profiles
-      } change={setDraft} />}
-      {tab === "Vehicles" && displayed && <Vehicles key={runId ?? "draft"} profiles={profiles} selected={displayed.vehicle_id}
+      {tab === "Route" && displayed && <RouteEditor key={runId ?? "draft"} draft={displayed} readonly={!!runId} change={setDraft} />}
+      {tab === "Vehicle" && displayed && <Vehicles key={runId ?? "draft"} profiles={profiles} selected={displayed.vehicle_id}
         snapshot={current?.request.vehicle} choose={vehicle_id => setDraft(previous => previous && { ...previous, vehicle_id })}
         saved={saveRecord} edit={setVehicleDirty} dirty={vehicleDirty} />}
       {tab === "Simulation (advanced)" && displayed && <Advanced settings={displayed.settings} readonly={!!runId}
+        tankCapacity={current?.request.vehicle.chassis.tank_l ?? (activeProfile && "vehicle" in activeProfile ? activeProfile.vehicle.chassis.tank_l : undefined)}
         update={settings => setDraft(previous => previous && { ...previous, settings })} />}
     </main>
   </Layout>;

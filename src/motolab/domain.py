@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 from dataclasses import dataclass
-from math import ceil, floor, pi
+from math import pi
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -11,7 +11,13 @@ RPM_TO_RAD_S = 2 * pi / 60
 POWER_UNITS = {"cv": 735.49875, "kW": 1000.0, "hp": 745.699872}
 TORQUE_UNITS = {"kgf_m": 9.80665, "Nm": 1.0}
 SPEED_FIELDS = ("min_speed_mps", "reference_speed_mps", "max_speed_mps")
-ENV_FIELDS = ("elevation_m", "temperature_k", "headwind_mps", "pressure_pa")
+ENV_FIELDS = (
+    "elevation_m",
+    "temperature_k",
+    "headwind_mps",
+    "pressure_pa",
+    "sea_level_pressure_pa",
+)
 Positive = Annotated[float, Field(gt=0)]
 Fraction = Annotated[float, Field(ge=0, le=1)]
 Name = Annotated[str, Field(min_length=1, max_length=80)]
@@ -75,6 +81,12 @@ class FuelInjection(Input):
     fuel_cut_rpm: Annotated[float, Field(ge=0, le=24000)] | None = 2000
 
 
+class StartStop(Input):
+    enabled: bool = False
+    minimum_stop_s: Annotated[float, Field(ge=0, le=60)] = 3
+    restart_fuel_idle_s: Annotated[float, Field(ge=0, le=60)] = 5
+
+
 FuelSystem = Annotated[Carburetor | FuelInjection, Field(discriminator="kind")]
 
 
@@ -110,6 +122,8 @@ class Drivetrain(Input):
     )
     efficiency: Annotated[float, Field(ge=0.5, le=1)] = 0.91
     shift_time_s: Annotated[float, Field(ge=0.1, le=2)] = 0.35
+    click_time_s: Annotated[float, Field(ge=0.05, le=2)] = 0.25
+    clutch_capacity_nm: Annotated[float, Field(gt=0, le=500)] = 16
 
     @model_validator(mode="after")
     def descending_gears(self):
@@ -126,6 +140,9 @@ class Chassis(Input):
     tank_l: Annotated[float, Field(gt=0, le=80)]
     wheel_inertia_kg_m2: Annotated[float, Field(ge=0, le=10)] = 0.7
     wheel_radius_m: Annotated[float, Field(ge=0.12, le=0.6)]
+    rear_share: Annotated[float, Field(ge=0.1, le=0.9)] = 0.55
+    cg_height_m: Annotated[float, Field(ge=0.1, le=2.5)] = 0.59
+    wheelbase_m: Annotated[float, Field(ge=0.5, le=3)] = 1.285
     drag_area_m2: Annotated[float, Field(ge=0.1, le=2)]
     rolling_coefficient: Annotated[float, Field(ge=0.003, le=0.2)]
     grip_coefficient: Annotated[float, Field(ge=0.1, le=1.5)] = 0.75
@@ -146,14 +163,6 @@ class Fuel(Input):
     name: Name = "Reference gasoline blend (assumed)"
     density_kg_l: Annotated[float, Field(ge=0.65, le=0.9)] = 0.755
     lower_heating_value_mj_kg: Annotated[float, Field(ge=20, le=50)] = 38.4
-
-
-class Provenance(Input):
-    kind: Literal[
-        "manufacturer", "literature", "community", "estimated", "measured", "calibrated"
-    ]
-    reference: str = Field(default="", max_length=500)
-    note: str = Field(default="", max_length=1000)
 
 
 def migrate_vehicle(data):
@@ -188,17 +197,37 @@ def migrate_vehicle(data):
 class Vehicle(Input):
     schema_version: Literal[2] = 2
     name: Name
-    market: str = ""
+    description: str = Field(default="", max_length=2000)
     engine: Engine
     drivetrain: Drivetrain
     chassis: Chassis
     fuel: Fuel = Field(default_factory=Fuel)
-    provenance: dict[str, Provenance] = Field(default_factory=dict)
+    start_stop: StartStop = Field(default_factory=StartStop)
+    sources: str = Field(default="", max_length=20000)
 
     @model_validator(mode="before")
     @classmethod
     def upgrade(cls, data):
-        return migrate_vehicle(data)
+        data = migrate_vehicle(data)
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        if "market" in data:
+            data.setdefault("description", data.pop("market"))
+        if "provenance" in data:
+            notes = data.pop("provenance")
+            data.setdefault(
+                "sources",
+                "\n\n".join(
+                    "\n".join(
+                        part
+                        for part in (entry.get("note"), entry.get("reference"))
+                        if part
+                    )
+                    for entry in notes.values()
+                ),
+            )
+        return data
 
     @model_validator(mode="after")
     def reference_mass(self):
@@ -225,6 +254,7 @@ class Conditions(Input):
     temperature_k: Annotated[float, Field(ge=233.15, le=333.15)] | None = None
     headwind_mps: Annotated[float, Field(ge=-60, le=60)] | None = None
     pressure_pa: Annotated[float, Field(ge=50000, le=110000)] | None = None
+    sea_level_pressure_pa: Annotated[float, Field(ge=80000, le=110000)] | None = None
     min_speed_mps: Annotated[float, Field(ge=0, le=300)] | None = None
     reference_speed_mps: Annotated[float, Field(gt=0, le=300)] | None = None
     max_speed_mps: Annotated[float, Field(gt=0, le=500)] | None = None
@@ -234,13 +264,30 @@ class Point(Conditions):
     distance_m: Annotated[float, Field(ge=0)]
 
 
+class RouteEvent(Input):
+    distance_m: Annotated[float, Field(ge=0)]
+    kind: Literal["traffic_light", "stop_sign", "give_way", "level_crossing"]
+    mode: Literal["probabilistic", "open", "closed"] | None = None
+    closed_s: Annotated[float, Field(gt=0, le=600)] | None = None
+    open_s: Annotated[float, Field(gt=0, le=600)] | None = None
+    probability_closed: Fraction | None = None
+    wait_s: Annotated[float, Field(ge=0, le=3600)] | None = None
+    source: str = Field(default="", max_length=100)
+
+
 class Route(Input):
     schema_version: Literal[1]
-    name: Name
+    name: Name | None = None
     length_m: Annotated[float, Field(gt=0, le=250000)]
     time_goal_s: Annotated[float, Field(ge=0.06, le=86400)] | None = None
     defaults: Conditions = Field(default_factory=Conditions)
     points: list[Point] = Field(default_factory=list, max_length=20000)
+    # Provenance and geometry from a route provider; the physics ignores them.
+    source: str = Field(default="", max_length=500)
+    track: list[tuple[float, float, float]] = Field(
+        default_factory=list, max_length=20000
+    )  # (distance_m, latitude_deg, longitude_deg)
+    events: list[RouteEvent] = Field(default_factory=list, max_length=20000)
 
     @model_validator(mode="after")
     def check_path(self):
@@ -249,7 +296,24 @@ class Route(Input):
             distances and distances[-1] > self.length_m
         ):
             raise ValueError("Route point distances must increase within the route")
+        if self.track and (
+            len(self.track) < 2
+            or self.track[0][0] != 0
+            or any(a[0] >= b[0] for a, b in zip(self.track, self.track[1:]))
+            or any(
+                not (-90 <= lat <= 90 and -180 <= lon <= 180)
+                for _, lat, lon in self.track
+            )
+        ):
+            raise ValueError(
+                "The map track must start at zero with increasing distances and valid coordinates"
+            )
         RouteLookup(self)
+        if any(event.distance_m > self.length_m for event in self.events):
+            raise ValueError("Route event distances must fall within the route")
+        distances = sorted(event.distance_m for event in self.events)
+        if any(right - left < 5 for left, right in zip(distances, distances[1:])):
+            raise ValueError("Route events must be at least 5 m apart")
         return self
 
 
@@ -334,8 +398,19 @@ class RouteLookup:
                     raise ValueError(
                         f"Speed limits must satisfy min < max at {distance:g} m"
                     )
+        self.events = route.events
         self.knots = sorted(
             {x for series in self.series.values() for x in series.x if x > 0}
+            | {
+                event.distance_m
+                for event in self.events
+                if event.distance_m > 0
+                and (
+                    event.kind == "stop_sign"
+                    or event.kind == "traffic_light"
+                    and (event.mode or "probabilistic") != "open"
+                )
+            }
             | {self.length}
         )
 
@@ -360,13 +435,19 @@ class RouteLookup:
         if not 0 <= distance_m <= self.length:
             raise ValueError("Distance is outside the route")
         elevation, slope = self.series["elevation_m"].at(distance_m)
+        temperature = self.series["temperature_k"].at(distance_m)[0]
+        pressure = None
+        if "pressure_pa" in self.series:
+            pressure = self.series["pressure_pa"].at(distance_m)[0]
+        elif "sea_level_pressure_pa" in self.series:
+            sea_level_pressure = self.series["sea_level_pressure_pa"].at(distance_m)[0]
+            ratio = max(1e-6, 1 - 0.0065 * elevation / temperature)
+            pressure = sea_level_pressure * ratio**5.25588
         return LocalRoad(
             elevation,
-            self.series["temperature_k"].at(distance_m)[0],
+            temperature,
             self.series["headwind_mps"].at(distance_m)[0],
-            self.series["pressure_pa"].at(distance_m)[0]
-            if "pressure_pa" in self.series
-            else None,
+            pressure,
             slope,
             self.band_at(distance_m),
         )
@@ -374,73 +455,52 @@ class RouteLookup:
 
 class Settings(Input):
     objective: Literal["economy", "performance", "balanced"] = "balanced"
-    step_m: Annotated[int, Field(ge=5, le=250)] = 25
-    placement: Literal["nearest", "previous", "next"] = "nearest"
+    step_min_m: Annotated[float, Field(ge=0.5, le=50, multiple_of=0.5)] = 1
+    step_max_m: Annotated[float, Field(ge=2, le=250, multiple_of=0.5)] = 100
+    interval_budget: Annotated[int, Field(ge=20, le=20000)] | None = None
+    launch_release_time_s: Annotated[float, Field(gt=0, le=10)] | None = None
+    launch_max_accel_mps2: Annotated[float, Field(gt=0, le=20)] | None = None
     start_speed_mps: Annotated[float, Field(ge=0, le=80)] = 0
-    finish: Literal["rolling", "stop", "start_speed"] = "rolling"
+    finish: Literal["rolling", "stop", "start_speed"] = "stop"
     max_time_s: Annotated[float, Field(ge=1, le=86400)] | None = None
     speed_step_mps: Annotated[float, Field(ge=0.1, le=5)] = 0.5
     # Fuel-equivalent cost of each declutch-and-re-engage cycle (effort, wear).
-    clutch_penalty_ml: Annotated[float, Field(ge=0, le=50)] = 0
+    clutch_penalty_ml: Annotated[float, Field(ge=0, le=50)] = 0.1
     # Continuous speeds for the graph's gear sequence: automatic when a long
     # route needs a coarser speed grid, always, or never.
     continuous_speeds: Literal["auto", "on", "off"] = "auto"
     payload_kg: Annotated[float, Field(ge=0, le=350)] = 80
-    initial_fuel_l: Annotated[float, Field(gt=0, le=80)] = 4
-    use_route_targets: bool = True
+    initial_fuel_l: Annotated[float, Field(gt=0, le=80)] | None = 10
+    use_speed_targets: bool = True
     fuel_weight: Fraction = 0.5
     below_weight: Annotated[float, Field(ge=0, le=10000)] = 22
     above_weight: Annotated[float, Field(ge=0, le=10000)] = 55
     reference_weight: Annotated[float, Field(ge=0, le=10000)] = 5
+    event_visibility_m: Annotated[float, Field(ge=20, le=1000)] = 100
+    traffic_light_closed_s: Annotated[float, Field(gt=0, le=600)] = 50
+    traffic_light_open_s: Annotated[float, Field(gt=0, le=600)] = 40
+    traffic_light_probability_closed: Fraction = 0.56
+    traffic_light_wait_s: Annotated[float, Field(ge=0, le=600)] = 25
+    stop_sign_wait_s: Annotated[float, Field(ge=0, le=600)] = 3
+
+    @model_validator(mode="after")
+    def ordered_steps(self):
+        if self.step_min_m > self.step_max_m:
+            raise ValueError(
+                "The minimum distance step must be at most the maximum step"
+            )
+        return self
 
     def active_time_goal(self, route: Route) -> float | None:
-        return (
-            route.time_goal_s
-            if self.use_route_targets and self.objective == "economy"
-            else None
-        )
+        return route.time_goal_s if self.objective == "economy" else None
+
+    def fuel_in_tank_l(self, vehicle: Vehicle) -> float | None:
+        if self.initial_fuel_l is None:
+            return None
+        return min(self.initial_fuel_l, vehicle.chassis.tank_l)
 
 
 class Draft(Input):
     route: Route
     vehicle_id: str = "haojue-chopper-road-150"
     settings: Settings = Field(default_factory=Settings)
-
-
-def normalize_route(route: Route, settings: Settings) -> Route:
-    step = settings.step_m
-    if ceil(route.length_m / step) > 20000:
-        raise ValueError(
-            "Route exceeds 20,000 planning intervals. Increase the distance step or shorten the route."
-        )
-    points = {}
-    for point in route.points:
-        original = point.distance_m
-        if original in (0, route.length_m):
-            station = original
-        else:
-            previous = floor(original / step) * step
-            following = min(ceil(original / step) * step, route.length_m)
-            match settings.placement:
-                case "previous":
-                    station = previous
-                case "next":
-                    station = following
-                case _:
-                    station = (
-                        following
-                        if following - original <= original - previous
-                        else previous
-                    )
-        destination = points.setdefault(station, {"distance_m": station})
-        for field, value in point.model_dump(
-            exclude_none=True, exclude={"distance_m"}
-        ).items():
-            if field in destination and destination[field] != value:
-                raise ValueError(
-                    f"Conflicting {field} samples snap to {station:g} m. Adjust the points or distance step."
-                )
-            destination[field] = value
-    normalized = route.model_dump(exclude_none=True)
-    normalized["points"] = list(points.values())
-    return Route.model_validate(normalized)

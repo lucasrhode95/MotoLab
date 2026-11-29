@@ -2,18 +2,47 @@
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
+from pydantic import AwareDatetime, Field, StringConstraints, ValidationError
 
 from .domain import Draft, Input, Name, Route, Vehicle
+from .route_import import Place, import_route, preview_route, search_places
 from .storage import Store, Worker, read_json, route_data
 
 
 class ProjectName(Input):
     name: Name
+
+
+class Coordinates(Input):
+    latitude: Annotated[float, Field(ge=-90, le=90)]
+    longitude: Annotated[float, Field(ge=-180, le=180)]
+
+
+class RouteEndpoints(Input):
+    start: Coordinates
+    end: Coordinates
+
+    def places(self):
+        return Place(self.start.latitude, self.start.longitude), Place(
+            self.end.latitude, self.end.longitude
+        )
+
+
+class AddressSearch(Input):
+    query: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)
+    ]
+    near: Coordinates | None = None
+
+
+class RouteImport(RouteEndpoints):
+    departure: AwareDatetime | None = None
+    name: Name | None = None
 
 
 def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
@@ -77,10 +106,15 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     @app.get("/api/projects/{project}")
     def detail(project: str):
         return {
-            "project": read_json(store.project(project) / "project.json"),
+            "project": store.project_card(store.project(project)),
             "draft": store.draft(project),
             "runs": store.runs(project),
         }
+
+    @app.delete("/api/projects/{project}")
+    def delete(project: str):
+        store.delete_project(project)
+        return {"id": project}
 
     @app.put("/api/projects/{project}/draft")
     def save(project: str, draft: Draft):
@@ -120,6 +154,34 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     @app.post("/api/routes/validate")
     def validate_route(route: Route):
         return route_data(route)
+
+    @app.post("/api/routes/search")
+    def find_address(request: AddressSearch):
+        near = request.near
+        return {
+            "matches": search_places(
+                request.query, Place(near.latitude, near.longitude) if near else None
+            )
+        }
+
+    @app.post("/api/routes/preview")
+    def preview(request: RouteEndpoints):
+        return {"track": preview_route(*request.places())}
+
+    @app.post("/api/routes/import")
+    def import_from_map(request: RouteImport):
+        route, raw = import_route(
+            *request.places(),
+            departure=request.departure,
+            name=request.name,
+        )
+        with store.lock:
+            key = store.save_import(route, raw)
+        return {
+            "route": route_data(route),
+            "import_id": key,
+            "event_import_warning": raw.get("event_import_warning"),
+        }
 
     @app.get("/api/vehicles")
     def vehicles():

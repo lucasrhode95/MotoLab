@@ -1,14 +1,47 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
-export function Info({ label, help }: { label: string; help: string }) {
-  const helpId = useId();
-  const [expanded, expand] = useState(false);
-  return <div className="parameter-info">
-    <button type="button" className="field-info" aria-label={`About ${label}`}
-      aria-controls={helpId} aria-expanded={expanded} onClick={() => expand(!expanded)}>i</button>
-    <p className="field-help" id={helpId} hidden={!expanded}>{help}</p>
-  </div>;
+export function Balloon({ label, trigger, className, children, dismissOnAction = false }: {
+  label: string; trigger: ReactNode; className?: string; children: ReactNode; dismissOnAction?: boolean;
+}) {
+  const id = useId();
+  const anchor = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  function position() {
+    if (!anchor.current || !panel.current) return;
+    const box = anchor.current.getBoundingClientRect();
+    const balloon = panel.current;
+    const left = Math.max(8, Math.min(box.left, innerWidth - balloon.offsetWidth - 8));
+    const below = box.bottom + 8;
+    const top = below + balloon.offsetHeight <= innerHeight - 8 ? below : Math.max(8, box.top - 8 - balloon.offsetHeight);
+    balloon.style.left = `${left}px`;
+    balloon.style.top = `${top}px`;
+  }
+  useEffect(() => {
+    if (!expanded) return;
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => {
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+    };
+  }, [expanded]);
+  return <>
+    <button ref={anchor} type="button" className={className} aria-label={label}
+      aria-controls={id} aria-expanded={expanded} popoverTarget={id}>{trigger}</button>
+    <div ref={panel} id={id} className={`balloon${dismissOnAction ? " balloon-menu" : ""}`} popover="auto" onToggle={event => {
+      const open = event.currentTarget.matches(":popover-open");
+      setExpanded(open);
+      if (open) position();
+    }} onClick={event => {
+      if (dismissOnAction && (event.target as HTMLElement).closest("button")) panel.current?.hidePopover();
+    }}>{children}</div>
+  </>;
+}
+
+export function Info({ label, help }: { label: string; help: ReactNode }) {
+  return <Balloon label={`About ${label}`} trigger="i" className="field-info">{help}</Balloon>;
 }
 
 export function Field({ label, help, children, check = false }: {

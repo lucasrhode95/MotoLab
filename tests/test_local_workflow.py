@@ -59,7 +59,10 @@ def test_project_run_profile_history_import_and_restart(tmp_path):
         assert (tmp_path / "vehicles" / f"{profile_id}.yaml").exists()
         draft["vehicle_id"] = profile_id
         draft["settings"]["objective"] = "economy"
+        draft["settings"]["use_speed_targets"] = False
+        draft["settings"]["initial_fuel_l"] = None
         draft["route"]["time_goal_s"] = 20
+        draft["route"]["track"] = [[0, -23.0, -46.0], [1000, -23.0, -45.99]]
         status = api.post(f"{path}/runs", json=draft)
         assert status.status_code == 202, status.text
         run_path = f"{path}/runs/{status.json()['id']}"
@@ -69,6 +72,10 @@ def test_project_run_profile_history_import_and_restart(tmp_path):
         assert result["request"]["model_version"] == MODEL_VERSION
         assert result["goal"]["target_s"] == 20
         assert result["request"]["effective_settings"]["time_goal_s"] == 20
+        assert result["request"]["effective_settings"]["initial_fuel_l"] is None
+        assert result["request"]["effective_route"]["track"] == draft["route"]["track"]
+        assert "speed_tracking" not in result
+        assert api.get("/api/projects").json()[0]["vehicle_name"] == "Bench bike"
         assert result["summary"]["clutch_slip_s"] > 0
         assert result["summary"]["clutch_slip_j"] > 0
         assert result["solver"]["status"] == "optimal"
@@ -147,3 +154,13 @@ def test_interrupted_and_infeasible_runs(tmp_path):
         result = api.get(f"{path}/result").json()
         assert not result["feasible"] and result["solver"]["status"] == "infeasible"
         assert api.get(f"{path}/route").status_code == 200
+
+
+def test_deleting_a_project_archives_its_data(tmp_path):
+    with TestClient(create_app(tmp_path)) as api:
+        project = api.post("/api/projects", json={"name": "Archive me"}).json()
+        path = f"/api/projects/{project['id']}"
+        assert api.delete(path).status_code == 200
+        assert api.get(path).status_code == 404
+        assert api.get("/api/projects").json() == []
+        assert (tmp_path / "deleted-projects" / project["id"] / "draft.json").is_file()

@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, PointerEvent } from "react";
 import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Series } from "./chart";
-import { Field as InputField, Numeric } from "./inputs";
+import { Balloon, Field as InputField, Numeric } from "./inputs";
+import { MapImport } from "./mapimport";
+import { RouteMap } from "./routemap";
 import { api, bounds, downloadRoute, number } from "./model";
-import type { Conditions, Draft, Field, Point, Profile, Route } from "./model";
+import type { Conditions, Draft, Field, Point, Route, RouteEvent, Settings } from "./model";
 
 const speedFields = ["min_speed_mps", "reference_speed_mps", "max_speed_mps"] as const;
 const defaultValues: Conditions = {
@@ -16,11 +18,10 @@ const groups: Group[] = [
   { title: "Altitude", unit: "m", fields: ["elevation_m"], padding: 10 },
   { title: "Temperature", unit: "°C", fields: ["temperature_k"], padding: 2 },
   { title: "Headwind", unit: "km/h", fields: ["headwind_mps"], padding: 5 },
-  { title: "Pressure", unit: "hPa", fields: ["pressure_pa"], padding: 5 },
 ];
 const fieldBounds: Record<Field, [number, number]> = {
   min_speed_mps: [0, 300], reference_speed_mps: [0.00001, 300], max_speed_mps: [0.00001, 500],
-  elevation_m: [-500, 5000], temperature_k: [233.15, 333.15], headwind_mps: [-60, 60], pressure_pa: [50000, 110000],
+  elevation_m: [-500, 5000], temperature_k: [233.15, 333.15], headwind_mps: [-60, 60],
 };
 const measurementHelp: Record<Field, string> = {
   min_speed_mps: "Preferred lower speed. Staying below it adds a penalty that grows with the shortfall and time spent there.",
@@ -29,11 +30,10 @@ const measurementHelp: Record<Field, string> = {
   elevation_m: "Height above sea level. Changes in altitude determine the road slope. Altitude also affects estimated air pressure.",
   temperature_k: "Outside air temperature. It affects air density, aerodynamic drag, and the engine's available torque.",
   headwind_mps: "Wind along the route. Positive values blow against the motorcycle. Negative values are a tailwind.",
-  pressure_pa: "Local atmospheric pressure in hectopascals. An explicit pressure series overrides the estimate from altitude.",
 };
-const speedHelp = "The dashed lines mark the preferred speed band. Sustained departures cost more than short transients, such as accelerating from a stop. The solid line is the average traffic speed and sets the cruising target. It may lie outside the band, as in a jam or where traffic exceeds the limit; the band then stretches to include it, so riding with traffic is not penalized. The switch in Simulation (advanced) controls the speed targets and the optional Economy time goal.";
-const ui = (field: Field, value: number) => field.endsWith("_mps") ? value * 3.6 : field === "temperature_k" ? value - 273.15 : field === "pressure_pa" ? value / 100 : value;
-const si = (field: Field, value: number) => field.endsWith("_mps") ? value / 3.6 : field === "temperature_k" ? value + 273.15 : field === "pressure_pa" ? value * 100 : value;
+const speedHelp = "The solid line is the cruising target. The dashed lines show the preferred band. Turn the switch off to keep the values and ignore them during simulation.";
+const ui = (field: Field, value: number) => field.endsWith("_mps") ? value * 3.6 : field === "temperature_k" ? value - 273.15 : value;
+const si = (field: Field, value: number) => field.endsWith("_mps") ? value / 3.6 : field === "temperature_k" ? value + 273.15 : value;
 const rounded = (value: number) => Number(value.toFixed(6));
 
 function fieldSamples(route: Route, field: Field): [number, number][] {
@@ -77,6 +77,22 @@ function editedRoute(route: Route, fields: readonly Field[], original: number | 
   return { ...route, points: [...table.values()].sort((a, b) => a.distance_m - b.distance_m) };
 }
 
+function reversedRoute(route: Route): Route {
+  const reverseWind = (value: number | null | undefined) => value == null ? value : -value;
+  return {
+    ...route,
+    defaults: { ...route.defaults, headwind_mps: reverseWind(route.defaults.headwind_mps) },
+    points: route.points.map(point => ({
+      ...point,
+      distance_m: route.length_m - point.distance_m,
+      ...(point.headwind_mps == null ? {} : { headwind_mps: -point.headwind_mps }),
+    })).sort((left, right) => left.distance_m - right.distance_m),
+    track: route.track?.map(([distance, latitude, longitude]) => [
+      route.length_m - distance, latitude, longitude,
+    ] as [number, number, number]).reverse(),
+  };
+}
+
 function routeError(route: Route) {
   const elevation = fieldSamples(route, "elevation_m");
   for (let i = 1; i < elevation.length; i++) {
@@ -89,15 +105,134 @@ function routeError(route: Route) {
     if (speed.some(series => series[0]?.[0] !== 0)) return "The speed profile needs all three values at the start.";
     const positions = new Set(speed.flatMap(series => series.map(([x]) => x)));
     for (const x of positions) {
-      const [min, avg, max] = speedFields.map(field => valueAt(route, field, x));
-      if (!(min < avg && avg < max)) return `Minimum must be less than average, and average less than maximum, at ${number(x)} m.`;
+      const min = valueAt(route, speedFields[0], x), max = valueAt(route, speedFields[2], x);
+      if (!(min < max)) return `Minimum must be below maximum at ${number(x)} m.`;
     }
   }
-  const pressure = fieldSamples(route, "pressure_pa");
-  if (pressure.length && (pressure[0][0] !== 0 || pressure.at(-1)?.[0] !== route.length_m)) {
-    return "An explicit pressure series needs values at both endpoints.";
-  }
   return "";
+}
+
+function eventLabel(event: RouteEvent) {
+  return event.kind === "traffic_light" ? "Traffic light" : event.kind === "stop_sign" ? "Stop sign"
+    : event.kind === "give_way" ? "Give way" : "Level crossing";
+}
+
+function eventSymbol(event: RouteEvent) {
+  return event.kind === "traffic_light" ? "🚦" : event.kind === "stop_sign" ? "🛑"
+    : event.kind === "give_way" ? "▽" : "🚧";
+}
+
+function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, change }: {
+  route: Route; settings: Settings; readonly: boolean; cursor: number | null; move: (distance: number) => void; clear: () => void;
+  zoom: ReturnType<typeof useZoom>; change: (route: Route) => void;
+}) {
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [form, setForm] = useState<RouteEvent | null>(null);
+  const [issue, setIssue] = useState("");
+  const [drag, setDrag] = useState<{ index: number; distance: number } | null>(null);
+  const dragMoved = useRef(false);
+  const defaultLight = (distance: number): RouteEvent => ({
+    distance_m: distance, kind: "traffic_light", mode: "probabilistic",
+    closed_s: settings.traffic_light_closed_s, open_s: settings.traffic_light_open_s,
+    probability_closed: settings.traffic_light_probability_closed,
+    wait_s: settings.traffic_light_wait_s, source: "",
+  });
+  const addEvent = () => {
+    const distance = rounded(bounds(cursor ?? (zoom.view[0] + zoom.view[1]) / 2, 0, route.length_m));
+    setEditingIndex(null);
+    setForm({ distance_m: distance, kind: "stop_sign", wait_s: settings.stop_sign_wait_s, source: "" });
+    setIssue("");
+  };
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    if (!form) return;
+    const events = route.events.map((item, index) => index === editingIndex ? form : item);
+    if (editingIndex === null) events.push(form);
+    events.sort((left, right) => left.distance_m - right.distance_m);
+    if (events.some(item => item.distance_m < 0 || item.distance_m > route.length_m) ||
+        events.some((item, index) => index > 0 && item.distance_m - events[index - 1].distance_m < 5)) {
+      setIssue("Route events must be at least 5 m apart and within the route.");
+      return;
+    }
+    change({ ...route, events });
+    setForm(null); setEditingIndex(null); setIssue("");
+  };
+  const remove = () => {
+    if (editingIndex === null) return;
+    change({ ...route, events: route.events.filter((_, index) => index !== editingIndex) });
+    setForm(null); setEditingIndex(null); setIssue("");
+  };
+  const moveEvent = (index: number, distance: number) => {
+    const events = route.events.map((event, i) => i === index ? { ...event, distance_m: rounded(distance) } : event)
+      .sort((left, right) => left.distance_m - right.distance_m);
+    if (events.some((event, i) => i > 0 && event.distance_m - events[i - 1].distance_m < 5)) return;
+    change({ ...route, events });
+  };
+  return <div className="route-events-editor">
+    <Chart title="Events" unit="" series={[]} range={[0, 1]} ticks={[0, 0.5, 1]} length={route.length_m}
+      cursor={cursor} move={move} clear={() => { if (!drag) clear(); }} zoom={zoom}
+      headingAction={!readonly ? <button type="button" onClick={addEvent}>Add event</button> : undefined}>
+      {route.events.map((item, index) => {
+        const distance = drag?.index === index ? drag.distance : item.distance_m;
+        if (!visibleIn(distance, zoom.view)) return null;
+        const color = item.kind === "traffic_light" ? item.mode === "open" ? "#39bd8b" : item.mode === "closed" ? "#ef6868" : "#f2b84b"
+          : item.kind === "stop_sign" ? "#ef6868" : "#a7b4c0";
+        return <button key={item.source + ":" + index} type="button" className="route-event-marker"
+          style={{ left: percentIn(distance, zoom.view) + "%", top: "50%", "--event-color": color } as CSSProperties}
+          aria-label={eventLabel(item) + " at " + number(distance) + " m" + (item.source ? ", " + item.source : "")}
+          onPointerDown={eventPointer => {
+            if (readonly || eventPointer.button !== 0) return;
+            eventPointer.preventDefault(); eventPointer.stopPropagation();
+            eventPointer.currentTarget.setPointerCapture(eventPointer.pointerId);
+            dragMoved.current = false; setDrag({ index, distance });
+          }} onPointerMove={eventPointer => {
+            if (drag?.index !== index || !eventPointer.currentTarget.hasPointerCapture(eventPointer.pointerId)) return;
+            eventPointer.stopPropagation();
+            const plot = eventPointer.currentTarget.parentElement!.getBoundingClientRect();
+            const next = bounds((eventPointer.clientX - plot.left) / plot.width, 0, 1) * route.length_m;
+            if (Math.abs(next - item.distance_m) > 1) dragMoved.current = true;
+            setDrag({ index, distance: next }); move(next);
+          }} onPointerUp={() => {
+            if (drag?.index === index) { moveEvent(index, drag.distance); setDrag(null); }
+          }} onPointerCancel={() => setDrag(null)} onClick={() => {
+            if (readonly || dragMoved.current) { dragMoved.current = false; return; }
+            setEditingIndex(index); setForm({ ...item }); setIssue("");
+          }}>
+          {eventSymbol(item)}
+        </button>;
+      })}
+    </Chart>
+    {form && <form className="panel controls event-editor" onSubmit={save}>
+      <div className="heading"><h3>{editingIndex === null ? "Add route event" : eventLabel(form)}</h3>
+        <button type="button" className="icon-button" aria-label="Close event editor" onClick={() => { setForm(null); setIssue(""); }}>×</button></div>
+      <Numeric label="Distance (m)" value={form.distance_m} min={0} max={route.length_m} change={value => {
+        if (value !== null) setForm({ ...form, distance_m: value });
+      }} />
+      <InputField label="Event type"><select value={form.kind} onChange={event => {
+        const kind = event.target.value as RouteEvent["kind"];
+        const next: RouteEvent = kind === "traffic_light" ? defaultLight(form.distance_m)
+          : { distance_m: form.distance_m, kind, wait_s: kind === "stop_sign" ? settings.stop_sign_wait_s : 0, source: form.source };
+        setForm(next);
+      }}><option value="traffic_light">Traffic light</option><option value="stop_sign">Stop sign</option><option value="give_way">Give way</option></select></InputField>
+      {form.kind === "traffic_light" && <>
+        <InputField label="Signal state"><select value={form.mode ?? "probabilistic"} onChange={event => setForm({ ...form, mode: event.target.value as RouteEvent["mode"] })}>
+          <option value="probabilistic">Probabilistic</option><option value="open">Always open</option><option value="closed">Always closed</option>
+        </select></InputField>
+        {(form.mode ?? "probabilistic") === "probabilistic" && <div className="form-grid">
+          <Numeric label="Closed phase (s)" value={form.closed_s ?? settings.traffic_light_closed_s} min={1} max={600} change={value => value !== null && setForm({ ...form, closed_s: value })} />
+          <Numeric label="Open phase (s)" value={form.open_s ?? settings.traffic_light_open_s} min={1} max={600} change={value => value !== null && setForm({ ...form, open_s: value })} />
+          <Numeric label="Probability closed" value={form.probability_closed ?? settings.traffic_light_probability_closed} min={0} max={1} change={value => value !== null && setForm({ ...form, probability_closed: value })} />
+        </div>}
+        {(form.mode ?? "probabilistic") !== "open" && <Numeric label="Wait if closed (s)" value={form.wait_s ?? settings.traffic_light_wait_s} min={0} max={600} change={value => value !== null && setForm({ ...form, wait_s: value })} />}
+      </>}
+      {form.kind === "stop_sign" && <Numeric label="Wait (s)" value={form.wait_s ?? settings.stop_sign_wait_s} min={0} max={600}
+        change={value => value !== null && setForm({ ...form, wait_s: value })} />}
+      {form.source && <small>Source {form.source}</small>}
+      {issue && <p className="error" role="alert">{issue}</p>}
+      <div className="actions">{editingIndex !== null && <button type="button" className="danger" onClick={remove}>Delete</button>}
+        <button type="submit" className="primary">Apply event</button></div>
+    </form>}
+  </div>;
 }
 
 type Anchor = { x: number; y: number };
@@ -106,8 +241,8 @@ type Selection = { distance: number; values: Conditions; anchor?: Anchor } & (
 );
 type Gesture = { group: Group; original: number | null; x: number; y: number; bounds: DOMRect; range: [number, number]; hovered: Field };
 
-export function RouteEditor({ draft, profiles, readonly, change }: {
-  draft: Draft; profiles: Profile[]; readonly: boolean; change: (draft: Draft) => void;
+export function RouteEditor({ draft, readonly, change }: {
+  draft: Draft; readonly: boolean; change: (draft: Draft) => void;
 }) {
   const { route, settings } = draft;
   const [cursor, setCursor] = useState<number | null>(null);
@@ -115,6 +250,7 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
   const [selection, select] = useState<Selection | null>(null);
   const [preview, setPreview] = useState<{ group: Group; original: number; distance: number } | null>(null);
   const [error, setError] = useState("");
+  const [mapOpen, setMapOpen] = useState(false);
   const gesture = useRef<Gesture | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const pointForm = useRef<HTMLFormElement>(null);
@@ -122,9 +258,10 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
   const routeRef = useRef(route);
   routeRef.current = route;
   const speedPresent = fieldSamples(route, speedFields[1]).length > 0;
-  const pressurePresent = fieldSamples(route, "pressure_pa").length > 0;
-  const visibleGroups = groups.filter(group => group !== groups[0] || settings.use_route_targets && speedPresent)
-    .filter(group => group !== groups[4] || pressurePresent);
+  const speedEnabled = settings.use_speed_targets && speedPresent;
+  const visibleGroups = groups;
+  const editableGroups = visibleGroups.filter(group => group !== groups[0] || speedEnabled);
+  const mapped = !!route.track?.length;
   const pointOpen = selection !== null;
   const adding = selection?.original === null;
 
@@ -182,8 +319,8 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
   function savePoint(event: FormEvent) {
     event.preventDefault();
     if (!selection) return;
-    const { group, original, distance, values, anchor } = selection;
-    const fields = group?.fields ?? visibleGroups.flatMap(item => item.fields).filter(field => values[field] != null);
+    const { group, original, distance, values } = selection;
+    const fields = group?.fields ?? editableGroups.flatMap(item => item.fields).filter(field => values[field] != null);
     if (!fields.length) {
       setError("Change at least one measurement to add a point.");
       return;
@@ -192,10 +329,7 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
       setError("A measurement you changed already has a point at that distance. Select its marker to edit it.");
       return;
     }
-    if (applyRoute(editedRoute(route, fields, original, distance, values))) {
-      if (group) select({ group, original: distance, distance, values, anchor });
-      else closePoint();
-    }
+    if (applyRoute(editedRoute(route, fields, original, distance, values))) closePoint();
   }
 
   function movePoint(group: Group, original: number, distance: number, anchor?: Anchor) {
@@ -231,17 +365,11 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
   }
 
   function toggleSpeed() {
-    const defaults = { ...route.defaults };
-    const points = route.points.map(point => ({ ...point }));
-    if (speedPresent) {
-      if (!window.confirm("Remove the speed profile from this draft route?")) return;
-      for (const field of speedFields) {
-        delete defaults[field];
-        for (const point of points) delete point[field];
-      }
-    } else Object.assign(defaults, { min_speed_mps: 6 / 3.6, reference_speed_mps: 50 / 3.6, max_speed_mps: 80 / 3.6 });
-    applyRoute({ ...route, defaults, points: points.filter(point => Object.values(point).filter(value => value != null).length > 1) });
-    select(null);
+    const next = speedPresent ? route : { ...route, defaults: {
+      ...route.defaults, min_speed_mps: 6 / 3.6, reference_speed_mps: 50 / 3.6, max_speed_mps: 80 / 3.6,
+    } };
+    change({ ...draft, route: next, settings: { ...settings, use_speed_targets: !speedEnabled } });
+    closePoint();
   }
 
   function down(event: PointerEvent<HTMLDivElement>, group: Group, range: [number, number]) {
@@ -306,43 +434,47 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
   } as CSSProperties : undefined;
 
   return <div className="workspace split">
-    <aside className="panel controls">
-      <div><span className="section-label">Route setup</span><h2>Static route</h2></div>
-      <InputField label="Route name" help="A label for this route, included in the downloaded route file."><input value={route.name} maxLength={80} disabled={readonly} onChange={e => change({ ...draft, route: { ...route, name: e.target.value } })} /></InputField>
-      <Numeric label="Route length (km)" help="Total distance along the road. Changing it moves the endpoint and keeps interior measurements at their current distances."
-        value={route.length_m / 1000} min={1} max={250} disabled={readonly} change={v => { if (v !== null) setDistance(rounded(v * 1000)); }} />
-      {settings.use_route_targets && <Numeric label="Travel-time goal (min)"
-        help="An optional arrival-time target for Economy. Arriving later adds a penalty. The goal is saved with this route."
-        value={route.time_goal_s == null ? null : route.time_goal_s / 60} min={0.001} max={1440} disabled={readonly}
-        dismiss change={value => change({ ...draft, route: { ...route, time_goal_s: value === null ? null : value * 60 } })} />}
-      <InputField label="Motorcycle" help="The vehicle profile whose engine, drivetrain, and chassis are used for this simulation."><select value={draft.vehicle_id} disabled={readonly} onChange={e => change({ ...draft, vehicle_id: e.target.value })}>
-        {!profiles.some(profile => profile.id === draft.vehicle_id && "vehicle" in profile) && <option value={draft.vehicle_id}>Saved profile</option>}
-        {profiles.flatMap(p => "vehicle" in p ? <option key={p.id} value={p.id}>{p.vehicle.name}</option> : [])}
-      </select></InputField>
-      <div className="actions">
-        {!readonly && <button onClick={() => fileInput.current?.click()}>Import JSON</button>}
-        <button onClick={() => downloadRoute(route)}>Download route</button>
+    <aside className="workspace-sidebar">
+      <section className="panel controls">
+        <div className="heading"><h2>Route</h2>
+          <Balloon label="Route actions" trigger="⋯" className="icon-button" dismissOnAction>
+            <div className="balloon-actions">
+              {!readonly && <button type="button" onClick={() => {
+                if (applyRoute(reversedRoute(route))) {
+                  select(null); setCursor(null); setError(""); zoom.reset();
+                }
+              }}>Reverse route direction</button>}
+              {!readonly && <button type="button" onClick={() => fileInput.current?.click()}>Import from JSON</button>}
+              <button type="button" onClick={() => downloadRoute(route)}>Export as JSON</button>
+            </div>
+          </Balloon>
+        </div>
+        <Numeric label="Route length (km)" help={mapped ? "The distance follows the mapped road path." : "Total distance along the route. Editing this value moves the endpoint."}
+          value={route.length_m / 1000} min={1} max={250} disabled={readonly || mapped} change={v => { if (v !== null) setDistance(rounded(v * 1000)); }} />
+        <Numeric label="Travel-time goal (min)"
+          help="Optional for Economy. Arriving later adds a penalty."
+          value={route.time_goal_s == null ? null : route.time_goal_s / 60} min={0.001} max={1440} disabled={readonly}
+          dismiss change={value => change({ ...draft, route: { ...route, time_goal_s: value === null ? null : value * 60 } })} />
+        {!readonly && <button onClick={() => setMapOpen(true)}>Route from map</button>}
         <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={e => {
           const file = e.target.files?.[0]; e.target.value = ""; if (file) importRoute(file);
         }} />
-      </div>
-      {!readonly && settings.use_route_targets && <button onClick={toggleSpeed}>{speedPresent ? "Remove speed profile" : "Add speed profile"}</button>}
-      {!readonly && !pressurePresent && <button onClick={() => applyRoute({ ...route, defaults: { ...route.defaults, pressure_pa: 101325 } })}>
-        Add pressure override
-      </button>}
-      {!readonly && pressurePresent && <button onClick={() => {
-        if (!window.confirm("Remove the explicit pressure series and use altitude-based pressure?")) return;
-        const { pressure_pa: _pressure, ...defaults } = route.defaults;
-        const points = route.points.map(({ pressure_pa: _value, ...point }) => point)
-          .filter(point => Object.values(point).filter(value => value != null).length > 1);
-        if (applyRoute({ ...route, defaults, points })) select(null);
-      }}>Use altitude-based pressure</button>}
+      </section>
+      <section className="panel map-panel">
+        <h2>Map</h2>
+        {mapped ? <RouteMap track={route.track} distance={cursor} events={route.events} /> : <p>Choose a route on the map to see its path here.</p>}
+      </section>
+      <MapImport open={mapOpen} track={route.track} close={() => setMapOpen(false)} imported={next => {
+        if (window.confirm("Replace the current draft route with the route from the map?")) {
+          change({ ...draft, route: next }); select(null); setError("");
+        }
+      }} />
     </aside>
     <div className="panel charts-panel" onKeyDown={event => {
       if (readonly || !selection || selection.original === null || !["ArrowLeft", "ArrowRight"].includes(event.key) ||
           (event.target as HTMLElement).matches("input,select,textarea")) return;
       event.preventDefault();
-      movePoint(selection.group, selection.original, bounds(selection.original + (event.key === "ArrowRight" ? 1 : -1) * settings.step_m, 0, route.length_m), selection.anchor);
+      movePoint(selection.group, selection.original, bounds(selection.original + (event.key === "ArrowRight" ? 1 : -1) * settings.step_min_m, 0, route.length_m), selection.anchor);
     }}>
       <div className="chart-toolbar"><div><h2>Route profile</h2>{!readonly && <small>Click to add or edit. Drag to move. Use ← and → to nudge a selected point.</small>}</div>
         {!readonly && <button ref={addButton} onClick={event => {
@@ -355,6 +487,8 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
       <div className="graph-stack">
         {visibleGroups.map(group => {
           const isSpeed = group === groups[0];
+          const disabled = isSpeed && !speedEnabled;
+          const editable = !readonly && editableGroups.includes(group);
           const series: Series[] = group.fields.map((field, i) => ({
             key: field, label: group.names?.[i] ?? group.title,
             color: isSpeed ? chartColors[i === 1 ? 0 : i === 0 ? 1 : 2] : chartColors[0], dash: isSpeed && i !== 1,
@@ -362,10 +496,12 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
           }));
           const range = chartRange(series, group.padding);
           return <Chart key={group.title} title={group.title} unit={group.unit} series={series} range={range} length={route.length_m}
-            help={isSpeed ? speedHelp : undefined}
+            help={isSpeed ? speedHelp : undefined} disabled={disabled}
+            headingAction={isSpeed ? <button type="button" role="switch" aria-label="Use speed targets"
+              aria-checked={speedEnabled} disabled={readonly} className="speed-switch" onClick={toggleSpeed} /> : undefined}
             cursor={cursor} move={setCursor} clear={() => { if (!gesture.current) setCursor(null); }}
-            pointerDown={readonly ? undefined : event => down(event, group, range)} zoom={zoom}>
-            {!readonly && route.points.flatMap(point => group.fields.flatMap((field, i) => {
+            pointerDown={editable ? event => down(event, group, range) : undefined} zoom={zoom}>
+            {editable && route.points.flatMap(point => group.fields.flatMap((field, i) => {
               if (point[field] == null) return [];
               const distance = preview?.group === group && preview.original === point.distance_m ? preview.distance : point.distance_m;
               if (!visibleIn(distance, zoom.view)) return [];
@@ -377,6 +513,8 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
             }))}
           </Chart>;
         })}
+        <EventsChart route={route} settings={settings} readonly={readonly} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
+          change={next => change({ ...draft, route: next })} />
       </div>
       <Axis length={route.length_m} cursor={cursor} view={zoom.view} />
       <ZoomBar zoom={zoom} />
@@ -384,12 +522,12 @@ export function RouteEditor({ draft, profiles, readonly, change }: {
         className={`point-editor panel${adding ? " add-point" : ""}`} onSubmit={savePoint} style={panelStyle}>
         <div className="heading"><h3 id="point-editor-title">{adding ? "Add point" : "Edit point"}</h3>
           <button type="button" className="icon-button" aria-label="Close point editor" onClick={closePoint}>×</button></div>
-        <Numeric label="Distance (m)" help="Distance along the road where the measurement applies. The simulator snaps authored points to its spatial grid when it runs."
+        <Numeric label="Distance (m)" help="Distance along the road where the measurement applies. The solver keeps this distance exactly."
           value={selection.distance} min={0} max={route.length_m}
           disabled={selection.original === 0 || selection.original === route.length_m}
           change={distance => { if (distance !== null) select({ ...selection, distance }); }} />
         {adding && <small>Change the measurements you want to set at this distance.</small>}
-        <div className={adding ? "form-grid" : "point-measurements"}>{(selection.group ? [selection.group] : visibleGroups).flatMap(group => group.fields.map((field, i) => <Numeric key={field}
+        <div className={adding ? "form-grid" : "point-measurements"}>{(selection.group ? [selection.group] : editableGroups).flatMap(group => group.fields.map((field, i) => <Numeric key={field}
           label={`${group.names?.[i] ?? group.title} (${group.unit})`} help={measurementHelp[field]}
           value={rounded(ui(field, selection.values[field] ?? valueAt(route, field, selection.distance)))}
           min={ui(field, fieldBounds[field][0])} max={ui(field, fieldBounds[field][1])}

@@ -195,7 +195,7 @@ def _pool_path(problem, paths):
     return np.asarray(selected[::-1]), float(cost)
 
 
-def _price_time(problem, shortest_path, selected, objective):
+def _price_time(problem, shortest_path, selected, objective, *, allow_pool=True):
     """Price travel time until shortest paths bracket the time budget.
 
     For any price λ ≥ 0, the priced shortest-path cost minus λ times the
@@ -256,9 +256,10 @@ def _price_time(problem, shortest_path, selected, objective):
     if not converged():
         for price in np.geomspace(max(low, high / 8), high * 8, 12):
             evaluate(price)
-        pooled = _pool_path(problem, pool)
-        if pooled is not None and pooled[1] < best:
-            incumbent, best = pooled
+        if allow_pool:
+            pooled = _pool_path(problem, pool)
+            if pooled is not None and pooled[1] < best:
+                incumbent, best = pooled
     proved = converged()
     return PathSolution(
         "SciPy shortest path",
@@ -266,6 +267,9 @@ def _price_time(problem, shortest_path, selected, objective):
         incumbent,
         best if incumbent is not None else None,
         min(bound, best),
+        None
+        if allow_pool
+        else "Candidate shortest paths were priced without pooled-label refinement.",
     )
 
 
@@ -347,7 +351,7 @@ def _constrained_path(problem, initial):
     )
 
 
-def solve_path(problem: PathProblem) -> PathSolution:
+def solve_path(problem: PathProblem, *, allow_constrained=True) -> PathSolution:
     """Solve the neutral model, keeping proof status distinct from feasibility."""
     shortest_path = _ShortestPath(problem)
     shortest = shortest_path.solve(problem.costs)
@@ -359,7 +363,9 @@ def solve_path(problem: PathProblem) -> PathSolution:
     elif _fits_budget(problem, path):
         return PathSolution("SciPy shortest path", "optimal", path, cost, cost)
     else:
-        incumbent = _price_time(problem, shortest_path, path, cost)
+        incumbent = _price_time(
+            problem, shortest_path, path, cost, allow_pool=allow_constrained
+        )
         if incumbent.status == "infeasible":
             return incumbent
     if incumbent.status == "optimal":
@@ -369,6 +375,17 @@ def solve_path(problem: PathProblem) -> PathSolution:
         _, minimum_time = shortest_path.solve(problem.time_s)
         if minimum_fuel > problem.max_fuel_kg or minimum_time > problem.max_time_s:
             return PathSolution("SciPy shortest path", "infeasible")
+    if not allow_constrained:
+        if incumbent.path is None or not _fits_budget(problem, incumbent.path):
+            return PathSolution(
+                "SciPy shortest path",
+                "infeasible",
+                detail="No priced shortest path met resource limits without pooled or MIP refinement.",
+            )
+        return replace(
+            incumbent,
+            detail="Pooled-label and SCIP refinement were skipped for uncertain route events.",
+        )
     if len(problem.tails) > MAX_MIP_TRANSITIONS:
         return replace(
             incumbent, detail="The coupled model exceeded the SCIP size limit."
