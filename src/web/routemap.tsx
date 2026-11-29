@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import type { Track } from "./model";
+import type { RouteEvent, Track } from "./model";
 
 export type Spot = { lat: number; lng: number };
 export type MapView = Spot & { zoom: number };
@@ -23,14 +23,15 @@ export function valueOnTrack(track: Track, distance: number): Spot {
   return { lat: startLat + (lat - startLat) * share, lng: startLng + deltaLng * share };
 }
 
-export function RouteMap({ label = "Route map", track = emptyTrack, distance = null, distanceRange, start, end, pick, center, onDrag }: {
+export function RouteMap({ label = "Route map", track = emptyTrack, distance = null, distanceRange, events = [], start, end, pick, center, onDrag }: {
   label?: string; track?: Track; distance?: number | null; start?: Spot | null; end?: Spot | null;
-  distanceRange?: [number, number]; pick?: (spot: Spot) => void; center?: MapView | null; onDrag?: () => void;
+  distanceRange?: [number, number]; events?: RouteEvent[]; pick?: (spot: Spot) => void; center?: MapView | null; onDrag?: () => void;
 }) {
   const holder = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const route = useRef<L.LayerGroup | null>(null);
   const picks = useRef<L.LayerGroup | null>(null);
+  const eventMarkers = useRef<L.LayerGroup | null>(null);
   const marker = useRef<L.CircleMarker | null>(null);
   const onPick = useRef(pick);
   onPick.current = pick;
@@ -46,6 +47,7 @@ export function RouteMap({ label = "Route map", track = emptyTrack, distance = n
     }).addTo(view);
     route.current = L.layerGroup().addTo(view);
     picks.current = L.layerGroup().addTo(view);
+    eventMarkers.current = L.layerGroup().addTo(view);
     view.on("click", event => onPick.current?.(view.wrapLatLng(event.latlng)));
     view.on("dragstart", () => onDragStart.current?.());
     const size = new ResizeObserver(() => view.invalidateSize());
@@ -100,6 +102,26 @@ export function RouteMap({ label = "Route map", track = emptyTrack, distance = n
         .addTo(group).bindTooltip(text);
     }
   }, [start, end]);
+
+  useEffect(() => {
+    const group = eventMarkers.current;
+    if (!group) return;
+    group.clearLayers();
+    for (const event of events) {
+      const spot = valueOnTrack(track, event.distance_m);
+      const label = event.kind === "traffic_light" ? "Traffic light" : event.kind === "stop_sign" ? "Stop sign"
+        : event.kind === "give_way" ? "Give way" : "Level crossing";
+      const symbol = event.kind === "traffic_light" ? "🚦" : event.kind === "stop_sign" ? "🛑"
+        : event.kind === "give_way" ? "▽" : "🚧";
+      L.marker([spot.lat, spot.lng], {
+        icon: L.divIcon({ className: "route-event-pin", html: symbol, iconSize: [26, 26], iconAnchor: [13, 13] }),
+      }).addTo(group).bindTooltip(() => {
+        const tooltip = document.createElement("span");
+        tooltip.textContent = label + (event.source ? " · " + event.source : "");
+        return tooltip;
+      });
+    }
+  }, [events, track]);
 
   useEffect(() => {
     if (!map.current) return;

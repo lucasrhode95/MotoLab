@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import motorcycle from "../../docs/wireframes/motorcycle.svg?no-inline";
-import { Field, Numeric } from "./inputs";
+import { Check, Field, Numeric } from "./inputs";
 import { api } from "./model";
 import type { FuelSystem, PowerUnit, Profile, TorqueUnit, Vehicle } from "./model";
 
@@ -59,6 +59,7 @@ const blank: Vehicle = {
   chassis: { reference_mass_kg: 125, mass_basis: "running_order", reference_fuel_l: 0, operating_fluids_kg: 0,
     tank_l: 9, wheel_inertia_kg_m2: 0.7, wheel_radius_m: 0.28, rear_share: 0.55, cg_height_m: 0.59, wheelbase_m: 1.285, drag_area_m2: 0.65, rolling_coefficient: 0.015, grip_coefficient: 0.75, brake_limit_mps2: 6 },
   fuel: { name: "Reference gasoline blend (assumed)", density_kg_l: 0.755, lower_heating_value_mj_kg: 38.4 }, sources: "",
+  start_stop: { enabled: false, minimum_stop_s: 3, restart_fuel_idle_s: 5 },
 };
 
 export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, dirty }: {
@@ -186,6 +187,14 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
           <Field label="Fuel system" help="A carburetor meters fuel by air volume: it richens in thin air and keeps burning the idle mixture with a closed throttle. Fuel injection holds the mixture under closed-loop control and can cut fuel on a closed throttle."><select value={vehicle.engine.fuel_system.kind} disabled={readOnly} onChange={e => patch("engine", { fuel_system: e.target.value === "injection" ? injection : carburetor })}>
             <option value="carburetor">Carburetor</option><option value="injection">Electronic fuel injection</option>
           </select></Field>
+          <Check label="Automatic engine stop at long waits" help="Turns the engine off during a qualifying stop, then adds an estimated restart fuel cost. The Haojue Chopper Road 150 has no factory start-stop system, so this is off by default." checked={vehicle.start_stop.enabled} disabled={readOnly}
+            change={enabled => { setForm({ ...vehicle, start_stop: { ...vehicle.start_stop, enabled } }); edit(true); }} />
+          {vehicle.start_stop.enabled && <div className="form-grid">
+            <Numeric label="Minimum stop before shutdown (s)" value={vehicle.start_stop.minimum_stop_s} min={0} max={60} disabled={readOnly}
+              change={value => { if (value !== null) setForm({ ...vehicle, start_stop: { ...vehicle.start_stop, minimum_stop_s: value } }); edit(true); }} />
+            <Numeric label="Restart fuel (idle seconds)" help="Estimated restart fuel expressed as the equivalent seconds of warm-idle fuel flow." value={vehicle.start_stop.restart_fuel_idle_s} min={0} max={60} disabled={readOnly}
+              change={value => { if (value !== null) setForm({ ...vehicle, start_stop: { ...vehicle.start_stop, restart_fuel_idle_s: value } }); edit(true); }} />
+          </div>}
           <div className="form-grid">
             {([
               ["part_load_equivalence", "Part-load mixture (λ⁻¹)"], ["idle_equivalence", "Idle mixture (λ⁻¹)"], ["full_load_equivalence", "Full-load mixture (λ⁻¹)"],

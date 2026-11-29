@@ -1,10 +1,18 @@
 export type Objective = "economy" | "performance" | "balanced";
 export type Stage = "queued" | "running" | "completed" | "infeasible" | "failed" | "interrupted";
 export type SpeedField = "min_speed_mps" | "reference_speed_mps" | "max_speed_mps";
-export type Field = SpeedField | "elevation_m" | "temperature_k" | "headwind_mps" | "pressure_pa";
-export type Conditions = Partial<Record<Field, number | null>>;
+export type Field = SpeedField | "elevation_m" | "temperature_k" | "headwind_mps";
+export type Conditions = Partial<Record<Field, number | null>> & {
+  pressure_pa?: number | null; sea_level_pressure_pa?: number | null;
+};
 export type Point = Conditions & { distance_m: number };
 export type Track = [number, number, number][];
+export type RouteEvent = {
+  distance_m: number; kind: "traffic_light" | "stop_sign" | "give_way" | "level_crossing";
+  mode?: "probabilistic" | "open" | "closed" | null;
+  closed_s?: number | null; open_s?: number | null; probability_closed?: number | null;
+  wait_s?: number | null; source: string;
+};
 export type Route = {
   schema_version: 1;
   name?: string | null;
@@ -12,6 +20,7 @@ export type Route = {
   time_goal_s?: number | null;
   defaults: Conditions;
   points: Point[];
+  events: RouteEvent[];
   source?: string;
   track?: Track;
 };
@@ -28,6 +37,12 @@ export type Settings = {
   speed_step_mps: number;
   clutch_penalty_ml: number;
   continuous_speeds: "auto" | "on" | "off";
+  event_visibility_m: number;
+  traffic_light_closed_s: number;
+  traffic_light_open_s: number;
+  traffic_light_probability_closed: number;
+  traffic_light_wait_s: number;
+  stop_sign_wait_s: number;
   payload_kg: number;
   initial_fuel_l: number | null;
   use_speed_targets: boolean;
@@ -73,6 +88,7 @@ export type Vehicle = {
     rear_share: number; cg_height_m: number; wheelbase_m: number;
   };
   fuel: { name: string; density_kg_l: number; lower_heating_value_mj_kg: number };
+  start_stop: { enabled: boolean; minimum_stop_s: number; restart_fuel_idle_s: number };
   sources: string;
 };
 export type Profile = { id: string; builtin: boolean; vehicle: Vehicle; error?: never } | { id: string; error: string };
@@ -81,6 +97,23 @@ export type RunInfo = { status: Run; request: RunRequest };
 export type Sample = {
   distance_m: number; time_s: number; speed_mps: number; gear: number; fuel_kg: number;
   rpm?: number; load?: number; throttle?: number; brake?: number; fuel_kg_s?: number; clutch?: boolean;
+};
+export type ScenarioTrace = {
+  feasible: boolean; reason?: string | null; expected_weight: number;
+  summary?: {
+    distance_m: number; travel_time_s: number; fuel_kg?: number; fuel_l: number;
+    max_speed_mps: number; finish_speed_mps: number; event_wait_s?: number;
+    engine_off_wait_s?: number; event_stops?: number; start_stop_restarts?: number;
+    restart_fuel_l?: number; acceleration_to_50_kph_s: number | null;
+    clutch_slip_s: number; clutch_slip_j: number; declutched_time_s?: number;
+    clutch_engagements?: number; launch_rpm: number | null;
+  };
+  solver?: { name: string; status: "optimal" | "feasible" | "infeasible"; objective?: number; best_bound?: number; control_intervals?: number; interval_budget?: number; speed_step_mps?: number; detail?: string };
+  plan?: Record<string, unknown>[]; telemetry?: Sample[];
+  rpm_trace?: (Pick<Sample, "distance_m" | "time_s" | "speed_mps"> & { rpm: number; clutch: boolean })[];
+  shifts?: { time_s: number; distance_m: number; gear: number }[];
+  speed_tracking?: Result["speed_tracking"];
+  goal?: Result["goal"];
 };
 export type Result = {
   request: RunRequest;
@@ -100,6 +133,8 @@ export type Result = {
     distance_m: number; travel_time_s: number; fuel_l: number; max_speed_mps: number;
     finish_speed_mps: number; acceleration_to_50_kph_s: number | null;
     clutch_slip_s: number; clutch_slip_j: number; declutched_time_s?: number; clutch_engagements?: number;
+    event_wait_s?: number; engine_off_wait_s?: number; event_stops?: number;
+    start_stop_restarts?: number; restart_fuel_l?: number;
     launch_rpm: number | null;
   };
   speed_tracking?: {
@@ -109,6 +144,8 @@ export type Result = {
   telemetry?: Sample[];
   rpm_trace?: (Pick<Sample, "distance_m" | "time_s" | "speed_mps"> & { rpm: number; clutch: boolean })[];
   shifts?: { time_s: number; distance_m: number; gear: number }[];
+  expected?: { travel_time_s: number | null; fuel_kg: number | null; fuel_l: number | null; score: number | null; evaluation: string };
+  scenarios?: Record<"all_open" | "all_closed" | "most_likely", ScenarioTrace>;
 };
 export const objectiveLabel: Record<Objective, string> = { economy: "Economy", performance: "Performance", balanced: "Balanced" };
 export const isPending = (stage: Stage) => stage === "queued" || stage === "running";

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Balloon } from "./inputs";
 import { RouteMap } from "./routemap";
 import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
@@ -90,6 +90,8 @@ function yTicks(max: number) {
 export function Results({ project, run, result, edit }: { project: Project; run?: Run; result?: Result; edit: () => void }) {
   const [cursor, setCursor] = useState<number | null>(null);
   const [byTime, setByTime] = useState(false);
+  const [scenario, setScenario] = useState<"most_likely" | "all_open" | "all_closed">("most_likely");
+  useEffect(() => { setScenario("most_likely"); }, [run?.id]);
   const summaryLength = result?.summary ? (byTime ? result.summary.travel_time_s : result.summary.distance_m) : 1;
   const zoom = useZoom(summaryLength);
   if (!run) return <div className="workspace empty-state"><div className="panel">
@@ -107,8 +109,17 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     <p>{run.message ?? result?.reason}</p>
     <div className="actions"><a href={`${href}/route`}>Export as JSON</a>{result && <a href={`${href}/result`} download="motolab-result.json">Download result</a>}</div>
   </div></div>;
-  if (!result?.summary || !result.telemetry) return <div className="workspace empty-state"><div className="panel" role="status"><h2>Loading saved result</h2></div></div>;
-  const { summary, goal, speed_tracking: tracking, telemetry, shifts } = result;
+  if (!result) return <div className="workspace empty-state"><div className="panel" role="status"><h2>Loading saved result</h2></div></div>;
+  const scenarioResult = result.scenarios?.[scenario] ?? result;
+  if (!scenarioResult.feasible) return <div className="workspace empty-state"><div className="panel">
+    <h2>No feasible plan for this signal scenario</h2>
+    <label>Traffic signal scenario<select value={scenario} onChange={event => setScenario(event.target.value as typeof scenario)}>
+      <option value="most_likely">Most likely</option><option value="all_open">All open</option><option value="all_closed">All closed</option>
+    </select></label>
+    <p>{scenarioResult.reason ?? "The selected outcome does not meet the current hard limits."}</p>
+  </div></div>;
+  if (!scenarioResult.summary || !scenarioResult.telemetry) return <div className="workspace empty-state"><div className="panel" role="status"><h2>Loading saved result</h2></div></div>;
+  const { summary, goal, speed_tracking: tracking, telemetry, shifts } = scenarioResult;
   const length = byTime ? summary.travel_time_s : summary.distance_m;
   const density = result.request.vehicle.fuel.density_kg_l;
   const x = (sample: Pick<Sample, "time_s" | "distance_m">) => byTime ? sample.time_s : sample.distance_m;
@@ -145,7 +156,7 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     return rows;
   };
   const fit = (series: Series[], fallback: number[]) => zoom.zoomed ? fitTicks(series, zoom.view, fallback) : fallback;
-  const rpmTrace = result.rpm_trace ?? [];
+  const rpmTrace = scenarioResult.rpm_trace ?? [];
   const route = result.request.effective_route;
   const speedSeries: Series[] = [{ key: "v", label: "Speed", color: chartColors[0],
     values: rpmTrace.map(sample => [x(sample), sample.speed_mps * 3.6]) }];
@@ -194,7 +205,7 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     <aside className="workspace-sidebar results-sidebar">
       <section className="panel map-panel">
         <h2>Map</h2>
-        {track?.length ? <RouteMap label="Results route map" track={track} distance={mapDistance} distanceRange={mapRange} />
+        {track?.length ? <RouteMap label="Results route map" track={track} distance={mapDistance} distanceRange={mapRange} events={route.events} />
           : <p>This route has no map track.</p>}
       </section>
       <details className="panel riding-plan">
@@ -202,12 +213,12 @@ export function Results({ project, run, result, edit }: { project: Project; run?
         <div className="controls">
           <span className="section-label">Run {run.number} · {objectiveLabel[run.objective]}</span>
           <span className="status completed">Completed</span>
-          {result.solver && <Balloon label="Solver details" trigger={result.solver.status === "optimal" ? "Optimal on solver grid" : "Feasible solver plan"}>
-            <p>{result.solver.name}{result.solver.control_intervals === undefined ? "" : ` · ${number(result.solver.control_intervals, 0)} control intervals`}</p>
-            {result.solver.status === "feasible" && result.solver.objective !== undefined && result.solver.best_bound !== undefined && <p>
-              Score {number(result.solver.objective, 4)} · Lower bound {number(result.solver.best_bound, 4)}
+          {scenarioResult.solver && <Balloon label="Solver details" trigger={scenarioResult.solver.status === "optimal" ? "Optimal on solver grid" : "Feasible solver plan"}>
+            <p>{scenarioResult.solver.name}{scenarioResult.solver.control_intervals === undefined ? "" : ` · ${number(scenarioResult.solver.control_intervals, 0)} control intervals`}</p>
+            {scenarioResult.solver.status === "feasible" && scenarioResult.solver.objective !== undefined && scenarioResult.solver.best_bound !== undefined && <p>
+              Score {number(scenarioResult.solver.objective, 4)} · Lower bound {number(scenarioResult.solver.best_bound, 4)}
             </p>}
-            {result.solver.detail && <p>{result.solver.detail}</p>}
+            {scenarioResult.solver.detail && <p>{scenarioResult.solver.detail}</p>}
           </Balloon>}
           <dl className="stats">
             <div><dt>Travel time</dt><dd>{elapsed(summary.travel_time_s)}</dd></div>
@@ -217,6 +228,9 @@ export function Results({ project, run, result, edit }: { project: Project; run?
             <div><dt>Average speed</dt><dd>{summary.travel_time_s > 0 ? `${number(summary.distance_m / summary.travel_time_s * 3.6)} km/h` : "—"}</dd></div>
             <div><dt>Peak speed</dt><dd>{number(summary.max_speed_mps * 3.6)} km/h</dd></div>
             <div><dt>Finish speed</dt><dd>{number(summary.finish_speed_mps * 3.6)} km/h</dd></div>
+            {summary.event_wait_s !== undefined && summary.event_wait_s > 0 && <div><dt>Waiting at events</dt><dd>{number(summary.event_wait_s)} s</dd></div>}
+            {summary.engine_off_wait_s !== undefined && summary.engine_off_wait_s > 0 && <div><dt>Engine off at stops</dt><dd>{number(summary.engine_off_wait_s)} s</dd></div>}
+            {summary.restart_fuel_l !== undefined && (summary.start_stop_restarts ?? 0) > 0 && <div><dt>Restart fuel</dt><dd>{number(summary.restart_fuel_l * 1000, 2)} mL</dd></div>}
             {summary.declutched_time_s !== undefined && <div><dt>Declutched (gliding)</dt><dd>{number(100 * summary.declutched_time_s / summary.travel_time_s)}% of time</dd></div>}
             {summary.clutch_engagements !== undefined && <div><dt>Clutch cycles</dt><dd>{summary.clutch_engagements} ({number(summary.clutch_engagements / summary.travel_time_s * 60)}/min)</dd></div>}
             <div><dt>Clutch slip time</dt><dd>{number(summary.clutch_slip_s, 2)} s</dd></div>
@@ -225,6 +239,26 @@ export function Results({ project, run, result, edit }: { project: Project; run?
             {summary.acceleration_to_50_kph_s !== null && <div><dt>First 50 km/h</dt><dd>{number(summary.acceleration_to_50_kph_s)} s</dd></div>}
           </dl>
           {goal && <p>{goal.difference_s > 0 ? `${elapsed(goal.difference_s)} over` : `${elapsed(-goal.difference_s)} under`} the {elapsed(goal.target_s)} goal.</p>}
+          {result.expected && <section className="scenario-totals">
+            <h3>Expected trip</h3>
+            <dl className="stats">
+              <div><dt>Travel time</dt><dd>{result.expected.travel_time_s === null ? "Unavailable" : elapsed(result.expected.travel_time_s)}</dd></div>
+              <div><dt>Fuel</dt><dd>{result.expected.fuel_l === null ? "Unavailable" : `${number(result.expected.fuel_l * 1000)} mL`}</dd></div>
+              <div><dt>Score</dt><dd>{result.expected.score === null ? "Unavailable" : number(result.expected.score, 4)}</dd></div>
+            </dl>
+            <small>{result.expected.evaluation}</small>
+          </section>}
+          {result.scenarios && <Balloon label="Scenario totals" trigger="Open, closed and most-likely totals">
+            <table className="scenario-table"><thead><tr><th>Signal outcome</th><th>Time</th><th>Fuel</th><th>Score</th></tr></thead><tbody>
+              {(["all_open", "all_closed", "most_likely"] as const).map(key => {
+                const scenarioData = result.scenarios![key];
+                return <tr key={key}><th>{key === "all_open" ? "All open" : key === "all_closed" ? "All closed" : "Most likely"}</th>
+                  <td>{scenarioData.summary ? elapsed(scenarioData.summary.travel_time_s) : "—"}</td>
+                  <td>{scenarioData.summary ? `${number(scenarioData.summary.fuel_l * 1000)} mL` : "—"}</td>
+                  <td>{scenarioData.solver?.objective === undefined ? "—" : number(scenarioData.solver.objective, 4)}</td></tr>;
+              })}
+            </tbody></table>
+          </Balloon>}
           {tracking && <Balloon label="Speed tracking" trigger="Speed tracking"><dl className="stats diagnostics">
             <div><dt>Below minimum</dt><dd>{number(tracking.below_s)} s</dd></div>
             <div><dt>Largest shortfall</dt><dd>{number(tracking.max_below_mps * 3.6)} km/h</dd></div>
@@ -244,6 +278,9 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     </aside>
     <div className="panel charts-panel">
       <div className="chart-toolbar"><h2>Simulation traces</h2>
+        {result.scenarios && <label>Signal outcome<select value={scenario} onChange={event => { setScenario(event.target.value as typeof scenario); setCursor(null); }}>
+          <option value="most_likely">Most likely</option><option value="all_open">All open</option><option value="all_closed">All closed</option>
+        </select></label>}
         <label>Horizontal axis<select value={byTime ? "time" : "distance"} onChange={event => {
           const toTime = event.target.value === "time";
           setCursor(null);

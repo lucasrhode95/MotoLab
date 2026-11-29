@@ -79,6 +79,23 @@ export function Advanced({ settings, readonly, tankCapacity, update }: {
         {numeric("reference_weight", "Deviation from average", 0, 10000, !settings.use_speed_targets)}
         <small>Provisional weights. The cost grows with the severity and duration of the deviation.</small>
       </section>
+      <section className="panel controls">
+        <h3>Route event defaults</h3>
+        <Numeric label="Traffic signal visibility (m)" help="Distance at which a rider is assumed to see a signal and react to its state. The current scenario optimizer reports when it assumes the state is known from the start." value={settings.event_visibility_m} min={20} max={1000} disabled={readonly}
+          change={v => { if (v !== null) set("event_visibility_m", v); }} />
+        <div className="form-grid">
+          <Numeric label="Signal closed phase (s)" value={settings.traffic_light_closed_s} min={1} max={600} disabled={readonly}
+            change={v => { if (v !== null) set("traffic_light_closed_s", v); }} />
+          <Numeric label="Signal open phase (s)" value={settings.traffic_light_open_s} min={1} max={600} disabled={readonly}
+            change={v => { if (v !== null) set("traffic_light_open_s", v); }} />
+          <Numeric label="Probability signal is closed" value={settings.traffic_light_probability_closed} min={0} max={1} disabled={readonly}
+            change={v => { if (v !== null) set("traffic_light_probability_closed", v); }} />
+          <Numeric label="Wait at a closed signal (s)" value={settings.traffic_light_wait_s} min={0} max={600} disabled={readonly}
+            change={v => { if (v !== null) set("traffic_light_wait_s", v); }} />
+          <Numeric label="Stop sign wait (s)" value={settings.stop_sign_wait_s} min={0} max={600} disabled={readonly}
+            change={v => { if (v !== null) set("stop_sign_wait_s", v); }} />
+        </div>
+      </section>
     </div>
   </div>;
 }

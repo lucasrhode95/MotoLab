@@ -65,6 +65,13 @@ dialog::backdrop { background: #080e14a3; }
 dialog.map-dialog[open] { width: min(60rem, 96vw); display: grid; gap: .7rem; }
 .map-holder { height: min(60vh, 34rem); border-radius: .5rem; border: 1px solid var(--divider); }
 .map-dialog .actions { justify-content: flex-end; }
+.route-event-summary { display: grid; gap: .25rem; padding: .65rem .8rem; border: 1px solid var(--divider); border-radius: .45rem; }
+.route-event-summary small { color: var(--muted); }
+.route-event-pin { display: grid; place-items: center; background: transparent; border: 0; font-size: 1.3rem; text-shadow: 0 1px 3px #fff, 0 1px 4px #000; }
+.route-events-editor { position: relative; min-width: 0; }
+.route-event-marker { position: absolute; z-index: 4; transform: translate(-50%, -50%); min-width: 1.8rem; min-height: 1.8rem; padding: 0; border: 1px solid var(--event-color); background: var(--panel); border-radius: 50%; line-height: 1; box-shadow: 0 0 0 2px #13202a; touch-action: none; }
+.route-event-marker:hover, .route-event-marker:focus-visible { box-shadow: 0 0 0 3px var(--event-color); }
+.event-editor { position: relative; z-index: 5; margin-top: .55rem; }
 .address-search { min-width: 0; align-self: start; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .4rem; }
 .address-search :is(ul, small) { grid-column: 1 / -1; }
 .address-search ul { display: grid; gap: .25rem; margin: 0; padding: 0; list-style: none; max-height: 10rem; overflow: auto; }
@@ -213,6 +220,12 @@ button.marker:hover, button.marker.selected { background: var(--marker); }
 .shift-list { max-height: 15rem; overflow: auto; margin-top: .4rem; }
 .shift-list table { width: 100%; text-align: left; font-size: .8rem; border-collapse: collapse; }
 .shift-list :is(td, th) { border-bottom: 1px solid var(--divider); padding: .2rem .25rem; }
+.scenario-totals { display: grid; gap: .4rem; border-top: 1px solid var(--divider); padding-top: .55rem; }
+.scenario-totals h3 { margin: 0; font-size: .94rem; }
+.scenario-totals small { color: var(--muted); line-height: 1.35; }
+.scenario-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+.scenario-table :is(td, th) { border-bottom: 1px solid var(--divider); padding: .28rem; text-align: right; }
+.scenario-table th:first-child { text-align: left; }
 
 @media (max-width: 940px) {
   .site-header { column-gap: .6rem; }

@@ -3,7 +3,7 @@ import { AddressSearch } from "./addresssearch";
 import type { Endpoint } from "./addresssearch";
 import { Check, Field } from "./inputs";
 import { api } from "./model";
-import type { Route, Track } from "./model";
+import type { Route, RouteEvent, Track } from "./model";
 import { RouteMap } from "./routemap";
 import type { MapView, Spot } from "./routemap";
 
@@ -38,6 +38,7 @@ export function MapImport({ open, track, close, imported }: {
   const [departure, setDeparture] = useState(localNow);
   const [weather, setWeather] = useState(true);
   const [preview, setPreview] = useState<Track>();
+  const [built, setBuilt] = useState<{ route: Route; warning?: string | null }>();
   const [previewError, setPreviewError] = useState("");
   const buildRequest = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
@@ -80,6 +81,7 @@ export function MapImport({ open, track, close, imported }: {
 
   useEffect(() => {
     setPreview(undefined);
+    setBuilt(undefined);
     setPreviewError("");
     if (!open || !start || !end) return;
     const request = new AbortController();
@@ -98,10 +100,10 @@ export function MapImport({ open, track, close, imported }: {
     buildRequest.current = request;
     setBusy(true); setError("");
     try {
-      const reply = await api<{ route: Route }>("/routes/import", "POST", {
+      const reply = await api<{ route: Route; event_import_warning?: string | null }>("/routes/import", "POST", {
         ...endpoints, departure: weather ? new Date(departure).toISOString() : null,
       }, request.signal);
-      if (!request.signal.aborted) { imported(reply.route); dialog.current?.close(); }
+      if (!request.signal.aborted) setBuilt({ route: reply.route, warning: reply.event_import_warning });
     } catch (problem) {
       if (!request.signal.aborted) setError((problem as Error).message);
     } finally {
@@ -124,6 +126,7 @@ export function MapImport({ open, track, close, imported }: {
   }
 
   const near = start ?? end ?? (track?.[0] ? { lat: track[0][1], lng: track[0][2] } : center);
+  const eventCount = (kind: RouteEvent["kind"]) => built?.route.events.filter(event => event.kind === kind).length ?? 0;
   return <dialog ref={dialog} className="map-dialog" onClose={close}>
     <div className="heading"><h2>Route from the map</h2>
       <button type="button" className="icon-button" aria-label="Close" onClick={() => dialog.current?.close()}>×</button></div>
@@ -136,7 +139,7 @@ export function MapImport({ open, track, close, imported }: {
       <button type="button" disabled={busy} onClick={() => locate()}>Use my location</button>
     </div>
     {locationStatus && <small role="status">{locationStatus}</small>}
-    {open && <RouteMap label="Pick route endpoints" track={start || end ? preview : track} start={start} end={end}
+    {open && <RouteMap label="Pick route endpoints" track={built?.route.track ?? (start || end ? preview : track)} events={built?.route.events} start={start} end={end}
       center={center} onDrag={() => { pendingLocation.current?.abort(); setLocationStatus(""); }}
       pick={spot => {
         if (busy) return;
@@ -146,6 +149,11 @@ export function MapImport({ open, track, close, imported }: {
       }} />}
     {start && end && !preview && !previewError && <small role="status">Finding the road path…</small>}
     {previewError && <p className="error" role="alert">{previewError}</p>}
+    {built && <div className="route-event-summary" role="status">
+      <strong>{eventCount("traffic_light")} traffic lights, {eventCount("stop_sign")} stop signs from OpenStreetMap</strong>
+      {eventCount("give_way") > 0 && <small>{eventCount("give_way")} give-way signs recorded for reference.</small>}
+      {built.warning && <small>{built.warning}</small>}
+    </div>}
       <Field label="Departure" help="Selects the forecast hour at each point along the route, from the routing travel times. Forecasts reach about 16 days ahead.">
         <input type="datetime-local" value={departure} disabled={!weather} onChange={e => setDeparture(e.target.value)} /></Field>
     <Check label="Include weather forecast" help="Temperature, air pressure and wind along the route. Without it, the route uses standard air and no wind."
@@ -156,8 +164,11 @@ export function MapImport({ open, track, close, imported }: {
     {error && <p className="error" role="alert">{error}</p>}
     <div className="actions">
       <button type="button" onClick={() => dialog.current?.close()}>Cancel</button>
-      <button type="button" className="primary" disabled={!preview || busy} onClick={() => void build()}>
-        {busy ? "Building route…" : "Build route"}</button>
+      {built ? <>
+        <button type="button" disabled={busy} onClick={() => setBuilt(undefined)}>Change route</button>
+        <button type="button" className="primary" onClick={() => { imported(built.route); dialog.current?.close(); }}>Use this route</button>
+      </> : <button type="button" className="primary" disabled={!preview || busy} onClick={() => void build()}>
+        {busy ? "Building route…" : "Build route"}</button>}
     </div>
   </dialog>;
 }
