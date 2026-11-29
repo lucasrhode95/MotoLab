@@ -70,9 +70,8 @@
 
 ## Longer-term extensions
 
-- [ ] **EXT-01** Evaluate richer simulated-route constraints, including
-  mandatory stops and curves, if the available data supports useful offline
-  studies. Benchmark the need before introducing an interaction model.
+- [ ] **EXT-01** Model curves and lean/traction limits if route geometry and
+  validation data support useful offline studies.
 - [ ] **EXT-02** Evaluate time-varying weather and traffic as recorded inputs
   if needed for a reproducible offline simulation.
 - [ ] **EXT-03** Add more motorcycles and engine

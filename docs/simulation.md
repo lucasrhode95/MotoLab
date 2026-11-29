@@ -268,6 +268,43 @@ A nonzero penalty reduces clutch cycling and can change the speed swing. Pulse-a
 report the same trade-off with comfort penalties.
 [Whitehair, Denlinger and Fathy](https://arxiv.org/abs/2012.11435).
 
+## Route events and stop-start
+
+The map importer matches OSRM's ordered route-node annotation to OSM nodes
+queried from Overpass. It imports `highway=traffic_signals`,
+`crossing=traffic_signals`, `highway=stop` / `stop=all`, and `highway=give_way`.
+Directional node and parent-way tags are checked against the route's direction.
+Signals within 30 m along the route are merged at the first signal reached;
+stop nodes are placed 3 m before their mapped point. Events within 20 m of
+either route endpoint are omitted. Source node and way IDs are preserved. OSM
+coverage is incomplete, particularly for stop signs; imported events are
+editable and raw provider responses are stored with the import.
+
+Stop signs and closed lights require arrival at `STOP_SPEED = 0.35 m/s`. Their
+wait is added to trip time and the route objective. A running engine burns its
+modeled idle flow during the wait. A vehicle profile may enable start-stop:
+after its configured minimum wait, idle fuel is replaced by a restart-fuel
+estimate. Stationary waiting does not count as a speed-band violation. Open
+lights do not add a stop or wait. Give-way events are displayed but do not yet
+alter the riding plan.
+
+Default estimates are 50 s closed / 40 s open with a 0.56 closed probability
+and 25 s wait for a vehicle signal, 25 s / 45 s and 12.5 s wait for a
+signalized pedestrian crossing, and 3 s for a stop sign. These are editable
+engineering assumptions, not timings specified by the [Brazilian MBST Volume
+V](https://www.gov.br/transportes/pt-br/assuntos/transito/arquivos-senatran/docs/Sinalizacao_semaforicavol_V_alterado.pdf/%40%40display-file/file).
+That manual describes signal phases and requires local signal programs to be
+assessed; a uniform cycle cannot be inferred for every intersection.
+
+For probabilistic signals, MotoLab currently solves all-open, all-closed, and
+most-likely traces with the signal state known from the start. The visibility
+setting is recorded, but a shared plan before the reveal point is not yet
+modeled. One-light expected fuel, time, and score are probability-weighted
+exactly. With multiple lights, mixed outcomes use a most-likely representative,
+so expected totals are approximate. The phase is treated as static during each
+approach. Probabilistic route events skip pooled-label/SCIP and continuous-LP
+refinement; the result detail reports these solver limitations.
+
 To compare strategies fairly, set **Maximum travel time**, a hard limit that
 fixes the Economy plan's average speed, and **Finish at starting speed**, so
 no plan gains by shedding kinetic energy before the line.

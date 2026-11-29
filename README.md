@@ -47,7 +47,14 @@ The route and raw provider responses are kept in `outputs/imports/`. Hover
 over a chart in **Route** or **Results** to mark that location on the map.
 Use **Route actions** to import or export route JSON.
 
-Speed limits and live traffic are not imported yet: the speed band is
+Map imports also match the route's OpenStreetMap node IDs against Overpass to
+find traffic lights, stop signs, and give-way signs. Stops affect the simulated
+plan; give-way signs are currently recorded for reference. This is best effort:
+OSM coverage varies, especially for stop signs, and you can edit imported events
+in the route editor. If Overpass is unavailable, the route still imports and
+the map dialog shows a warning. Mapillary detection is not enabled.
+
+Speed limits and live traffic speeds are not imported yet: the speed band is
 estimated from typical road speeds (average), with half of it as the minimum
 and 1.25 times it as the maximum. Edit it in the route editor if needed.
 Open-Meteo's free tier is limited per IP address and for non-commercial use.

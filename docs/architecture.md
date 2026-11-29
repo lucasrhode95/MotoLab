@@ -357,6 +357,28 @@ fields. Choose further providers based on geometry, elevation quality,
 conditions coverage, licensing, and limits. Handle bridges, tunnels, elevation noise, and
 bad gradients during preprocessing. Imported routes are also simulated offline.
 
+For route controls, request OSRM's ordered OSM node annotations and match those
+IDs against Overpass in batches. Keep signal, stop, and give-way nodes only when
+the route direction agrees with any directional tags on the node or parent way.
+Merge nearby signal heads along the route into one event, retain OSM node/way
+IDs as provenance, and omit events close to the route endpoints. The importer
+stores raw Overpass data alongside OSRM and Open-Meteo responses. OpenStreetMap
+coverage is incomplete; an unavailable Overpass service leaves a usable route
+and returns a warning. The importer does not currently use Mapillary.
+
+Route events are distance-indexed route JSON. Stop signs and closed traffic
+lights add an exact optimizer station, a required stop, a configurable wait,
+and a relaunch. An open traffic light has no physical effect. Give-way signs
+are retained for display and traceability but do not yet constrain speed.
+Probabilistic lights use an open/closed scenario mixture. The current optimizer
+solves each scenario with the signal state known from the route start; it does
+not yet enforce a shared approach policy until the configured visibility point.
+For one light, expected fuel, time, and score are the exact probability-weighted
+open/closed totals. For multiple lights, mixed outcomes are represented by the
+most-likely all-open or all-closed scenario, so expected totals are approximate.
+Signal timing defaults are modeling estimates, not values prescribed by the
+Brazilian manual. Phase changes during an approach are out of scope.
+
 ### Speed penalties and transitions
 
 The switch beside the speed chart applies to the whole route. When it is
@@ -490,7 +512,7 @@ on narrow screens and keep chart rows tall enough to read and edit.
 | Area | Controls and data |
 | --- | --- |
 | Vehicle | Select or edit a profile by part. Each profile can include a free-text description and sources. |
-| Route | Set a manual distance or preview a road path, edit route charts, toggle speed targets, set an optional time goal, and transfer route JSON through the actions menu. |
+| Route | Set a manual distance or preview a road path, edit conditions and stop/signal events, toggle speed targets, set an optional time goal, and transfer route JSON through the actions menu. |
 | Simulation (advanced) | Set the adaptive mesh, starting state, optional fuel and launch limits, objective, and penalties. |
 | Results | Show the saved plan, let the chart cursor locate it on the map, and export its route or result. |
 
