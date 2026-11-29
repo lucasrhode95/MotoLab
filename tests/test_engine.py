@@ -5,6 +5,7 @@ import pytest
 
 from motolab.domain import (
     RPM_TO_RAD_S,
+    Draft,
     FuelInjection,
     LocalRoad,
     Route,
@@ -656,6 +657,94 @@ def test_probabilistic_signal_reports_expected_open_closed_mix(vehicle):
     assert expected["fuel_l"] == pytest.approx(
         0.75 * opened["fuel_l"] + 0.25 * closed["fuel_l"]
     )
+    assert expected["score"] == pytest.approx(
+        0.75 * scenarios["all_open"]["solver"]["objective"]
+        + 0.25 * scenarios["all_closed"]["solver"]["objective"]
+    )
+    visible_100 = solve(
+        route, vehicle, settings.model_copy(update={"event_visibility_m": 100})
+    )
+    visible_20 = solve(
+        route, vehicle, settings.model_copy(update={"event_visibility_m": 20})
+    )
+    assert visible_100["feasible"] and visible_20["feasible"]
+    assert expected["score"] <= visible_100["expected"]["score"] + 1e-9
+    assert visible_100["expected"]["score"] <= visible_20["expected"]["score"] + 1e-9
+    assert visible_100["expected"]["score"] <= max(
+        scenarios[key]["solver"]["objective"] for key in ("all_open", "all_closed")
+    )
+
+
+def test_unreachable_stop_names_the_interval_and_nearby_event(vehicle, tmp_path):
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 100,
+            "events": [{"distance_m": 2, "kind": "stop_sign"}],
+        }
+    )
+    settings = Settings(start_speed_mps=20, speed_step_mps=1)
+    store = Store(tmp_path)
+    project = store.create_project("Rolling stop")["id"]
+    with pytest.raises(ValueError, match="stop at 2.00 m is too close"):
+        store.save_draft(project, Draft(route=route, settings=settings))
+
+    result = solve(route, vehicle, settings)
+    assert not result["feasible"]
+    assert "Station 2.00 m" in result["reason"]
+    assert "2.000 m interval" in result["reason"]
+    assert "stop sign at 2.00 m" in result["reason"]
+    assert "brake" in result["reason"]
+
+
+def test_overlapping_signal_windows_share_approach_and_average_four_outcomes(vehicle):
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 400,
+            "events": [
+                {
+                    "distance_m": 225,
+                    "kind": "traffic_light",
+                    "probability_closed": 0.25,
+                },
+                {
+                    "distance_m": 280,
+                    "kind": "traffic_light",
+                    "probability_closed": 0.75,
+                },
+            ],
+        }
+    )
+    result = solve(route, vehicle, Settings(speed_step_mps=1))
+    assert result["feasible"], result.get("reason")
+    outcomes = result["signal_outcomes"]
+    assert outcomes["method"] == "exact"
+    expected_weights = {(): 0.1875, (225,): 0.0625, (280,): 0.5625, (225, 280): 0.1875}
+    assert {
+        tuple(outcome["closed_at_m"]): outcome["probability"]
+        for outcome in outcomes["outcomes"]
+    } == expected_weights
+    for field in ("score", "travel_time_s", "fuel_kg"):
+        assert result["expected"][field] == pytest.approx(
+            sum(
+                outcome["probability"] * outcome[field]
+                for outcome in outcomes["outcomes"]
+            )
+        )
+    scenarios = result["scenarios"]
+
+    def prefix(name, reveal):
+        return [
+            row for row in scenarios[name]["plan"] if row["end_distance_m"] <= reveal
+        ]
+
+    assert prefix("all_open", 125) == prefix("all_closed", 125)
+    assert prefix("all_open", 180) == prefix("most_likely", 180)
+    assert scenarios["all_closed"]["summary"]["event_stops"] == 2
+    assert scenarios["all_closed"]["summary"]["event_wait_s"] == 50
+    for scenario in scenarios.values():
+        assert abs(scenario["summary"]["energy_residual_j"]) < 1e-6
 
 
 def test_penalty_duration_and_independent_time_goal(vehicle):

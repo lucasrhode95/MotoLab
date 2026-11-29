@@ -81,7 +81,7 @@ export function Advanced({ settings, readonly, tankCapacity, update }: {
       </section>
       <section className="panel controls">
         <h3>Route event defaults</h3>
-        <Numeric label="Traffic signal visibility (m)" help="Distance at which a rider is assumed to see a signal and react to its state. The current scenario optimizer reports when it assumes the state is known from the start." value={settings.event_visibility_m} min={20} max={1000} disabled={readonly}
+        <Numeric label="Traffic signal visibility (m)" help="The riding plan can react at the first control point within this distance of each signal." value={settings.event_visibility_m} min={20} max={1000} disabled={readonly}
           change={v => { if (v !== null) set("event_visibility_m", v); }} />
         <div className="form-grid">
           <Numeric label="Signal closed phase (s)" value={settings.traffic_light_closed_s} min={1} max={600} disabled={readonly}

@@ -122,6 +122,11 @@ function eventSymbol(event: RouteEvent) {
     : event.kind === "give_way" ? "▽" : "🚧";
 }
 
+function stopAtEndpoint(event: RouteEvent, length: number) {
+  return (event.distance_m <= 0 || event.distance_m >= length) &&
+    (event.kind === "stop_sign" || event.kind === "traffic_light" && event.mode !== "open");
+}
+
 function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, change }: {
   route: Route; settings: Settings; readonly: boolean; cursor: number | null; move: (distance: number) => void; clear: () => void;
   zoom: ReturnType<typeof useZoom>; change: (route: Route) => void;
@@ -154,6 +159,10 @@ function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, cha
       setIssue("Route events must be at least 5 m apart and within the route.");
       return;
     }
+    if (stopAtEndpoint(form, route.length_m)) {
+      setIssue("Place this event between the start and finish so there is room to stop and continue.");
+      return;
+    }
     change({ ...route, events });
     setForm(null); setEditingIndex(null); setIssue("");
   };
@@ -165,7 +174,8 @@ function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, cha
   const moveEvent = (index: number, distance: number) => {
     const events = route.events.map((event, i) => i === index ? { ...event, distance_m: rounded(distance) } : event)
       .sort((left, right) => left.distance_m - right.distance_m);
-    if (events.some((event, i) => i > 0 && event.distance_m - events[i - 1].distance_m < 5)) return;
+    if (events.some((event, i) => stopAtEndpoint(event, route.length_m) ||
+        i > 0 && event.distance_m - events[i - 1].distance_m < 5)) return;
     change({ ...route, events });
   };
   return <div className="route-events-editor">

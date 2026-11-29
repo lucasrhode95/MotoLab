@@ -1,6 +1,6 @@
 """Distance mesh with exact route knots and bounded graph workload."""
 
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left, bisect_right, insort
 from math import ceil, sqrt
 
 STEP_LENGTHS = (0.5, 1, 1.5, 2, 3, 5, 8, 12, 18, 25, 37, 50, 75, 100, 150, 200, 250)
@@ -9,9 +9,17 @@ MAX_INTERVALS = 20000
 
 
 def distance_mesh(
-    route, settings, acceleration, braking, transition_limit, layer_work, scale
+    route,
+    settings,
+    acceleration,
+    braking,
+    transition_limit,
+    layer_work,
+    scale,
+    signal_distances=(),
 ):
     knots = [0.0, *route.knots]
+    signal_stops = set(signal_distances)
     low, high = settings.step_min_m, settings.step_max_m
     lengths = sorted({low, high, *(step for step in STEP_LENGTHS if low < step < high)})
     stops = sorted(
@@ -23,6 +31,7 @@ def distance_mesh(
             and event.mode == "closed"
         }
         | ({route.length} if settings.finish == "stop" else set())
+        | signal_stops
     )
     if stops:
         # Keep stops and speed band boundaries exact. The environmental
@@ -44,7 +53,8 @@ def distance_mesh(
     ]
     anchors = []
     for origin in launch_origins:
-        for offset in (1, 20, 50, 100):
+        offsets = (1, 8, 20) if origin in signal_stops else (1, 20, 50, 100)
+        for offset in offsets:
             point = origin + offset
             index = bisect_left(knots, point)
             # Authored points already serve as anchors. Adding a station beside
@@ -55,7 +65,19 @@ def distance_mesh(
                 and min(point - knots[index - 1], knots[index] - point) >= low
             ):
                 anchors.append(point)
-    knots = sorted(set(knots) | set(anchors))
+    # Provide a decision station at the default sighting distance without
+    # changing the physics grid when a different visibility is selected.
+    base = sorted(set(knots) | set(anchors))
+    for stop in sorted(signal_stops):
+        for offset in (100, 8):
+            point = stop - offset
+            index = bisect_left(base, point)
+            if (
+                0 < index < len(base)
+                and min(point - base[index - 1], base[index] - point) >= low
+            ):
+                insort(base, point)
+    knots = base
     roads = [route.at((a + b) / 2) for a, b in zip(knots, knots[1:])]
     changes = [
         distance
@@ -97,7 +119,10 @@ def distance_mesh(
                     cap = min(cap, max(low, 2))
                 if arrival is not None:
                     distance_to_stop = arrival - x
-                    if distance_to_stop < 20:
+                    if arrival in signal_stops:
+                        if distance_to_stop < 8:
+                            cap = min(cap, max(low, 2))
+                    elif distance_to_stop < 20:
                         cap = min(cap, max(low, 2))
                     elif distance_to_stop < 100:
                         cap = min(cap, max(low, 5))
@@ -109,9 +134,24 @@ def distance_mesh(
                     and x < 100
                 ):
                     launch_distance = x - origin if origin is not None else x
-                    launch_cap = (
-                        2 if launch_distance < 20 else 5 if launch_distance < 50 else 12
-                    )
+                    if origin in signal_stops:
+                        launch_cap = (
+                            2
+                            if launch_distance < 8
+                            else 5
+                            if launch_distance < 20
+                            else 12
+                            if launch_distance < 40
+                            else high
+                        )
+                    else:
+                        launch_cap = (
+                            2
+                            if launch_distance < 20
+                            else 5
+                            if launch_distance < 50
+                            else 12
+                        )
                     cap = min(cap, max(low, launch_cap))
                 change = bisect_left(changes, x - CHANGE_RADIUS_M)
                 if change < len(changes) and changes[change] <= x + CHANGE_RADIUS_M:

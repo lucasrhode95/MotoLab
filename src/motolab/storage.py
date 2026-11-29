@@ -21,7 +21,7 @@ from filelock import FileLock
 from pydantic import ValidationError
 
 from .domain import Draft, Route, RouteLookup, Vehicle
-from .optimizer import MODEL_VERSION, OPTIMIZER_VERSION, solve
+from .optimizer import MODEL_VERSION, OPTIMIZER_VERSION, solve, validate_first_stop
 from .physics import CURVE_METHOD, CurvePoint, TorqueCurve, estimate_curve
 
 BUILTIN = "haojue-chopper-road-150"
@@ -297,7 +297,8 @@ class Store:
 
     def save_draft(self, project, draft):
         with self.lock:
-            self.vehicle(draft.vehicle_id)
+            vehicle = self.vehicle(draft.vehicle_id)
+            validate_first_stop(draft.route, vehicle, draft.settings)
             atomic_json(
                 self.project(project) / "draft.json", draft.model_dump(mode="json")
             )

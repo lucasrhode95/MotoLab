@@ -275,7 +275,7 @@ class EngineModel:
         closed = self.closed_charge(rpm, density)
         return self.torque(closed, rpm, density), self.torque(1.0, rpm, density)
 
-    def operate(self, rpm, torque, density):
+    def operate(self, rpm, torque, density, *, shaft_only=False):
         """Meet a brake-torque demand, returning shaft torque, load and fuel.
 
         Demand below the lowest available torque returns that torque; the
@@ -290,14 +290,8 @@ class EngineModel:
             (torque / self.mep_to_torque + losses) / (imep + self.pumping), closed, 1
         )
         shaft = self.torque(charge, rpm, density)
-        fuel = self.fuel_rate(charge, rpm, density, closed)
-        load = np.divide(
-            charge - closed,
-            1 - closed,
-            out=np.zeros_like(charge),
-            where=closed < 1,
-        )
         cutoff = getattr(self.system, "fuel_cut_rpm", None)
+        cut = False
         if self.injected and cutoff is not None:
             # With fuel cut, the closed throttle pumps air without combustion.
             motoring = -(self.fmep(rpm) + self.pumping * (1 - closed)) * (
@@ -305,8 +299,17 @@ class EngineModel:
             )
             cut = (torque <= motoring) & (rpm >= cutoff)
             shaft = np.where(cut, motoring, shaft)
-            fuel = np.where(cut, 0.0, fuel)
-            load = np.where(cut, 0.0, load)
+        if shaft_only:
+            return shaft
+        fuel = self.fuel_rate(charge, rpm, density, closed)
+        load = np.divide(
+            charge - closed,
+            1 - closed,
+            out=np.zeros_like(charge),
+            where=closed < 1,
+        )
+        if self.injected and cutoff is not None:
+            return shaft, np.where(cut, 0.0, load), np.where(cut, 0.0, fuel)
         return shaft, load, fuel
 
 

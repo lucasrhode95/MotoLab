@@ -311,6 +311,19 @@ class Route(Input):
         RouteLookup(self)
         if any(event.distance_m > self.length_m for event in self.events):
             raise ValueError("Route event distances must fall within the route")
+        if any(
+            event.distance_m in (0, self.length_m)
+            and (
+                event.kind == "stop_sign"
+                or event.kind == "traffic_light"
+                and event.mode != "open"
+            )
+            for event in self.events
+        ):
+            raise ValueError(
+                "A stop sign or light that can close must be inside the route, "
+                "with distance to approach it and continue after the wait."
+            )
         distances = sorted(event.distance_m for event in self.events)
         if any(right - left < 5 for left, right in zip(distances, distances[1:])):
             raise ValueError("Route events must be at least 5 m apart")

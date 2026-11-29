@@ -296,14 +296,24 @@ V](https://www.gov.br/transportes/pt-br/assuntos/transito/arquivos-senatran/docs
 That manual describes signal phases and requires local signal programs to be
 assessed; a uniform cycle cannot be inferred for every intersection.
 
-For probabilistic signals, MotoLab currently solves all-open, all-closed, and
-most-likely traces with the signal state known from the start. The visibility
-setting is recorded, but a shared plan before the reveal point is not yet
-modeled. One-light expected fuel, time, and score are probability-weighted
-exactly. With multiple lights, mixed outcomes use a most-likely representative,
-so expected totals are approximate. The phase is treated as static during each
-approach. Probabilistic route events skip pooled-label/SCIP and continuous-LP
-refinement; the result detail reports these solver limitations.
+Each light becomes visible 100 m ahead by default. The policy can react at
+the first control station within that distance. A glide already in progress
+can continue to its planned end. The same motion grid is used across
+visibility settings, so a longer sighting distance gives at least as much
+information on that grid. The backward pass averages each
+branch's optimal cost-to-go at the reveal and minimizes cost at ordinary
+stations. It uses the joint observations where windows overlap, and drops
+an observation after the motorcycle passes its light. Up to eight windows
+can overlap at one station. The signal remains in the observed phase for
+the rest of the approach.
+
+Results follow this policy for the all-open, all-closed, and most-likely
+traces. Expected fuel, time and cost come from the backward pass. Saved
+outcome distributions enumerate all combinations through six lights and
+use a reproducible 128-draw sample on longer lists. This sampling affects
+only the saved distribution. Time pricing applies the hard limit and
+Economy time goal to the expected trip time. Pooled-label search, SCIP
+and continuous speed refinement are skipped for probabilistic events.
 
 To compare strategies fairly, set **Maximum travel time**, a hard limit that
 fixes the Economy plan's average speed, and **Finish at starting speed**, so

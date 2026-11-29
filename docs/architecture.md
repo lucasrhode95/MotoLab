@@ -370,14 +370,23 @@ Route events are distance-indexed route JSON. Stop signs and closed traffic
 lights add an exact optimizer station, a required stop, a configurable wait,
 and a relaunch. An open traffic light has no physical effect. Give-way signs
 are retained for display and traceability but do not yet constrain speed.
-Probabilistic lights use an open/closed scenario mixture. The current optimizer
-solves each scenario with the signal state known from the route start; it does
-not yet enforce a shared approach policy until the configured visibility point.
-For one light, expected fuel, time, and score are the exact probability-weighted
-open/closed totals. For multiple lights, mixed outcomes are represented by the
-most-likely all-open or all-closed scenario, so expected totals are approximate.
-Signal timing defaults are modeling estimates, not values prescribed by the
-Brazilian manual. Phase changes during an approach are out of scope.
+Probabilistic lights use one spatial graph. At the visibility station, the
+backward pass combines the open and closed cost-to-go with their probabilities.
+Every action before that station is shared across those outcomes. A state
+holds the observations for lights whose visibility windows are active. Once
+the motorcycle passes a light, its outcome is removed from the state. Overlapping
+windows are evaluated jointly, with up to eight simultaneously observed
+lights to bound memory. Signal states are independent, and timing defaults
+are modeling estimates. Phase changes during an approach are out of scope.
+
+Only the local value and decision tables branch. The motion grid stays fixed
+as visibility changes. The rider can react at the first station within
+visibility. Multi-interval glides can pass a reveal as a committed action,
+and end before or at a signal so they cannot bypass a stop. Expected time
+limits and the optional Economy time goal use repeated backward passes with
+different prices. Discrete policies can leave a gap between the best priced
+feasible policy and the constrained optimum. The fuel budget checks the
+maximum fuel across possible outcomes of a candidate policy.
 
 ### Speed penalties and transitions
 
