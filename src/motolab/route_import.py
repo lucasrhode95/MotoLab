@@ -244,25 +244,32 @@ def osrm_route(start, end, fetch):
 def fetch_overpass(node_ids):
     """Fetch route nodes and their parent ways in a single Overpass query."""
     ids = ",".join(map(str, node_ids))
-    query = (
-        "[out:json][timeout:25];"
-        f"node(id:{ids})->.route_nodes;.route_nodes out tags;"
-        "way(bn.route_nodes);out body;"
-    )
-    request = Request(
-        OVERPASS_URL,
-        data=urlencode({"data": query}).encode("utf-8"),
-        headers={
-            "User-Agent": USER_AGENT,
-            "Content-Type": "application/x-www-form-urlencoded",
-        },
-        method="POST",
-    )
-    try:
-        with urlopen(request, timeout=35) as response:
-            return json.load(response)
-    except (HTTPError, URLError, TimeoutError, ValueError) as error:
-        raise ImportFailed(f"Overpass could not be reached: {error}") from error
+    for timeout in (25, 55):
+        query = (
+            f"[out:json][timeout:{timeout}];"
+            f'node(id:{ids})[~"^(highway|crossing|stop)$"~"^(traffic_signals|stop|give_way|all)$"]'
+            "->.controls;.controls out tags;way(bn.controls);out body;"
+        )
+        request = Request(
+            OVERPASS_URL,
+            data=urlencode({"data": query}).encode("utf-8"),
+            headers={
+                "User-Agent": USER_AGENT,
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=timeout + 10) as response:
+                result = json.load(response)
+                if result.get("remark"):
+                    raise TimeoutError(result["remark"])
+                return result
+        except (HTTPError, URLError, TimeoutError, ValueError) as error:
+            if timeout == 55 or (
+                isinstance(error, HTTPError) and error.code not in (429, 502, 503, 504)
+            ):
+                raise ImportFailed(f"Overpass could not be reached: {error}") from error
 
 
 def route_events(annotation, overpass):

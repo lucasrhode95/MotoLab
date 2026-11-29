@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
+from urllib.parse import parse_qs
 
 import numpy as np
 import pytest
@@ -216,6 +218,25 @@ def test_overpass_failure_keeps_route_and_reports_warning():
     assert route.length_m > 0 and len(route.track) > 1
     assert route.events == []
     assert raw["event_import_warning"] == "Overpass timed out"
+
+
+def test_overpass_retries_node_query_with_longer_timeout(monkeypatch):
+    from motolab import route_import
+
+    attempts = []
+
+    def open_request(request, timeout):
+        query = parse_qs(request.data.decode())["data"][0]
+        assert "node(id:42,43)" in query
+        attempts.append((timeout, query))
+        if len(attempts) == 1:
+            raise TimeoutError("first attempt")
+        return BytesIO(b'{"elements":[]}')
+
+    monkeypatch.setattr(route_import, "urlopen", open_request)
+    assert route_import.fetch_overpass([42, 43]) == {"elements": []}
+    assert [timeout for timeout, _ in attempts] == [35, 65]
+    assert "[timeout:55]" in attempts[-1][1]
 
 
 def test_import_builds_a_route_the_simulator_accepts(tmp_path):
