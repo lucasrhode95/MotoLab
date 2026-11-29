@@ -165,9 +165,57 @@ def test_route_events_use_osm_node_order_merge_signals_and_filter_direction():
     events = route_events(annotation, overpass)
     assert len(events) == 2
     assert events[0]["distance_m"] == 50
-    assert events[0]["source"] == "osm-node:2"
+    assert events[0]["source"] == "osm-node:2;osm-way:9"
     assert events[1]["distance_m"] == 267
     assert events[1]["kind"] == "stop_sign"
+
+
+def test_signalized_crossing_uses_short_cycle_estimate():
+    from motolab.route_import import route_events
+
+    events = route_events(
+        {"distance": [100.0, 100.0], "nodes": [1, 2, 3]},
+        {
+            "elements": [
+                {"type": "node", "id": 2, "tags": {"crossing": "traffic_signals"}}
+            ]
+        },
+    )
+    assert events == [
+        {
+            "distance_m": 100.0,
+            "source": "osm-node:2",
+            "closed_s": 25.0,
+            "open_s": 45.0,
+            "probability_closed": 25 / 70,
+            "wait_s": 12.5,
+            "kind": "traffic_light",
+        }
+    ]
+
+
+def test_overpass_failure_keeps_route_and_reports_warning():
+    fetch = fake_provider()
+
+    def route_with_node_ids(url, params):
+        reply = fetch(url, params)
+        if "router" in url:
+            annotation = reply["routes"][0]["legs"][0]["annotation"]
+            annotation["nodes"] = list(range(len(annotation["distance"]) + 1))
+        return reply
+
+    def unavailable(_node_ids):
+        raise ImportFailed("Overpass timed out")
+
+    route, raw = import_route(
+        START,
+        END,
+        fetch=route_with_node_ids,
+        overpass_provider=unavailable,
+    )
+    assert route.length_m > 0 and len(route.track) > 1
+    assert route.events == []
+    assert raw["event_import_warning"] == "Overpass timed out"
 
 
 def test_import_builds_a_route_the_simulator_accepts(tmp_path):

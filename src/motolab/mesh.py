@@ -12,6 +12,29 @@ def distance_mesh(
     route, settings, acceleration, braking, transition_limit, layer_work, scale
 ):
     knots = [0.0, *route.knots]
+    low, high = settings.step_min_m, settings.step_max_m
+    lengths = sorted({low, high, *(step for step in STEP_LENGTHS if low < step < high)})
+    stops = sorted(
+        {
+            event.distance_m
+            for event in route.events
+            if event.kind == "stop_sign"
+            or event.kind == "traffic_light"
+            and event.mode == "closed"
+        }
+        | ({route.length} if settings.finish == "stop" else set())
+    )
+    launch_origins = ([0.0] if settings.start_speed_mps == 0 else []) + [
+        distance for distance in stops if distance < route.length
+    ]
+    anchors = []
+    for origin in launch_origins:
+        anchors.extend(
+            origin + offset
+            for offset in (1, 20, 50, 100)
+            if low <= offset and origin + offset < route.length
+        )
+    knots = sorted(set(knots) | set(anchors))
     roads = [route.at((a + b) / 2) for a, b in zip(knots, knots[1:])]
     changes = [
         distance
@@ -19,12 +42,6 @@ def distance_mesh(
         if (settings.use_speed_targets and left.band != right.band)
         or abs(left.grade_sin - right.grade_sin) >= 0.02
     ]
-    low, high = settings.step_min_m, settings.step_max_m
-    lengths = sorted({low, high, *(step for step in STEP_LENGTHS if low < step < high)})
-    if settings.start_speed_mps == 0:
-        launch_anchors = [x for x in (1, 20, 50, 100) if low <= x < route.length]
-        knots = sorted(set(knots) | set(launch_anchors))
-        roads = [route.at((a + b) / 2) for a, b in zip(knots, knots[1:])]
 
     def stations(tau):
         result = [0.0]
@@ -38,25 +55,49 @@ def distance_mesh(
                 if len(result) > MAX_INTERVALS:
                     return result
                 x = result[-1]
-                departing = sqrt(settings.start_speed_mps**2 + 2 * acceleration * x)
+                prior_index = bisect_right(stops, x) - 1
+                origin = stops[prior_index] if prior_index >= 0 else None
+                if origin is not None:
+                    departing = sqrt(2 * acceleration * (x - origin))
+                else:
+                    departing = sqrt(settings.start_speed_mps**2 + 2 * acceleration * x)
+                next_index = bisect_right(stops, x)
+                arrival = stops[next_index] if next_index < len(stops) else None
                 arriving = (
-                    sqrt(2 * braking * (route.length - x))
-                    if settings.finish == "stop"
-                    else target
+                    sqrt(2 * braking * (arrival - x)) if arrival is not None else target
                 )
                 expected = min(target, departing, arriving)
                 cap = high
-                if (settings.start_speed_mps == 0 and departing < 5) or (
-                    settings.finish == "stop" and arriving < 5
+                if (
+                    (origin is not None or settings.start_speed_mps == 0)
+                    and departing < 5
+                    or arriving < 5
                 ):
                     cap = min(cap, max(low, 2))
-                if settings.start_speed_mps == 0 and x < 100:
-                    launch_cap = 2 if x < 20 else 5 if x < 50 else 12
+                if arrival is not None:
+                    distance_to_stop = arrival - x
+                    if distance_to_stop < 20:
+                        cap = min(cap, max(low, 2))
+                    elif distance_to_stop < 100:
+                        cap = min(cap, max(low, 5))
+                if (
+                    origin is not None
+                    and x - origin < 100
+                    or origin is None
+                    and settings.start_speed_mps == 0
+                    and x < 100
+                ):
+                    launch_distance = x - origin if origin is not None else x
+                    launch_cap = (
+                        2 if launch_distance < 20 else 5 if launch_distance < 50 else 12
+                    )
                     cap = min(cap, max(low, launch_cap))
                 change = bisect_left(changes, x - CHANGE_RADIUS_M)
                 if change < len(changes) and changes[change] <= x + CHANGE_RADIUS_M:
                     cap = min(cap, max(low, 25))
-                if expected == 0 or (settings.start_speed_mps == 0 and x < 1):
+                if expected == 0 or (
+                    origin is None and settings.start_speed_mps == 0 and x < 1
+                ):
                     step = low
                 else:
                     step = lengths[

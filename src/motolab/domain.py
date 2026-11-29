@@ -401,7 +401,16 @@ class RouteLookup:
         self.events = route.events
         self.knots = sorted(
             {x for series in self.series.values() for x in series.x if x > 0}
-            | {event.distance_m for event in self.events if event.distance_m > 0}
+            | {
+                event.distance_m
+                for event in self.events
+                if event.distance_m > 0
+                and (
+                    event.kind == "stop_sign"
+                    or event.kind == "traffic_light"
+                    and (event.mode or "probabilistic") != "open"
+                )
+            }
             | {self.length}
         )
 

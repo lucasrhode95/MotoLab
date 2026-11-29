@@ -251,7 +251,7 @@ def fetch_overpass(node_ids):
     )
     request = Request(
         OVERPASS_URL,
-        data=query.encode("utf-8"),
+        data=urlencode({"data": query}).encode("utf-8"),
         headers={
             "User-Agent": USER_AGENT,
             "Content-Type": "application/x-www-form-urlencoded",
@@ -283,7 +283,7 @@ def route_events(annotation, overpass):
         positions.setdefault(node_id, []).append(index)
 
     def direction_matches(tags, node_index, way):
-        tags_by_node = tags
+        tags_by_node = {**way.get("tags", {}), **tags}
         direction_tags = [
             tags_by_node.get("direction"),
             tags_by_node.get("traffic_signals:direction"),
@@ -328,12 +328,16 @@ def route_events(annotation, overpass):
             continue
         index = indexes[0]
         node_ways = parent_ways.get(node_id, [])
-        if node_ways and not any(
-            direction_matches(tags, index, way) for way in node_ways
-        ):
+        matching_ways = [
+            way for way in node_ways if direction_matches(tags, index, way)
+        ]
+        if node_ways and not matching_ways:
             continue
         kind = None
-        event = {"distance_m": float(distances[index]), "source": f"osm-node:{node_id}"}
+        source = f"osm-node:{node_id}"
+        if matching_ways:
+            source += f";osm-way:{matching_ways[0]['id']}"
+        event = {"distance_m": float(distances[index]), "source": source}
         if tags.get("highway") == "traffic_signals":
             kind = "traffic_light"
         elif tags.get("crossing") == "traffic_signals":
@@ -354,18 +358,20 @@ def route_events(annotation, overpass):
             event["kind"] = kind
             result.append(event)
 
-    merged_signals = []
+    signal_groups = []
     for signal in sorted(signals, key=lambda event: event["distance_m"]):
         if (
-            merged_signals
-            and signal["distance_m"] - merged_signals[-1]["distance_m"] <= 30
+            signal_groups
+            and signal["distance_m"] - signal_groups[-1][-1]["distance_m"] <= 30
         ):
+            signal_groups[-1].append(signal)
             continue
         signal.setdefault("closed_s", 50.0)
         signal.setdefault("open_s", 40.0)
         signal.setdefault("probability_closed", 0.56)
         signal.setdefault("wait_s", 25.0)
-        merged_signals.append(signal)
+        signal_groups.append([signal])
+    merged_signals = [group[0] for group in signal_groups]
     result.extend(merged_signals)
 
     result = [

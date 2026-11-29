@@ -479,6 +479,162 @@ def test_solver_reaches_stopped_finish(vehicle):
     assert any(step["brake"] > 0 for step in stop["plan"])
 
 
+def test_stop_sign_requires_a_stop_and_charges_wait(vehicle):
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 1000,
+            "events": [
+                {"distance_m": 500, "kind": "stop_sign", "wait_s": 8, "source": "test"}
+            ],
+        }
+    )
+    result = solve(
+        route,
+        vehicle,
+        Settings(use_speed_targets=False, finish="rolling", continuous_speeds="off"),
+    )
+    assert result["feasible"]
+    inbound = next(row for row in result["plan"] if row["end_distance_m"] == 500)
+    outbound = next(row for row in result["plan"] if row["start_distance_m"] == 500)
+    assert inbound["end_speed_mps"] == pytest.approx(0.35)
+    assert outbound["event_wait_s"] == 8
+    assert outbound["duration_s"] >= outbound["motion_duration_s"] + 8
+    assert result["summary"]["travel_time_s"] == pytest.approx(
+        sum(row["duration_s"] for row in result["plan"])
+    )
+    wait_trace = [
+        sample for sample in result["telemetry"] if sample["distance_m"] == 500
+    ]
+    assert any(
+        sample["speed_mps"] == 0 and sample["fuel_kg_s"] > 0 for sample in wait_trace
+    )
+    stopped_vehicle = Vehicle.model_validate(
+        {
+            **vehicle.model_dump(),
+            "start_stop": {
+                "enabled": True,
+                "minimum_stop_s": 3,
+                "restart_fuel_idle_s": 5,
+            },
+        }
+    )
+    model = RouteModel(
+        route,
+        stopped_vehicle,
+        Settings(use_speed_targets=False, finish="rolling", continuous_speeds="off"),
+        estimate_curve(stopped_vehicle.engine),
+    )
+    station = model.stations.index(500)
+    assert 501 in model.stations
+    stop_intervals = [
+        right - left
+        for left, right in zip(model.stations, model.stations[1:])
+        if left >= 498 and right <= 502
+    ]
+    assert stop_intervals and max(stop_intervals) <= 2
+    assert model.wait_engine_off[station]
+    assert model.wait_fuel_at[station] == pytest.approx(
+        float(model.engine.idle_fuel(model.road["density"][station])) * 5
+    )
+
+
+def test_open_signal_has_no_route_model_effect(vehicle):
+    base = Route.model_validate({"schema_version": 1, "length_m": 500})
+    opened = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 500,
+            "events": [
+                {
+                    "distance_m": 250,
+                    "kind": "traffic_light",
+                    "mode": "open",
+                    "wait_s": 30,
+                }
+            ],
+        }
+    )
+    settings = Settings(continuous_speeds="off")
+    baseline = RouteModel(base, vehicle, settings, estimate_curve(vehicle.engine))
+    with_open_signal = RouteModel(
+        opened, vehicle, settings, estimate_curve(vehicle.engine)
+    )
+    assert with_open_signal.stations == baseline.stations
+    assert with_open_signal.route.knots == baseline.route.knots
+    assert with_open_signal.stop_at == baseline.stop_at
+    assert with_open_signal.wait_at == baseline.wait_at
+
+
+def test_closed_signal_has_same_stop_and_wait_as_stop_sign(vehicle):
+    stop = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 500,
+            "events": [{"distance_m": 250, "kind": "stop_sign", "wait_s": 8}],
+        }
+    )
+    signal = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 500,
+            "events": [
+                {
+                    "distance_m": 250,
+                    "kind": "traffic_light",
+                    "mode": "closed",
+                    "wait_s": 8,
+                }
+            ],
+        }
+    )
+    settings = Settings(continuous_speeds="off")
+    stop_model = RouteModel(stop, vehicle, settings, estimate_curve(vehicle.engine))
+    signal_model = RouteModel(signal, vehicle, settings, estimate_curve(vehicle.engine))
+    assert signal_model.stations == stop_model.stations
+    assert signal_model.stop_at == stop_model.stop_at
+    assert signal_model.wait_at == stop_model.wait_at
+
+
+def test_probabilistic_signal_reports_expected_open_closed_mix(vehicle):
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 500,
+            "events": [
+                {
+                    "distance_m": 250,
+                    "kind": "traffic_light",
+                    "mode": "probabilistic",
+                    "probability_closed": 0.25,
+                    "wait_s": 10,
+                    "source": "test",
+                }
+            ],
+        }
+    )
+    settings = Settings(
+        use_speed_targets=False,
+        finish="rolling",
+        continuous_speeds="off",
+        event_visibility_m=500,
+    )
+    result = solve(route, vehicle, settings)
+    assert result["feasible"]
+    scenarios = result["scenarios"]
+    opened = scenarios["all_open"]["summary"]
+    closed = scenarios["all_closed"]["summary"]
+    expected = result["expected"]
+    assert scenarios["all_open"]["feasible"]
+    assert scenarios["all_closed"]["feasible"]
+    assert expected["travel_time_s"] == pytest.approx(
+        0.75 * opened["travel_time_s"] + 0.25 * closed["travel_time_s"]
+    )
+    assert expected["fuel_l"] == pytest.approx(
+        0.75 * opened["fuel_l"] + 0.25 * closed["fuel_l"]
+    )
+
+
 def test_penalty_duration_and_independent_time_goal(vehicle):
     tracking = Tracking()
     tracking.add((5, 10, 20), 0, 10, 2)
