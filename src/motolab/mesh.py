@@ -24,16 +24,37 @@ def distance_mesh(
         }
         | ({route.length} if settings.finish == "stop" else set())
     )
+    if stops:
+        # Keep stops and speed band boundaries exact. The environmental
+        # profile is interpolated across any nearby control station we omit.
+        protected = {0.0, route.length, *stops, *route.speed_knots}
+        knots = [
+            point
+            for point in knots
+            if point in protected
+            or all(
+                abs(stop - point) >= low
+                for stop in stops[
+                    bisect_left(stops, point - low) : bisect_right(stops, point + low)
+                ]
+            )
+        ]
     launch_origins = ([0.0] if settings.start_speed_mps == 0 else []) + [
         distance for distance in stops if distance < route.length
     ]
     anchors = []
     for origin in launch_origins:
-        anchors.extend(
-            origin + offset
-            for offset in (1, 20, 50, 100)
-            if low <= offset and origin + offset < route.length
-        )
+        for offset in (1, 20, 50, 100):
+            point = origin + offset
+            index = bisect_left(knots, point)
+            # Authored points already serve as anchors. Adding a station beside
+            # one can leave too little room for even one speed grid increment.
+            if (
+                low <= offset
+                and 0 < index < len(knots)
+                and min(point - knots[index - 1], knots[index] - point) >= low
+            ):
+                anchors.append(point)
     knots = sorted(set(knots) | set(anchors))
     roads = [route.at((a + b) / 2) for a, b in zip(knots, knots[1:])]
     changes = [
@@ -105,8 +126,12 @@ def distance_mesh(
                     ]
                 # Absorb a very short remainder when that still respects the cap.
                 remaining = end - x
-                if remaining <= cap and remaining - step < low:
+                if remaining <= step + 1e-8 or (
+                    remaining <= cap and remaining - step < low
+                ):
                     result.append(end)
+                elif remaining - step < low and remaining >= 2 * low:
+                    result.append(x + remaining / 2)
                 else:
                     result.append(min(end, round(x + step, 9)))
         return result

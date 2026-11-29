@@ -1,5 +1,6 @@
 """Route-wide optimal control delegated to compiled graph and MIP solvers."""
 
+from bisect import bisect_right
 from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
 from math import ceil, sqrt
@@ -304,7 +305,7 @@ class RouteModel:
         self.wait_fuel_at = []
         self.wait_engine_off = []
         for index, (left, right) in enumerate(zip(self.stations, self.stations[1:])):
-            road = self.route.at((left + right) / 2)
+            road = self.interval_road(left, right)
             event = events_at.get(float(right))
             stops = bool(
                 event
@@ -1336,6 +1337,8 @@ class RouteModel:
                 blocks.append(kept)
         final = len(self.stations) - 1
         if not reachable[final].any():
+            last = int(np.flatnonzero(reachable.any(axis=1))[-1])
+            self.unreachable_reason = self.describe_gap(last)
             return None
         terminal = np.flatnonzero(reachable[final]) + final * size
         zeros = np.zeros(len(terminal))
@@ -1353,6 +1356,44 @@ class RouteModel:
             )
         )
         return join_edges(blocks)
+
+    def describe_gap(self, index):
+        left, right = self.stations[index : index + 2]
+        road = self.interval_road(left, right)
+        nearby = [
+            f"{event.kind.replace('_', ' ')} at {event.distance_m:.2f} m"
+            for event in self.route.events
+            if left - 25 <= event.distance_m <= right + 25
+        ]
+        if self.stop_at[index] or (
+            right == self.route.length and self.settings.finish == "stop"
+        ):
+            cause = "No incoming speed on the grid can brake to the required stop."
+        elif right == self.route.length:
+            cause = f"No path reaches the required finish speed ({self.finish_min * 3.6:g} km/h minimum)."
+        elif index == 0 or nearby:
+            cause = "No reachable speed and gear can complete this interval under the launch, braking and grid limits."
+        else:
+            cause = "No reachable speed and gear can complete this interval under the vehicle and grid limits."
+        band = (
+            "/".join(f"{speed * 3.6:g}" for speed in road.band) + " km/h"
+            if road.band and self.targets
+            else "disabled"
+        )
+        events = ", ".join(nearby) or "none"
+        return (
+            f"Station {right:.2f} m is unreachable from {left:.2f} m "
+            f"({right - left:.3f} m interval, grade {road.grade_sin:+.1%}, "
+            f"speed band {band}, nearby events: {events}). {cause}"
+        )
+
+    def interval_road(self, left, right):
+        road = self.route.at((left + right) / 2)
+        elevations = self.route.series["elevation_m"]
+        if elevations.x[bisect_right(elevations.x, left)] >= right:
+            return road
+        a, b = elevations.at(left)[0], elevations.at(right)[0]
+        return replace(road, grade_sin=(b - a) / (right - left))
 
 
 def path_rows(model, edges, path):
@@ -1470,7 +1511,7 @@ def plan_result(model, rows):
             raise RuntimeError(
                 "The selected route plan has an infeasible sequential gear change."
             )
-        road = model.route.at((left + right) / 2)
+        road = model.interval_road(left, right)
         length, mid_speed = right - left, (v0 + v1) / 2
         loads = road_loads(road, vehicle, mid_speed, model.mass)
         brake_fraction = brake / min(
@@ -1795,7 +1836,7 @@ def _solve_single(
     if edges is None:
         return {
             "feasible": False,
-            "reason": "No route plan satisfies the vehicle dynamics and terminal conditions on the solver grid.",
+            "reason": model.unreachable_reason,
             "solver": {**metadata, "name": "Route model", "status": "infeasible"},
         }
     time_penalty = None

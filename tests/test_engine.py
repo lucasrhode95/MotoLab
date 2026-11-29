@@ -539,6 +539,29 @@ def test_stop_sign_requires_a_stop_and_charges_wait(vehicle):
     )
 
 
+def test_close_environment_sample_does_not_break_signal_relaunch(vehicle):
+    # Reduced from the imported 18.9 km route. These elevation samples sat
+    # beside a generated launch anchor and immediately before a second stop.
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 300,
+            "points": [
+                {"distance_m": 101, "elevation_m": 1.01},
+                {"distance_m": 199.97, "elevation_m": 2.0},
+            ],
+            "events": [
+                {"distance_m": 100.081095, "kind": "stop_sign"},
+                {"distance_m": 200, "kind": "traffic_light", "mode": "closed"},
+            ],
+        }
+    )
+    result = solve(route, vehicle, Settings(speed_step_mps=1))
+    assert result["feasible"], result.get("reason")
+    assert result["summary"]["event_stops"] == 2
+    assert result["summary"]["event_wait_s"] == 28
+
+
 def test_open_signal_has_no_route_model_effect(vehicle):
     base = Route.model_validate({"schema_version": 1, "length_m": 500})
     opened = Route.model_validate(

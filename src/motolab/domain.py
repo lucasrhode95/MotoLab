@@ -399,6 +399,7 @@ class RouteLookup:
                         f"Speed limits must satisfy min < max at {distance:g} m"
                     )
         self.events = route.events
+        self.speed_knots = {x for field in speed_fields for x in self.series[field].x}
         self.knots = sorted(
             {x for series in self.series.values() for x in series.x if x > 0}
             | {
