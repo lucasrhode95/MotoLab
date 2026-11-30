@@ -148,6 +148,9 @@ class SignalPolicy:
         pending, decisions = {}, [None] * self.count
         terminal = np.zeros((4, self.size))
         self.dead_reveal = next(i for i, mask in enumerate(self.reveal_mask) if mask)
+        # Stages descend, so the first dead reveal is the deepest one. Later
+        # ones are dead only because infeasibility propagates backward.
+        dead = None
         max_span = max(
             (dest - stage for stage, layer in enumerate(self.layers) for dest in layer),
             default=1,
@@ -215,9 +218,12 @@ class SignalPolicy:
                 )
                 arrivals[mask] = expected
                 if self.reveal_mask[stage] and not np.isfinite(expected[0]).any():
-                    self.dead_reveal = stage
+                    if dead is None:
+                        dead = stage
             pending[stage], decisions[stage] = arrivals, actions
             pending.pop(stage + max_span, None)
+        if dead is not None:
+            self.dead_reveal = dead
         return pending[0][0][:, self.source], decisions
 
     def follow(self, decisions, outcome):
