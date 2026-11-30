@@ -550,6 +550,7 @@ def import_route(
     departure=None,
     name=None,
     road_condition=None,
+    min_speed_fraction=0.5,
     spacing_m=50.0,
     fetch=fetch_json,
     overpass_provider=None,
@@ -559,8 +560,10 @@ def import_route(
     """Build route JSON and the raw provider responses for a trip.
 
     ``departure`` is a timezone-aware datetime that selects the forecast hour
-    along the route; weather is skipped when it is None. ``progress`` receives
-    each step's key, completed and total work and an optional note.
+    along the route; weather is skipped when it is None. ``min_speed_fraction``
+    is saved on the route as the share of a mapped limit used as its minimum.
+    ``progress`` receives each step's key, completed and total work and an
+    optional note.
     """
     report = progress or _ignore_progress
     raw = {
@@ -765,6 +768,7 @@ def import_route(
             "defaults": {},
             "points": points,
             "events": events,
+            "min_speed_fraction": min_speed_fraction,
             "speed_limits": speed_limits,
             "osm_data_status": osm_status,
         }
@@ -774,6 +778,7 @@ def import_route(
         "end": [end.latitude, end.longitude],
         "departure": departure.isoformat() if departure else None,
         "road_condition": route.road_condition,
+        "min_speed_fraction": min_speed_fraction,
         "spacing_m": spacing_m,
     }
     return route, raw

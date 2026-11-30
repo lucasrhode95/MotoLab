@@ -327,6 +327,8 @@ class Route(Input):
         default_factory=list, max_length=20000
     )  # (distance_m, latitude_deg, longitude_deg)
     events: list[RouteEvent] = Field(default_factory=list, max_length=20000)
+    # Share of a mapped speed limit used as the minimum speed, chosen at import.
+    min_speed_fraction: Fraction = 0.5
     speed_limits: list[MappedSpeedLimit] = Field(default_factory=list, max_length=20000)
 
     @model_validator(mode="after")
@@ -415,9 +417,9 @@ class Series:
 
 
 class RouteLookup:
-    def __init__(self, route: Route, min_speed_fraction: float = 0.5):
+    def __init__(self, route: Route):
         self.length = route.length_m
-        self.min_speed_fraction = min_speed_fraction
+        self.min_speed_fraction = route.min_speed_fraction
         self.series = {}
         self.knots = []
         self.mapped_limits = (
@@ -612,8 +614,6 @@ class Settings(Input):
     payload_kg: Annotated[float, Field(ge=0, le=350)] = 80
     initial_fuel_l: Annotated[float, Field(gt=0, le=80)] | None = 10
     use_speed_targets: bool = True
-    # Assumed lower bound of the traffic pace, as a share of a mapped limit.
-    min_speed_fraction: Fraction = 0.5
     fuel_weight: Fraction = 0.5
     below_weight: Annotated[float, Field(ge=0, le=10000)] = 22
     above_weight: Annotated[float, Field(ge=0, le=10000)] = 55
