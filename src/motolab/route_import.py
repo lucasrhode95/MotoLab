@@ -17,7 +17,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from math import atan2, cos, degrees, radians, sin
+from math import atan2, ceil, cos, degrees, radians, sin
 from re import fullmatch
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -52,6 +52,10 @@ ATTRIBUTION = (
 
 class ImportFailed(ValueError):
     """A provider could not supply the route data."""
+
+
+def _ignore_progress(step, done=None, total=None, note=None):
+    """Default import progress callback that does nothing."""
 
 
 def fetch_json(url, params):
@@ -246,10 +250,12 @@ def osrm_route(start, end, fetch):
     return response
 
 
-def fetch_overpass(node_ids):
+def fetch_overpass(node_ids, notify=None):
     """Fetch control nodes and the road ways touching the selected route."""
     ids = ",".join(map(str, node_ids))
     for url, timeout in ((OVERPASS_URL, 25), (OVERPASS_FALLBACK_URL, 55)):
+        if url == OVERPASS_FALLBACK_URL and notify is not None:
+            notify("Retrying on the mirror server")
         query = (
             f"[out:json][timeout:{timeout}];"
             f"node(id:{ids})->.route_nodes;"
@@ -548,16 +554,20 @@ def import_route(
     fetch=fetch_json,
     overpass_provider=None,
     cached_overpass=None,
+    progress=None,
 ):
     """Build route JSON and the raw provider responses for a trip.
 
     ``departure`` is a timezone-aware datetime that selects the forecast hour
-    along the route; weather is skipped when it is None.
+    along the route; weather is skipped when it is None. ``progress`` receives
+    each step's key, completed and total work and an optional note.
     """
+    report = progress or _ignore_progress
     raw = {
         "providers": ATTRIBUTION,
         "fetched_at": datetime.now(timezone.utc).isoformat(),
     }
+    report("route")
     osrm = (
         requested_path(start, end)
         if fetch is fetch_json
@@ -575,11 +585,23 @@ def import_route(
     osm_status = "unavailable"
     node_ids = annotation.get("nodes") or []
     if node_ids and len(node_ids) == len(annotation["distance"]) + 1:
+
+        def notify(text):
+            report("map", note=text)
+
+        provider = (
+            (lambda ids: fetch_overpass(ids, notify))
+            if overpass_provider is None
+            else overpass_provider
+        )
         try:
-            provider = overpass_provider or fetch_overpass
             replies = []
-            for first in range(0, len(node_ids), 3000):
+            chunks = ceil(len(node_ids) / 3000)
+            report("map", 0, chunks)
+            for chunk in range(chunks):
+                first = chunk * 3000
                 replies.append(provider(node_ids[first : first + 3000]))
+                report("map", chunk + 1, chunks)
             overpass = {
                 "elements": list(
                     {
@@ -621,7 +643,9 @@ def import_route(
         raise ImportFailed("Routes longer than 250 km are not supported yet.")
 
     elevation = []
-    for first in range(0, len(latitudes), ELEVATION_BATCH):
+    batches = ceil(len(latitudes) / ELEVATION_BATCH)
+    report("elevation", 0, batches)
+    for batch, first in enumerate(range(0, len(latitudes), ELEVATION_BATCH)):
         chunk = slice(first, first + ELEVATION_BATCH)
         reply = fetch(
             ELEVATION_URL,
@@ -633,6 +657,7 @@ def import_route(
         if reply.get("error"):
             raise ImportFailed(f"Open-Meteo elevation: {reply.get('reason')}")
         elevation += reply["elevation"]
+        report("elevation", batch + 1, batches)
     raw["elevation"] = elevation
     heights = smooth_elevation(distances, np.asarray(elevation, dtype=float))
 
@@ -648,6 +673,7 @@ def import_route(
         fields.setdefault(begin, {})["reference_speed_mps"] = average
 
     if departure is not None:
+        report("weather")
         weather_points = np.unique(np.r_[np.arange(0, total, WEATHER_SPACING_M), total])
         idx = [int(np.argmin(abs(distances - d))) for d in weather_points]
         travel = headings(latitudes, longitudes)
@@ -726,6 +752,7 @@ def import_route(
     ]
     first, last = points[0], points[-1]
     first["distance_m"], last["distance_m"] = 0.0, round(total, 2)
+    report("assemble")
     route = Route.model_validate(
         {
             "schema_version": 1,

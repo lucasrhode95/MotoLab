@@ -1,8 +1,11 @@
 """Loopback HTTP interface for the local React application."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Lock
 from typing import Annotated, Literal
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -47,6 +50,120 @@ class RouteImport(RouteEndpoints):
     road_condition: Literal["forecast", "dry", "wet"] | None = None
 
 
+IMPORT_STEPS = ("route", "map", "elevation", "weather", "assemble")
+IMPORT_JOBS_KEPT = 20
+
+
+class ImportJobs:
+    """Run route imports in the background and keep their recent progress."""
+
+    def __init__(self, store):
+        self.store = store
+        self.lock = Lock()
+        self.jobs = {}
+        self.executor = ThreadPoolExecutor(max_workers=2)
+
+    def start(self, request):
+        key = uuid4().hex
+        skipped = request.departure is None
+        steps = {
+            name: {
+                "key": name,
+                "state": "skipped" if name == "weather" and skipped else "pending",
+                "done": None,
+                "total": None,
+                "note": None,
+            }
+            for name in IMPORT_STEPS
+        }
+        with self.lock:
+            self.jobs[key] = {
+                "status": "running",
+                "steps": steps,
+                "result": None,
+                "error": None,
+            }
+            self._trim()
+        self.executor.submit(self._run, key, request)
+        return key
+
+    def snapshot(self, key):
+        with self.lock:
+            job = self.jobs.get(key)
+            if job is None:
+                raise FileNotFoundError("Import job was not found.")
+            return {
+                "status": job["status"],
+                "steps": [dict(step) for step in job["steps"].values()],
+                "result": job["result"],
+                "error": job["error"],
+            }
+
+    def _trim(self):
+        for key in [
+            key for key, job in self.jobs.items() if job["status"] != "running"
+        ]:
+            if len(self.jobs) <= IMPORT_JOBS_KEPT:
+                break
+            del self.jobs[key]
+
+    def _report(self, key):
+        def report(step, done=None, total=None, note=None):
+            with self.lock:
+                steps = self.jobs[key]["steps"]
+                record = steps[step]
+                # Steps run in order, so a step that stops reporting has finished.
+                for other in steps.values():
+                    if other is not record and other["state"] == "running":
+                        other["state"] = "done"
+                if done is not None:
+                    record["done"] = done
+                if total is not None:
+                    record["total"] = total
+                if note is not None:
+                    record["note"] = note
+                if done is not None and done == record["total"]:
+                    record["state"] = "done"
+                elif record["state"] != "done":
+                    record["state"] = "running"
+
+        return report
+
+    def _run(self, key, request):
+        try:
+            route, raw = import_route(
+                *request.places(),
+                departure=request.departure,
+                name=request.name,
+                road_condition=request.road_condition,
+                cached_overpass=self.store.cached_overpass,
+                progress=self._report(key),
+            )
+            with self.store.lock:
+                import_id = self.store.save_import(route, raw)
+            result = {
+                "route": route_data(route),
+                "import_id": import_id,
+                "event_import_warning": raw.get("event_import_warning"),
+            }
+            self._finish(key, "completed", result=result)
+        except Exception as error:
+            self._finish(key, "failed", error=str(error))
+
+    def _finish(self, key, status, **changes):
+        with self.lock:
+            job = self.jobs[key]
+            for step in job["steps"].values():
+                if step["state"] == "running":
+                    step["state"] = "done" if status == "completed" else "failed"
+                elif step["state"] == "pending":
+                    step["state"] = "skipped"
+            job.update(status=status, **changes)
+
+    def close(self):
+        self.executor.shutdown(wait=True, cancel_futures=True)
+
+
 def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     store = Store(data_dir)
 
@@ -54,9 +171,11 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     async def lifespan(app):
         with store.writer():
             app.state.worker = Worker(store)
+            app.state.imports = ImportJobs(store)
             try:
                 yield
             finally:
+                app.state.imports.close()
                 app.state.worker.close()
 
     app = FastAPI(title="MotoLab local API", lifespan=lifespan)
@@ -187,22 +306,13 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     def preview(request: RouteEndpoints):
         return {"track": preview_route(*request.places())}
 
-    @app.post("/api/routes/import")
-    def import_from_map(request: RouteImport):
-        route, raw = import_route(
-            *request.places(),
-            departure=request.departure,
-            name=request.name,
-            road_condition=request.road_condition,
-            cached_overpass=store.cached_overpass,
-        )
-        with store.lock:
-            key = store.save_import(route, raw)
-        return {
-            "route": route_data(route),
-            "import_id": key,
-            "event_import_warning": raw.get("event_import_warning"),
-        }
+    @app.post("/api/routes/imports", status_code=202)
+    def start_import(body: RouteImport, request: Request):
+        return {"id": request.app.state.imports.start(body)}
+
+    @app.get("/api/routes/imports/{import_id}")
+    def import_info(import_id: str, request: Request):
+        return request.app.state.imports.snapshot(import_id)
 
     @app.get("/api/vehicles")
     def vehicles():
