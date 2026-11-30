@@ -23,6 +23,9 @@ ENV_FIELDS = (
 Positive = Annotated[float, Field(gt=0)]
 Fraction = Annotated[float, Field(ge=0, le=1)]
 Name = Annotated[str, Field(min_length=1, max_length=80)]
+# Mesh knots closer than this collapse into one station. A sliver interval
+# shorter than a millimetre admits no speed transition at all.
+KNOT_SLIVER_M = 1e-3
 
 
 class Input(BaseModel):
@@ -503,22 +506,39 @@ class RouteLookup:
         self.speed_knots = {x for field in speed_fields for x in self.series[field].x}
         if self.mapped_limits is not None:
             self.speed_knots.update(self.mapped_limits.x)
-        self.knots = sorted(
+        # An event distance is rounded to 6 decimals but a limit change is not,
+        # so one OSM node can leave two knots 2e-7 m apart. A sliver interval
+        # that short admits no speed transition, so knots closer than
+        # KNOT_SLIVER_M collapse into one station. An event and the route end
+        # keep their exact positions; the neighbouring knot is dropped. Two
+        # events are never this close (the route requires 5 m between events),
+        # and both would be kept rather than silently moving a stop.
+        pinned = {
+            event.distance_m
+            for event in self.events
+            if event.distance_m > 0
+            and (
+                event.kind == "stop_sign"
+                or event.kind == "traffic_light"
+                and (event.mode or "probabilistic") != "open"
+            )
+        } | {self.length}
+        self.knots = []
+        for knot in sorted(
             {x for series in self.series.values() for x in series.x if x > 0}
             | {x for x in self.speed_knots if x > 0}
             | {x for x in self.condition_knots if x > 0}
-            | {
-                event.distance_m
-                for event in self.events
-                if event.distance_m > 0
-                and (
-                    event.kind == "stop_sign"
-                    or event.kind == "traffic_light"
-                    and (event.mode or "probabilistic") != "open"
-                )
-            }
-            | {self.length}
-        )
+            | pinned
+        ):
+            if not self.knots or knot - self.knots[-1] >= KNOT_SLIVER_M:
+                self.knots.append(knot)
+            elif knot in pinned:
+                # The pinned knot keeps its exact station; a pinned neighbour
+                # this close cannot be collapsed, so both stay.
+                if self.knots[-1] not in pinned:
+                    self.knots[-1] = knot
+                else:
+                    self.knots.append(knot)
 
     def wet_at(self, distance: float, lookback: float) -> bool:
         index = bisect_right(self.condition_starts, distance) - 1
