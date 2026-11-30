@@ -2,14 +2,14 @@
 
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, Field, StringConstraints, ValidationError
 
-from .domain import Draft, Input, Name, Route, Vehicle
+from .domain import Draft, Input, Name, Route, Settings, Vehicle
 from .optimizer import replay_cycle_draw
 from .route_import import Place, import_route, preview_route, search_places
 from .storage import Store, Worker, read_json, resolved_inputs, route_data
@@ -44,6 +44,7 @@ class AddressSearch(Input):
 class RouteImport(RouteEndpoints):
     departure: AwareDatetime | None = None
     name: Name | None = None
+    road_condition: Literal["forecast", "dry", "wet"] | None = None
 
 
 def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
@@ -95,6 +96,10 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
             {"detail": "The requested local file or record was not found."},
             status_code=404,
         )
+
+    @app.get("/api/settings/defaults")
+    def settings_defaults():
+        return Settings()
 
     @app.get("/api/projects")
     def projects():
@@ -149,10 +154,17 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
         )
 
     @app.get("/api/projects/{project}/runs/{run}/signal-draw/{index}")
-    def signal_draw(project: str, run: str, index: int):
+    def signal_draw(
+        project: str,
+        run: str,
+        index: int,
+        draws: Annotated[int | None, Query(ge=1, le=5000)] = None,
+    ):
         result = read_json(store.run_folder(project, run) / "result.json")
         draft, vehicle, route, curve = resolved_inputs(result["request"])
-        return replay_cycle_draw(result, index, route, vehicle, draft.settings, curve)
+        return replay_cycle_draw(
+            result, index, route, vehicle, draft.settings, curve, draws=draws
+        )
 
     @app.post("/api/projects/{project}/runs/{run}/use-as-draft")
     def use_settings(project: str, run: str):
@@ -181,6 +193,7 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
             *request.places(),
             departure=request.departure,
             name=request.name,
+            road_condition=request.road_condition,
         )
         with store.lock:
             key = store.save_import(route, raw)

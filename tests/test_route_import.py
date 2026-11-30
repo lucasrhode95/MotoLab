@@ -80,7 +80,9 @@ def test_address_search_maps_full_label_and_coordinates(tmp_path, monkeypatch):
         )
 
 
-def fake_provider(*, wind_from=90.0, elevation=lambda lat, lon: 700 + 0.0 * lat):
+def fake_provider(
+    *, wind_from=90.0, elevation=lambda lat, lon: 700 + 0.0 * lat, rain=None
+):
     """Stand-in for OSRM and Open-Meteo that answers like them."""
     calls = []
 
@@ -127,10 +129,25 @@ def fake_provider(*, wind_from=90.0, elevation=lambda lat, lon: 700 + 0.0 * lat)
                 "wind_direction_10m": [wind_from] * 48,
             }
         }
+        if rain is not None:
+            reply["hourly"].update(rain=rain, showers=[0.0] * 48)
         return [reply] * len(latitudes) if len(latitudes) > 1 else reply
 
     fetch.calls = calls
     return fetch
+
+
+def test_rain_hours_are_saved_at_route_arrival_times():
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    route, raw = import_route(
+        START,
+        END,
+        departure=now + timedelta(minutes=30),
+        fetch=fake_provider(rain=[0.0, 0.2] + [0.0] * 46),
+    )
+    assert route.road_condition == "forecast"
+    assert route.points[0].rain_age_hours == 0
+    assert raw["weather"]
 
 
 def test_geometry_helpers():

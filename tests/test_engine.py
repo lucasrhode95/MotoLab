@@ -514,6 +514,50 @@ def test_curve_reduces_longitudinal_grip_in_the_solved_plan(vehicle):
     assert abs(result["summary"]["energy_residual_j"]) < 1e-6
 
 
+def test_forecast_grip_and_route_overrides(vehicle):
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 1000,
+            "road_condition": "forecast",
+            "defaults": {"rain_age_hours": 0.5},
+            "points": [{"distance_m": 500, "rain_age_hours": 2}],
+        }
+    )
+    settings = Settings(
+        wet_grip_multiplier=0.6,
+        rain_lookback_hours=1,
+        brake_threshold=0.2,
+        corner_threshold=0.35,
+    )
+    curve = estimate_curve(vehicle.engine)
+    model = RouteModel(route, vehicle, settings, curve)
+    station = model.stations.index(500)
+    assert all(model.wet_road[:station]) and not any(model.wet_road[station:])
+    assert model.road["grip"][0] == pytest.approx(0.6 * model.road["grip"][station])
+    assert model.road["brake_capacity"][0] < model.road["brake_capacity"][station]
+    assert (model.brake_threshold, model.corner_threshold) == (0.2, 0.35)
+    corrected = Route.model_validate(
+        {
+            **route.model_dump(),
+            "road_condition_overrides": [
+                {"start_m": 701.5, "end_m": 799.3, "condition": "wet"}
+            ],
+        }
+    )
+    adjusted = RouteModel(corrected, vehicle, settings, curve)
+    start, end = (adjusted.stations.index(distance) for distance in (701.5, 799.3))
+    assert all(adjusted.wet_road[start:end]) and not adjusted.wet_road[end]
+    for condition, wet in (("dry", False), ("wet", True)):
+        override = RouteModel(
+            route.model_copy(update={"road_condition": condition}),
+            vehicle,
+            settings,
+            curve,
+        )
+        assert set(override.wet_road) == {wet}
+
+
 @pytest.mark.parametrize(
     "objective,threshold",
     [("economy", 0.25), ("balanced", 0.30), ("performance", 0.50)],

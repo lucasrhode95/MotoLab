@@ -537,6 +537,7 @@ def import_route(
     *,
     departure=None,
     name=None,
+    road_condition=None,
     spacing_m=50.0,
     fetch=fetch_json,
     overpass_provider=None,
@@ -636,10 +637,11 @@ def import_route(
             {
                 "latitude": ",".join(f"{latitudes[i]:.5f}" for i in idx),
                 "longitude": ",".join(f"{longitudes[i]:.5f}" for i in idx),
-                "hourly": "temperature_2m,pressure_msl,wind_speed_10m,wind_direction_10m",
+                "hourly": "temperature_2m,pressure_msl,wind_speed_10m,wind_direction_10m,rain,showers",
                 "wind_speed_unit": "ms",
                 "timezone": "UTC",
                 "forecast_days": min(16, days),
+                "past_days": 1,
             },
         )
         forecasts = forecast if isinstance(forecast, list) else [forecast]
@@ -660,6 +662,25 @@ def import_route(
                 raise ImportFailed("The departure time is outside the forecast range.")
             hour = int(np.argmin(abs(offsets)))
             values = item["hourly"]
+            rain, showers = values.get("rain"), values.get("showers")
+            if (
+                rain is not None
+                and showers is not None
+                and rain[hour] is not None
+                and showers[hour] is not None
+            ):
+                # A forecast value is the accumulation for the hour ending at its timestamp.
+                wet = [
+                    offset
+                    for offset, a, b in zip(offsets, rain, showers, strict=True)
+                    if offset < 3600
+                    and a is not None
+                    and b is not None
+                    and a + b >= 0.1
+                ]
+                fields[float(distances[i])]["rain_age_hours"] = (
+                    min(168, max(0, -max(wet) / 3600)) if wet else 168.0
+                )
             fields[float(distances[i])].update(
                 temperature_k=round(values["temperature_2m"][hour] + 273.15, 2),
                 sea_level_pressure_pa=round(values["pressure_msl"][hour] * 100, 1),
@@ -690,6 +711,8 @@ def import_route(
             "schema_version": 1,
             "name": name,
             "length_m": round(total, 2),
+            "road_condition": road_condition
+            or ("forecast" if departure is not None else "dry"),
             "source": ATTRIBUTION,
             "track": track,
             "defaults": {},
@@ -702,6 +725,7 @@ def import_route(
         "start": [start.latitude, start.longitude],
         "end": [end.latitude, end.longitude],
         "departure": departure.isoformat() if departure else None,
+        "road_condition": route.road_condition,
         "spacing_m": spacing_m,
     }
     return route, raw

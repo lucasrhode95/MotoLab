@@ -18,6 +18,7 @@ ENV_FIELDS = (
     "pressure_pa",
     "sea_level_pressure_pa",
     "curvature_per_m",
+    "rain_age_hours",
 )
 Positive = Annotated[float, Field(gt=0)]
 Fraction = Annotated[float, Field(ge=0, le=1)]
@@ -251,6 +252,7 @@ class Vehicle(Input):
 
 
 class Conditions(Input):
+    rain_age_hours: Annotated[float, Field(ge=0, le=168)] | None = None
     curvature_per_m: Annotated[float, Field(ge=0, le=1)] | None = None
     elevation_m: Annotated[float, Field(ge=-500, le=5000)] | None = None
     temperature_k: Annotated[float, Field(ge=233.15, le=333.15)] | None = None
@@ -285,11 +287,21 @@ class MappedSpeedLimit(Input):
     reverse_max_speed_mps: Annotated[float, Field(gt=0, le=500)] | None = None
 
 
+class RoadConditionOverride(Input):
+    start_m: Annotated[float, Field(ge=0)]
+    end_m: Annotated[float, Field(gt=0)]
+    condition: Literal["dry", "wet"]
+
+
 class Route(Input):
     schema_version: Literal[1]
     name: Name | None = None
     length_m: Annotated[float, Field(gt=0, le=250000)]
     time_goal_s: Annotated[float, Field(ge=0.06, le=86400)] | None = None
+    road_condition: Literal["forecast", "dry", "wet"] = "dry"
+    road_condition_overrides: list[RoadConditionOverride] = Field(
+        default_factory=list, max_length=200
+    )
     defaults: Conditions = Field(default_factory=Conditions)
     points: list[Point] = Field(default_factory=list, max_length=20000)
     # Provenance and geometry from a route provider; the physics ignores them.
@@ -302,6 +314,14 @@ class Route(Input):
 
     @model_validator(mode="after")
     def check_path(self):
+        self.road_condition_overrides.sort(key=lambda section: section.start_m)
+        previous_end = 0.0
+        for section in self.road_condition_overrides:
+            if not previous_end <= section.start_m < section.end_m <= self.length_m:
+                raise ValueError(
+                    "Road condition sections must be within the route and cannot overlap"
+                )
+            previous_end = section.end_m
         limits = [entry.distance_m for entry in self.speed_limits]
         if limits and (
             limits[0] != 0
@@ -393,6 +413,8 @@ class RouteLookup:
             "headwind_mps": 0.0,
             "curvature_per_m": 0.0,
         }
+        if any(point.rain_age_hours is not None for point in route.points):
+            defaults["rain_age_hours"] = 168.0
         authored = route.defaults.model_dump(exclude_none=True)
         values = {field: {} for field in ENV_FIELDS + SPEED_FIELDS}
         for point in route.points:
@@ -443,12 +465,28 @@ class RouteLookup:
                         f"Speed limits must satisfy min < max at {distance:g} m"
                     )
         self.events = route.events
+        self.road_condition = route.road_condition
+        self.road_condition_overrides = route.road_condition_overrides
+        self.condition_starts = [
+            section.start_m for section in self.road_condition_overrides
+        ]
+        self.condition_knots = (
+            set(self.series["rain_age_hours"].x)
+            if "rain_age_hours" in self.series
+            else set()
+        )
+        self.condition_knots.update(
+            distance
+            for section in self.road_condition_overrides
+            for distance in (section.start_m, section.end_m)
+        )
         self.speed_knots = {x for field in speed_fields for x in self.series[field].x}
         if self.mapped_limits is not None:
             self.speed_knots.update(self.mapped_limits.x)
         self.knots = sorted(
             {x for series in self.series.values() for x in series.x if x > 0}
             | {x for x in self.speed_knots if x > 0}
+            | {x for x in self.condition_knots if x > 0}
             | {
                 event.distance_m
                 for event in self.events
@@ -460,6 +498,19 @@ class RouteLookup:
                 )
             }
             | {self.length}
+        )
+
+    def wet_at(self, distance: float, lookback: float) -> bool:
+        index = bisect_right(self.condition_starts, distance) - 1
+        if index >= 0:
+            section = self.road_condition_overrides[index]
+            if distance < section.end_m:
+                return section.condition == "wet"
+        rain = self.series.get("rain_age_hours")
+        return self.road_condition == "wet" or (
+            self.road_condition == "forecast"
+            and rain is not None
+            and rain.at(distance, linear=False)[0] <= lookback
         )
 
     def authored_band_at(self, distance: float):
@@ -527,6 +578,10 @@ class Settings(Input):
     speed_step_mps: Annotated[float, Field(ge=0.1, le=5)] = 0.5
     # Fuel-equivalent cost of each declutch-and-re-engage cycle (effort, wear).
     clutch_penalty_ml: Annotated[float, Field(ge=0, le=50)] = 0.1
+    brake_threshold: Fraction | None = None
+    corner_threshold: Fraction | None = None
+    wet_grip_multiplier: Annotated[float, Field(ge=0.2, le=1)] = 0.8
+    rain_lookback_hours: Annotated[float, Field(ge=0, le=6)] = 1
     # Continuous speeds for the graph's gear sequence: automatic when a long
     # route needs a coarser speed grid, always, or never.
     continuous_speeds: Literal["auto", "on", "off"] = "auto"

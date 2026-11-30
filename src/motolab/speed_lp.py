@@ -408,7 +408,9 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
             solver.Add(transfer <= normal * (1 - chassis.rear_share))
             solver.Add(
                 force - crank
-                <= chassis.grip_coefficient * (normal * chassis.rear_share + transfer)
+                <= chassis.grip_coefficient
+                * model.road["grip_scale"][k]
+                * (normal * chassis.rear_share + transfer)
             )
             solver.Add(
                 force - crank

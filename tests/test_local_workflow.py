@@ -4,9 +4,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from motolab.api import create_app
-from motolab.domain import Draft
+from motolab.domain import Draft, Settings
 from motolab.optimizer import MODEL_VERSION
 from motolab.storage import Store, atomic_json, default_draft, read_json
+
+
+def test_simulation_defaults_use_the_settings_schema(tmp_path):
+    response = TestClient(create_app(tmp_path)).get("/api/settings/defaults")
+    assert response.status_code == 200
+    assert response.json() == Settings().model_dump(mode="json")
 
 
 def wait_for_result(api, path):

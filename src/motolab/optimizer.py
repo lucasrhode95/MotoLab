@@ -31,8 +31,8 @@ from .signal_policy import Signal, SignalPolicy, price_policy
 from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
-MODEL_VERSION = "spatial-physics-v6"
-OPTIMIZER_VERSION = "spatial-path-v9"
+MODEL_VERSION = "spatial-physics-v7"
+OPTIMIZER_VERSION = "spatial-path-v10"
 SHIFT_COST_S = 0.25
 BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}
 BRAKE_PENALTY_WEIGHT = 20.0
@@ -292,6 +292,10 @@ class RouteModel:
         self.fuel_weight, self.time_weight = weights[self.settings.objective]
         self.brake_threshold = BRAKE_THRESHOLDS[settings.objective]
         self.corner_threshold = CORNER_THRESHOLDS[settings.objective]
+        if settings.brake_threshold is not None:
+            self.brake_threshold = settings.brake_threshold
+        if settings.corner_threshold is not None:
+            self.corner_threshold = settings.corner_threshold
         self.clutch_penalty = (
             settings.clutch_penalty_ml / 1000 * vehicle.fuel.density_kg_l
         )
@@ -395,10 +399,14 @@ class RouteModel:
         self.wait_at = []
         self.wait_fuel_at = []
         self.wait_engine_off = []
+        self.wet_road = []
         for index, (left, right) in enumerate(zip(self.stations, self.stations[1:])):
             road = self.interval_road(left, right)
             band = road.band if self.targets else None
             midpoint = (left + right) / 2
+            wet = self.route.wet_at(midpoint, settings.rain_lookback_hours)
+            grip_scale = settings.wet_grip_multiplier if wet else 1.0
+            self.wet_road.append(wet)
             next_stop = bisect_right(known_stops, midpoint)
             if band and next_stop < len(known_stops):
                 remaining = known_stops[next_stop] - midpoint
@@ -457,6 +465,7 @@ class RouteModel:
                     stops,
                     wait_s,
                     road.curvature_per_m,
+                    grip_scale,
                 )
             )
         chassis = self.vehicle.chassis
@@ -474,7 +483,7 @@ class RouteModel:
             "brake_capacity": np.array(
                 [
                     min(
-                        chassis.grip_coefficient * seg[1].normal_n,
+                        chassis.grip_coefficient * seg[1].normal_n * seg[8],
                         chassis.brake_limit_mps2 * self.mass,
                     )
                     for seg in self.segments
@@ -487,6 +496,13 @@ class RouteModel:
             "banded": np.array([seg[3] is not None for seg in self.segments]),
             "normal": np.array([seg[1].normal_n for seg in self.segments]),
             "curvature": np.array([seg[7] for seg in self.segments]),
+            "grip_scale": np.array([seg[8] for seg in self.segments]),
+            "grip": np.array(
+                [
+                    chassis.grip_coefficient * seg[1].normal_n * seg[8]
+                    for seg in self.segments
+                ]
+            ),
         }
         for position, key in enumerate(("lower", "target", "upper")):
             self.road[key] = np.array(
@@ -570,17 +586,15 @@ class RouteModel:
         excess = np.maximum(0.0, force / capacity - self.brake_threshold)
         return BRAKE_PENALTY_WEIGHT * excess**2 * duration / self.time_scale
 
-    def corner_load(self, v0, v1, curvature, normal):
+    def corner_load(self, v0, v1, curvature, grip):
         lateral_acceleration = np.maximum(v0, v1) ** 2 * curvature
-        grip = self.vehicle.chassis.grip_coefficient * normal
         return lateral_acceleration, self.mass * lateral_acceleration / grip
 
     def corner_cost(self, grip_fraction, duration):
         excess = np.maximum(0.0, grip_fraction - self.corner_threshold)
         return CORNER_PENALTY_WEIGHT * excess**2 * duration / self.time_scale
 
-    def corner_force_limit(self, grip_fraction, curvature, normal):
-        grip = self.vehicle.chassis.grip_coefficient * normal
+    def corner_force_limit(self, grip_fraction, curvature, grip):
         remaining = CORNER_GRIP_LIMIT**2 - grip_fraction**2
         capacity = np.where(
             remaining >= 0, grip * np.sqrt(np.maximum(0, remaining)), -1
@@ -670,7 +684,7 @@ class RouteModel:
         ) / self.time_scale + self.fuel_weight * fuel / self.fuel_scale
         cost += self.brake_cost(brake, road["brake_capacity"], duration)
         if np.any(road["curvature"]):
-            _, fraction = self.corner_load(v0, v1, road["curvature"], road["normal"])
+            _, fraction = self.corner_load(v0, v1, road["curvature"], road["grip"])
             cost += self.corner_cost(fraction, duration)
         return duration, fuel, load, brake, drive, cost
 
@@ -689,13 +703,13 @@ class RouteModel:
             * np.where(drive >= 0, 1 / efficiency, efficiency)
             / self.mode_ratio[mode]
         )
-        allowed = ((drive <= 0) | ((drive <= traction) & (front >= 0))) & (
-            abs(torque) <= self.clutch_torque_limit
-        )
+        allowed = (
+            (drive <= 0) | ((drive <= traction * road["grip_scale"]) & (front >= 0))
+        ) & (abs(torque) <= self.clutch_torque_limit)
         if np.any(road["curvature"]):
-            _, fraction = self.corner_load(v0, v1, road["curvature"], road["normal"])
+            _, fraction = self.corner_load(v0, v1, road["curvature"], road["grip"])
             capacity = self.corner_force_limit(
-                fraction, road["curvature"], road["normal"]
+                fraction, road["curvature"], road["grip"]
             )
             allowed &= abs(drive - brake) <= capacity
         return allowed
@@ -1158,6 +1172,7 @@ class RouteModel:
         stop_at_end=False,
         wait_s=0.0,
         curvature=0.0,
+        grip_scale=1.0,
         pair=None,
         *,
         starting=False,
@@ -1174,7 +1189,7 @@ class RouteModel:
         density = loads.density
         efficiency = vehicle.drivetrain.efficiency
         idle_flow = float(self.engine.idle_fuel(density))
-        grip = vehicle.chassis.grip_coefficient * loads.normal_n
+        grip = vehicle.chassis.grip_coefficient * loads.normal_n * grip_scale
         brake_capacity = min(grip, vehicle.chassis.brake_limit_mps2 * self.mass)
         air_speed = mean_speed + headwind
         aero_force = (
@@ -1194,6 +1209,7 @@ class RouteModel:
         traction, front = drive_limits(
             vehicle.chassis, loads.normal_n, loads.grade_n, self.mass, acceleration
         )
+        traction *= grip_scale
         duration = np.divide(
             length,
             mean_speed,
@@ -1216,8 +1232,8 @@ class RouteModel:
         tracking = self.tracking_cost(v0, v1, duration, band)
         base_cost = (tracking + self.time_weight * duration) / self.time_scale
         if curvature:
-            _, fraction = self.corner_load(v0, v1, curvature, loads.normal_n)
-            capacity = self.corner_force_limit(fraction, curvature, loads.normal_n)
+            _, fraction = self.corner_load(v0, v1, curvature, grip)
+            capacity = self.corner_force_limit(fraction, curvature, grip)
             allowed &= abs(force) <= capacity
             traction = np.minimum(traction, capacity)
             base_cost += self.corner_cost(fraction, duration)
@@ -1757,7 +1773,7 @@ def plan_result(model, rows):
         length, mid_speed = right - left, (v0 + v1) / 2
         loads = road_loads(road, vehicle, mid_speed, model.mass)
         brake_fraction = brake / min(
-            vehicle.chassis.grip_coefficient * loads.normal_n,
+            model.road["grip"][index],
             model.mass * vehicle.chassis.brake_limit_mps2,
         )
         factor = model.rpm_factors[gear - 1]
@@ -1904,17 +1920,20 @@ def plan_result(model, rows):
             "brake": brake_fraction,
             "fuel_kg_s": max(0.0, mass - wait_fuel) / max(duration, 1e-9),
         }
+        grip = model.road["grip"][index]
         lateral, lateral_fraction = model.corner_load(
-            v0, v1, road.curvature_per_m, loads.normal_n
+            v0, v1, road.curvature_per_m, grip
         )
         controls.update(
+            wet_road=model.wet_road[index],
+            effective_grip_coefficient=vehicle.chassis.grip_coefficient
+            * model.road["grip_scale"][index],
             lateral_accel_mps2=lateral,
             lateral_grip_fraction=lateral_fraction,
             combined_grip_fraction=float(
                 np.hypot(
                     lateral_fraction,
-                    (drive - brake)
-                    / (vehicle.chassis.grip_coefficient * loads.normal_n),
+                    (drive - brake) / grip,
                 )
             ),
         )
@@ -2487,8 +2506,6 @@ def cycle_result(model, edges, policy, decisions, solver, score, time, fuel):
         if green_trip is not None:
             path, waits, timeline = green_trip
             opened = (seed, path, waits, timeline, float(edges.costs[path].sum()))
-    p10, p90 = np.quantile(totals, [0.1, 0.9], axis=0)
-    fields = ("travel_time_s", "fuel_l", "score")
     first = render_cycle_trace(model, edges, saved[0], solver)
     return {
         **first,
@@ -2501,12 +2518,7 @@ def cycle_result(model, edges, policy, decisions, solver, score, time, fuel):
             "evaluation": "The backward pass averages the observed signal cycles. The spread comes from seeded policy replays.",
         },
         "signal_replay": pack_cycle_draws(model, edges, saved),
-        "signal_spread": {
-            "draws": settings.signal_draws,
-            "mean": dict(zip(fields, totals.mean(axis=0), strict=True)),
-            "p10": dict(zip(fields, p10, strict=True)),
-            "p90": dict(zip(fields, p90, strict=True)),
-        },
+        "signal_spread": signal_spread(totals),
         "scenarios": {
             "most_likely": first,
             "all_open": render_cycle_trace(model, edges, opened, solver),
@@ -2577,7 +2589,18 @@ def pack_cycle_draws(model, edges, samples):
     ).decode("ascii")
 
 
-def replay_cycle_draw(result, index, route, vehicle, settings, curve):
+def signal_spread(totals):
+    p10, p90 = np.quantile(totals, [0.1, 0.9], axis=0)
+    fields = ("travel_time_s", "fuel_l", "score")
+    return {
+        "draws": len(totals),
+        "mean": dict(zip(fields, totals.mean(axis=0), strict=True)),
+        "p10": dict(zip(fields, p10, strict=True)),
+        "p90": dict(zip(fields, p90, strict=True)),
+    }
+
+
+def replay_cycle_draw(result, index, route, vehicle, settings, curve, *, draws=None):
     archive = result.get("signal_replay")
     if not archive:
         raise ValueError("This result has no sampled signal trips.")
@@ -2585,6 +2608,8 @@ def replay_cycle_draw(result, index, route, vehicle, settings, curve):
     samples = payload["samples"]
     if not 0 <= index < len(samples):
         raise ValueError("The sampled trip index is outside this run.")
+    if draws is not None and not 1 <= draws <= len(samples):
+        raise ValueError("The requested draw count exceeds the saved sampling bank.")
     model = RouteModel(
         route,
         vehicle,
@@ -2601,6 +2626,22 @@ def replay_cycle_draw(result, index, route, vehicle, settings, curve):
     )
     seed, path, waits, timeline, score = samples[index]
     edge_ids = np.frombuffer(b64decode(path), dtype="<i4")
-    return render_cycle_trace(
+    trace = render_cycle_trace(
         model, edges, (seed, edge_ids, waits, timeline, score), result["solver"]
     )
+    if draws is not None:
+        density = vehicle.fuel.density_kg_l
+        totals = np.empty((draws, 3))
+        for offset in range(draws):
+            _, encoded_path, sample_waits, _, sample_score = samples[
+                (index + offset) % len(samples)
+            ]
+            path = np.frombuffer(b64decode(encoded_path), dtype="<i4")
+            totals[offset] = (
+                edges.time_s[path].sum() + sum(wait[1] for wait in sample_waits),
+                (edges.fuel_kg[path].sum() + sum(wait[2] for wait in sample_waits))
+                / density,
+                sample_score,
+            )
+        trace["signal_spread"] = signal_spread(totals)
+    return trace

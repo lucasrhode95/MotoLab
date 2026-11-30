@@ -36,7 +36,13 @@ def distance_mesh(
     if stops:
         # Keep stops and speed band boundaries exact. The environmental
         # profile is interpolated across any nearby control station we omit.
-        protected = {0.0, route.length, *stops, *route.speed_knots}
+        protected = {
+            0.0,
+            route.length,
+            *stops,
+            *route.speed_knots,
+            *route.condition_knots,
+        }
         knots = [
             point
             for point in knots

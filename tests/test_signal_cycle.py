@@ -107,6 +107,12 @@ def test_cycle_replay_calibration_and_red_to_green(tmp_path):
         replay_cycle_draw(result, i, route, vehicle, settings, curve) for i in range(8)
     ]
     assert [trace["signal_seed"] for trace in traces] == list(range(8))
+    subset = replay_cycle_draw(result, 2, route, vehicle, settings, curve, draws=3)
+    assert subset["signal_seed"] == 2
+    assert subset["signal_spread"]["draws"] == 3
+    assert subset["signal_spread"]["mean"]["travel_time_s"] == pytest.approx(
+        sum(trace["summary"]["travel_time_s"] for trace in traces[2:5]) / 3
+    )
     for trace in traces:
         assert abs(trace["summary"]["energy_residual_j"]) <= 1e-6
         signal = trace["signal_timeline"][0]
