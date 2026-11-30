@@ -297,7 +297,7 @@ distance.
 | --- | --- |
 | Elevation, temperature, humidity, longitudinal wind | Linear interpolation between resolved values |
 | Explicit pressure | Linear if a valid series is supplied. Otherwise use the atmosphere model where pressure is absent, following a documented normalization rule |
-| Optional minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. Manual profiles define a preferred band (`0 ≤ min < max`) that stretches to include the average. Imported profiles keep their mapped maximum and a configured share of it as the minimum. The chart preserves the imported average and the solver tracks the closest in-band speed. Where a mapped limit is unknown, only average tracking applies. |
+| Optional minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. Manual profiles define a preferred band (`0 ≤ min < max`) that stretches to include the average. Imported profiles keep their mapped maximum and use the route's `min_speed_fraction` of it as the minimum. The chart preserves the imported average and the solver tracks the closest in-band speed. Where a mapped limit is unknown, only average tracking applies. |
 | Surface | Piecewise constant. Supply as an optional field when the model supports it. |
 | Elevation-derived grade | Use the current elevation segment and the terminal segment at the endpoint. Expose any percent-grade convention explicitly |
 | Coordinates, curvature, other geometry | Optional when relevant. Establish semantics alongside geographic ingestion |
@@ -357,8 +357,8 @@ its sources and track, and the raw responses are stored locally.
 
 Each consecutive pair of OSRM nodes is matched to an OSM road way from Overpass.
 The numeric speed limit for the travel direction sets the maximum at the exact
-segment boundary. The minimum is a configured share of that maximum (50% by
-default). Missing, conditional,
+segment boundary. The minimum is the route's `min_speed_fraction` of that
+maximum, chosen in the import dialog (50% by default). Missing, conditional,
 and conflicting values are unknown and apply no minimum or maximum penalty.
 A routing estimate outside the mapped band is preserved for display. The
 optimizer clips its pace target to the band while keeping both bounds fixed.
@@ -377,15 +377,15 @@ coverage is incomplete; an unavailable Overpass service leaves a usable route
 and returns a warning. The importer does not currently use Mapillary.
 
 The importer runs as a background job. `POST /api/routes/imports` accepts the
-same endpoints, departure, name and road condition, returns `202` with a job ID,
-and `GET /api/routes/imports/{id}` reports the job's status and five ordered
-steps: `route` (OSRM road path), `map` (traffic controls and speed limits),
-`elevation`, `weather` and `assemble`. Each step reports `pending`, `running`,
-`done`, `skipped` or `failed`, with an optional note such as the Overpass mirror
-retry, and optional done/total counts for batched work. A step that never starts
-is `skipped`; `weather` is skipped when no departure was given. The job keeps
-the built route and the raw provider responses under `imports/` and holds only
-the latest 20 jobs in memory.
+same endpoints, departure, name, road condition and minimum-speed share, and
+returns `202` with a job ID. `GET /api/routes/imports/{id}` reports the job's
+status and five ordered steps: `route` (OSRM road path), `map` (traffic controls
+and speed limits), `elevation`, `weather` and `assemble`. Each step reports
+`pending`, `running`, `done`, `skipped` or `failed`, with an optional note such
+as the Overpass mirror retry, and optional done/total counts for batched work.
+A step that never starts is `skipped`; `weather` is skipped when no departure
+was given. The job keeps the built route and the raw provider responses under
+`imports/` and holds only the latest 20 jobs in memory.
 
 Route events are distance-indexed route JSON. Stop signs and closed traffic
 lights add an exact optimizer station, a required stop, a configurable wait,

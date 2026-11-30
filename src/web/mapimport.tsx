@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AddressSearch } from "./addresssearch";
 import type { Endpoint } from "./addresssearch";
-import { Check, Field, RoadConditionInput } from "./inputs";
+import { Check, Field, Numeric, RoadConditionInput } from "./inputs";
 import { api, bounds } from "./model";
 import type { ImportJob, ImportStepKey, ImportStepState, RoadCondition, Route, RouteEvent, Track } from "./model";
 import { RouteMap } from "./routemap";
@@ -77,6 +77,7 @@ export function MapImport({ open, track, close, imported }: {
   const [weather, setWeather] = useState(true);
   const [roadCondition, setRoadCondition] = useState<RoadCondition>("forecast");
   const condition = !weather && roadCondition === "forecast" ? "dry" : roadCondition;
+  const [minShare, setMinShare] = useState(50);
   const [preview, setPreview] = useState<Track>();
   const [built, setBuilt] = useState<{ route: Route; warning?: string | null }>();
   const [previewError, setPreviewError] = useState("");
@@ -182,6 +183,7 @@ export function MapImport({ open, track, close, imported }: {
     try {
       const reply = await api<{ id: string }>("/routes/imports", "POST", {
         ...endpoints, departure: withWeather ? new Date(departure).toISOString() : null, road_condition: condition,
+        min_speed_fraction: minShare / 100,
       }, request.signal);
       if (!request.signal.aborted) setJob(previous => previous && { ...previous, id: reply.id });
     } catch (problem) {
@@ -248,6 +250,9 @@ export function MapImport({ open, track, close, imported }: {
       setRoadCondition(value);
       setBuilt(previous => previous && { ...previous, route: { ...previous.route, road_condition: value } });
     }} />
+    <Numeric label="Minimum speed (% of the limit)" min={0} max={100} step={1} value={minShare} disabled={busy}
+      help="Slowest pace you expect in traffic, as a share of each road's speed limit. The route uses it as the minimum speed wherever the map gives a limit."
+      change={value => { if (value !== null) setMinShare(value); }} />
     <small>Address search: <a href="https://github.com/komoot/photon" target="_blank" rel="noreferrer">Photon</a> with OpenStreetMap data.
       Road path and typical speeds: OpenStreetMap via OSRM. Elevation and weather: Open-Meteo (CC BY 4.0).
       Average speeds use routing estimates. Speed limits and traffic controls come from OpenStreetMap.</small>

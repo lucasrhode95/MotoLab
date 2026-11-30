@@ -5,7 +5,7 @@ import type { Series } from "./chart";
 import { Balloon, Check, Field as InputField, Numeric, RoadConditionInput } from "./inputs";
 import { MapImport } from "./mapimport";
 import { RouteMap } from "./routemap";
-import { api, bounds, defaultMinSpeedFraction, downloadRoute, mappedLimitValues, number } from "./model";
+import { api, bounds, downloadRoute, mappedLimitValues, number } from "./model";
 import type { Conditions, Draft, Field, Point, RoadConditionOverride, Route, RouteEvent, Settings } from "./model";
 
 const speedFields = ["min_speed_mps", "reference_speed_mps", "max_speed_mps"] as const;
@@ -362,7 +362,6 @@ export function RouteEditor({ draft, readonly, change }: {
   draft: Draft; readonly: boolean; change: (draft: Draft) => void;
 }) {
   const { route, settings } = draft;
-  const minSpeedFraction = settings.min_speed_fraction ?? defaultMinSpeedFraction;
   const [cursor, setCursor] = useState<number | null>(null);
   const zoom = useZoom(route.length_m);
   const [selection, select] = useState<Selection | null>(null);
@@ -622,7 +621,7 @@ export function RouteEditor({ draft, readonly, change }: {
             step: isSpeed, values: fieldSamples(route, field).map(([x, y]) => [x, ui(field, y)]),
           }));
           if (isSpeed && hasMappedLimits) series.push(
-            { key: "mapped-min", label: `Minimum (${Math.round(100 * minSpeedFraction)}% of the limit)`, color: chartColors[1], step: true, dash: true, values: mappedLimitValues(route, minSpeedFraction) },
+            { key: "mapped-min", label: `Minimum (${Math.round(100 * route.min_speed_fraction)}% of the limit)`, color: chartColors[1], step: true, dash: true, values: mappedLimitValues(route, route.min_speed_fraction) },
             { key: "mapped-max", label: "Mapped speed limit", color: chartColors[2], step: true, dash: true, values: mappedLimitValues(route, 1) },
           );
           const range = chartRange(series, group.padding);
