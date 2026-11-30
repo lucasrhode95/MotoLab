@@ -1,0 +1,106 @@
+{
+ "schema_version": 1,
+ "osm_data_status": "live",
+ "length_m": 250.0,
+ "road_condition": "dry",
+ "road_condition_overrides": [],
+ "defaults": {},
+ "points": [
+  {
+   "rain_age_hours": 0.0,
+   "curvature_per_m": 0.0,
+   "elevation_m": 924.25,
+   "temperature_k": 293.35,
+   "headwind_mps": 1.48,
+   "sea_level_pressure_pa": 101740.0,
+   "reference_speed_mps": 8.911310481891451,
+   "distance_m": 0.0
+  },
+  {
+   "elevation_m": 926.5,
+   "distance_m": 6.6599999999998545
+  },
+  {
+   "elevation_m": 928.0,
+   "distance_m": 56.47999999999956
+  },
+  {
+   "elevation_m": 928.0,
+   "distance_m": 106.30999999999949
+  },
+  {
+   "curvature_per_m": 0.0,
+   "distance_m": 140.0
+  },
+  {
+   "curvature_per_m": 0.04579898525347547,
+   "distance_m": 150.0
+  },
+  {
+   "elevation_m": 928.75,
+   "distance_m": 156.1299999999992
+  },
+  {
+   "curvature_per_m": 0.12162020811893544,
+   "distance_m": 160.0
+  },
+  {
+   "curvature_per_m": 0.0,
+   "distance_m": 170.0
+  },
+  {
+   "elevation_m": 929.5,
+   "distance_m": 205.95000000000073
+  },
+  {
+   "curvature_per_m": 0.0,
+   "distance_m": 220.0
+  },
+  {
+   "curvature_per_m": 0.0016991544604100478,
+   "distance_m": 230.0
+  },
+  {
+   "curvature_per_m": 0.002882313353921107,
+   "distance_m": 240.0
+  },
+  {
+   "rain_age_hours": 0.0,
+   "curvature_per_m": 0.0,
+   "elevation_m": 930.5,
+   "temperature_k": 293.35,
+   "headwind_mps": 0.46,
+   "sea_level_pressure_pa": 101740.0,
+   "reference_speed_mps": 8.906888968987401,
+   "distance_m": 250.0
+  }
+ ],
+ "source": "Route \u00c2\u00a9 OpenStreetMap contributors via OSRM. Elevation and weather: Open-Meteo (CC BY 4.0).",
+ "track": [],
+ "events": [
+  {
+   "distance_m": 160.4055819999994,
+   "kind": "traffic_light",
+   "closed_s": 120.0,
+   "open_s": 60.0,
+   "countdown": false,
+   "probability_closed": 0.56,
+   "wait_s": 25.0,
+   "source": "osm-node:1718652407;osm-way:79640934"
+  }
+ ],
+ "min_speed_fraction": 0.75,
+ "speed_limits": [
+  {
+   "distance_m": 0.0,
+   "max_speed_mps": 11.11111111111111
+  },
+  {
+   "distance_m": 93.78269398419616
+  },
+  {
+   "distance_m": 160.40558175519618,
+   "max_speed_mps": 11.11111111111111
+  }
+ ]
+}
