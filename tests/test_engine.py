@@ -642,6 +642,7 @@ def test_probabilistic_signal_reports_expected_open_closed_mix(vehicle):
         finish="rolling",
         continuous_speeds="off",
         event_visibility_m=500,
+        signal_state_limit=16,
     )
     result = solve(route, vehicle, settings)
     assert result["feasible"]
@@ -716,7 +717,7 @@ def test_overlapping_signal_windows_share_approach_and_average_four_outcomes(veh
             ],
         }
     )
-    result = solve(route, vehicle, Settings(speed_step_mps=1))
+    result = solve(route, vehicle, Settings(speed_step_mps=1, signal_state_limit=16))
     assert result["feasible"], result.get("reason")
     outcomes = result["signal_outcomes"]
     assert outcomes["method"] == "exact"

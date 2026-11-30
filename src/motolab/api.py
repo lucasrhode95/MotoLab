@@ -10,8 +10,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, Field, StringConstraints, ValidationError
 
 from .domain import Draft, Input, Name, Route, Vehicle
+from .optimizer import replay_cycle_draw
 from .route_import import Place, import_route, preview_route, search_places
-from .storage import Store, Worker, read_json, route_data
+from .storage import Store, Worker, read_json, resolved_inputs, route_data
 
 
 class ProjectName(Input):
@@ -146,6 +147,12 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
             filename="motolab-route.json",
             media_type="application/json",
         )
+
+    @app.get("/api/projects/{project}/runs/{run}/signal-draw/{index}")
+    def signal_draw(project: str, run: str, index: int):
+        result = read_json(store.run_folder(project, run) / "result.json")
+        draft, vehicle, route, curve = resolved_inputs(result["request"])
+        return replay_cycle_draw(result, index, route, vehicle, draft.settings, curve)
 
     @app.post("/api/projects/{project}/runs/{run}/use-as-draft")
     def use_settings(project: str, run: str):

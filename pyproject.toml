@@ -13,6 +13,7 @@ license-files = ["LICENSE"]
 dependencies = [
     "fastapi>=0.115,<1",
     "filelock>=3,<4",
+    "numba>=0.68,<0.69",
     "numpy>=1.26,<3",
     "ortools>=9.12,<10",
     "pydantic>=2,<3",

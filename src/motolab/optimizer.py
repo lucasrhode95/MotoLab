@@ -1,14 +1,18 @@
 """Route-wide optimal control delegated to compiled graph and MIP solvers."""
 
+from base64 import b64decode, b64encode
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from copy import copy
 from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
+from gzip import compress, decompress
+from json import dumps, loads
 from math import ceil, sqrt
 
 import numpy as np
 
+from .cycle_policy import CyclePolicy, TimedSignal, choose_cycles
 from .domain import RPM_TO_RAD_S, Route, RouteLookup, Settings, Vehicle
 from .mesh import distance_mesh
 from .physics import (
@@ -22,12 +26,13 @@ from .physics import (
     road_loads,
     rpm_per_mps,
 )
+from .signal_cycle import Cycle, amber_seconds
 from .signal_policy import Signal, SignalPolicy, price_policy
 from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
 MODEL_VERSION = "spatial-physics-v5"
-OPTIMIZER_VERSION = "spatial-path-v5"
+OPTIMIZER_VERSION = "spatial-path-v6"
 SHIFT_COST_S = 0.25
 STOP_SPEED = 0.35
 MAX_TRANSITIONS = 8_000_000
@@ -223,6 +228,7 @@ class RouteModel:
         self.route = RouteLookup(route)
         self.vehicle = vehicle
         self.settings = settings
+        self.grid_scale = grid_scale
         self.curve = curve
         self.engine = EngineModel(vehicle.engine, curve, vehicle.fuel)
         self.crank_inertia = vehicle.engine.crank_inertia_kg_m2
@@ -458,6 +464,7 @@ class RouteModel:
             )
         self.road["idle_flow"] = self.engine.idle_fuel(self.road["density"])
         self.signals = []
+        timed = []
         for event, station, reveal in zip(
             signals, signal_stations, reveal_distances, strict=True
         ):
@@ -475,6 +482,41 @@ class RouteModel:
                     off,
                 )
             )
+            band = (
+                self.route.authored_band_at(event.distance_m)
+                if self.route.has_speed
+                else None
+            )
+            timed.append(
+                TimedSignal(
+                    self.signals[-1],
+                    Cycle(
+                        (
+                            event.open_s or settings.traffic_light_open_s,
+                            event.amber_s or amber_seconds(band[2] if band else None),
+                            event.closed_s or settings.traffic_light_closed_s,
+                        ),
+                        settings.signal_bucket_s,
+                        event.countdown,
+                    ),
+                    float(self.road["idle_flow"][station]),
+                    float(self.road["idle_flow"][station])
+                    * vehicle.start_stop.restart_fuel_idle_s,
+                    vehicle.start_stop.minimum_stop_s
+                    if vehicle.start_stop.enabled
+                    else float("inf"),
+                    self.time_weight / self.time_scale,
+                    self.fuel_weight / self.fuel_scale,
+                )
+            )
+        self.timed_signals = (
+            choose_cycles(timed, settings.signal_state_limit) if timed else ()
+        )
+        self.cycle_reveals = (
+            {light.base.reveal for light in self.timed_signals}
+            if any(light.cycle for light in self.timed_signals)
+            else set()
+        )
         # Mode 0 is declutched; its placeholder ratio keeps arithmetic finite.
         self.mode_ratio = np.r_[1.0, self.wheel_torque_ratios]
         self.mode_factor = np.r_[0.0, self.rpm_factors]
@@ -661,6 +703,8 @@ class RouteModel:
         totals = np.zeros((3, len(start)))  # time, fuel, cost
         possible_stop = np.zeros(count + 1, dtype=bool)
         possible_stop[list(self.signal_stations)] = True
+        control_boundary = possible_stop.copy()
+        control_boundary[list(self.cycle_reveals)] = True
         blocks = []
         for k in range(min(GLIDE_SEGMENTS, count)):
             if not len(start):
@@ -743,7 +787,7 @@ class RouteModel:
             alive = (
                 (index + 1 < count)
                 & ~self.road["ends"][index]
-                & ~possible_stop[index + 1]
+                & ~control_boundary[index + 1]
                 & np.isfinite(natural)
                 & (natural >= 1)
                 & rpm_ok(natural, mode)
@@ -2037,15 +2081,27 @@ def _solve_single(effective, vehicle, settings, curve):
     return {**result, "solver": solver}
 
 
+def signal_events(route):
+    candidates = sorted(
+        [
+            event
+            for event in route.events
+            if event.kind == "traffic_light"
+            and (event.mode or "probabilistic") == "probabilistic"
+        ],
+        key=lambda event: event.distance_m,
+    )
+    signals = []
+    for light in candidates:
+        if not signals or light.distance_m - signals[-1].distance_m > 30:
+            signals.append(light)
+    return signals
+
+
 def solve(route, vehicle, settings, *, effective=None, curve=None):
     effective = effective if effective is not None else route
     curve = curve if curve is not None else estimate_curve(vehicle.engine)
-    signals = [
-        event
-        for event in effective.events
-        if event.kind == "traffic_light"
-        and (event.mode or "probabilistic") == "probabilistic"
-    ]
+    signals = signal_events(effective)
     if not signals:
         return _solve_single(effective, vehicle, settings, curve)
     return solve_signals(effective, vehicle, settings, curve, signals)
@@ -2089,6 +2145,28 @@ def solve_signals(route, vehicle, settings, curve, signals):
         open_launch,
         model.signals,
     )
+    cycle_model = any(light.cycle for light in model.timed_signals)
+    if cycle_model:
+        policy = CyclePolicy(
+            policy,
+            model.stations,
+            model.speeds[np.arange(model.layer_size) % model.speed_count],
+            model.timed_signals,
+            settings.stop_deceleration_mps2,
+            settings.signal_bucket_s,
+        )
+        solver["name"] = "Backward signal cycle policy"
+    fallback = [
+        f"{model.stations[light.base.station]:g} m"
+        for light in model.timed_signals
+        if not light.cycle
+    ]
+    if fallback:
+        solver["detail"] += (
+            " Binary fallback at "
+            + ", ".join(fallback)
+            + " to bound the joint clock state count."
+        )
     selected, diagnostic = price_policy(
         policy,
         model.time_limit_s,
@@ -2125,6 +2203,8 @@ def solve_signals(route, vehicle, settings, curve, signals):
     )
     if priced:
         solver["detail"] += " Travel-time and fuel limits use priced policy candidates."
+    if cycle_model:
+        return cycle_result(model, edges, policy, decisions, solver, score, time, fuel)
 
     probabilities = [signal.probability for signal in model.signals]
     likely = sum(
@@ -2255,3 +2335,160 @@ def solve_signals(route, vehicle, settings, curve, signals):
         },
     )
     return result
+
+
+def cycle_result(model, edges, policy, decisions, solver, score, time, fuel):
+    settings = model.settings
+    density = model.vehicle.fuel.density_kg_l
+    totals = np.empty((settings.signal_draws, 3))
+    saved, opened, worst = [], None, None
+    worst_score = -float("inf")
+    for i in range(settings.signal_draws):
+        seed = (settings.signal_seed + i) % 2**32
+        path, waits, signals = policy.follow(decisions, np.random.default_rng(seed))
+        wait_time = sum(row[1] for row in waits)
+        wait_fuel = sum(row[2] for row in waits)
+        base_score = (
+            edges.costs[path].sum()
+            + model.time_weight * wait_time / model.time_scale
+            + model.fuel_weight * wait_fuel / model.fuel_scale
+        )
+        totals[i] = (
+            edges.time_s[path].sum() + wait_time,
+            (edges.fuel_kg[path].sum() + wait_fuel) / density,
+            base_score,
+        )
+        sample = (seed, path, waits, signals, base_score)
+        saved.append(sample)
+        if opened is None and all(
+            signal["arrival_colour"] == "green" for signal in signals
+        ):
+            opened = sample
+        if base_score > worst_score:
+            worst, worst_score = sample, base_score
+
+    if opened is None:
+        seed = (settings.signal_seed + settings.signal_draws) % 2**32
+        green_trip = policy.follow(
+            decisions, np.random.default_rng(seed), green_only=True
+        )
+        if green_trip is not None:
+            path, waits, timeline = green_trip
+            opened = (seed, path, waits, timeline, float(edges.costs[path].sum()))
+    p10, p90 = np.quantile(totals, [0.1, 0.9], axis=0)
+    fields = ("travel_time_s", "fuel_l", "score")
+    first = render_cycle_trace(model, edges, saved[0], solver)
+    return {
+        **first,
+        "solver": {**solver, "objective": score},
+        "expected": {
+            "travel_time_s": time,
+            "fuel_kg": fuel,
+            "fuel_l": fuel / density,
+            "score": score,
+            "evaluation": "The backward pass averages the observed signal cycles. The spread comes from seeded policy replays.",
+        },
+        "signal_replay": pack_cycle_draws(model, edges, saved),
+        "signal_spread": {
+            "draws": settings.signal_draws,
+            "mean": dict(zip(fields, totals.mean(axis=0), strict=True)),
+            "p10": dict(zip(fields, p10, strict=True)),
+            "p90": dict(zip(fields, p90, strict=True)),
+        },
+        "scenarios": {
+            "most_likely": first,
+            "all_open": render_cycle_trace(model, edges, opened, solver),
+            "all_closed": render_cycle_trace(model, edges, worst, solver),
+        },
+    }
+
+
+def render_cycle_trace(model, edges, sample, solver):
+    if sample is None:
+        return {
+            "feasible": False,
+            "reason": "The sampled policy replays did not find a trip that reached every light on green.",
+        }
+    seed, path, waits, signals, value = sample
+    scenario = copy(model)
+    scenario.stop_at = model.stop_at.copy()
+    scenario.wait_at = model.wait_at.copy()
+    scenario.wait_fuel_at = model.wait_fuel_at.copy()
+    scenario.wait_engine_off = model.wait_engine_off.copy()
+    rows = path_rows(model, edges, path)
+    for station, seconds, mass, off in waits:
+        scenario.stop_at[station - 1] = True
+        scenario.wait_at[station] = seconds
+        scenario.wait_fuel_at[station] = mass
+        scenario.wait_engine_off[station] = off
+        row = rows[station]
+        rows[station] = (*row[:5], row[5] + seconds, row[6] + mass, *row[7:])
+    result = plan_result(scenario, rows)
+    summary = result["summary"]
+    if abs(summary["energy_residual_j"]) > 1e-7 * max(
+        1, *map(abs, summary["energy_j"].values())
+    ):
+        raise RuntimeError("A sampled signal trace violates its energy balance.")
+    return {
+        **result,
+        "solver": {**solver, "objective": value},
+        "signal_seed": seed,
+        "signal_timeline": signals,
+    }
+
+
+def pack_cycle_draws(model, edges, samples):
+    """Persist only the graph edges used by the replay bank."""
+    used = np.unique(np.concatenate([sample[1] for sample in samples]))
+    payload = {
+        "speed_step_mps": model.settings.speed_step_mps,
+        "grid_scale": model.grid_scale,
+        "edges": [getattr(edges, field)[used].tolist() for field in EDGE_TYPES],
+        "samples": [
+            (
+                seed,
+                b64encode(np.searchsorted(used, path).astype("<i4").tobytes()).decode(
+                    "ascii"
+                ),
+                waits,
+                timeline,
+                score,
+            )
+            for seed, path, waits, timeline, score in samples
+        ],
+    }
+    return b64encode(
+        compress(
+            dumps(payload, separators=(",", ":"), allow_nan=False).encode(),
+            compresslevel=3,
+        )
+    ).decode("ascii")
+
+
+def replay_cycle_draw(result, index, route, vehicle, settings, curve):
+    archive = result.get("signal_replay")
+    if not archive:
+        raise ValueError("This result has no sampled signal trips.")
+    payload = loads(decompress(b64decode(archive)))
+    samples = payload["samples"]
+    if not 0 <= index < len(samples):
+        raise ValueError("The sampled trip index is outside this run.")
+    model = RouteModel(
+        route,
+        vehicle,
+        settings.model_copy(update={"speed_step_mps": payload["speed_step_mps"]}),
+        curve,
+        payload["grid_scale"],
+        signal_events(route),
+    )
+    edges = Edges(
+        *(
+            np.asarray(values, dtype=EDGE_TYPES[field])
+            for field, values in zip(EDGE_TYPES, payload["edges"], strict=True)
+        )
+    )
+    seed, path, waits, timeline, score = samples[index]
+    edge_ids = np.frombuffer(b64decode(path), dtype="<i4")
+    return render_cycle_trace(
+        model, edges, (seed, edge_ids, waits, timeline, score), result["solver"]
+    )
