@@ -6,7 +6,7 @@ import type { Objective, Settings } from "./model";
 
 export const simulationGroups = {
   Trip: ["objective", "fuel_weight", "start_speed_mps", "finish", "payload_kg", "initial_fuel_l"],
-  Rider: ["launch_release_time_s", "launch_max_accel_mps2", "clutch_penalty_ml", "brake_threshold", "corner_threshold", "high_rpm_threshold", "lug_ceiling_fraction", "lug_load_threshold", "below_weight", "above_weight", "reference_weight", "reference_deadband"],
+  Rider: ["launch_release_time_s", "launch_max_accel_mps2", "clutch_penalty_ml", "brake_threshold", "corner_threshold", "high_rpm_threshold", "lug_ceiling_fraction", "lug_load_threshold", "min_speed_fraction", "below_weight", "above_weight", "reference_weight", "reference_deadband"],
   "Road & weather": ["wet_grip_multiplier", "rain_lookback_hours"],
   "Traffic signals": ["event_visibility_m", "stop_deceleration_mps2", "traffic_light_closed_s", "traffic_light_open_s", "traffic_light_probability_closed", "traffic_light_wait_s", "stop_sign_wait_s"],
   Solver: ["step_min_m", "step_max_m", "interval_budget", "speed_step_mps", "continuous_speeds", "signal_bucket_s", "signal_state_limit", "signal_draws"],
@@ -83,6 +83,8 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
         </div>
         <h3>Speed penalties</h3>
         <div className="form-grid">
+          {numeric("min_speed_fraction", "Minimum speed (% of the limit)", 0, 100, { scale: 100, disabled: !settings.use_speed_targets,
+            help: "Assumed slowest traffic pace where a route uses mapped speed limits. The maximum is the mapped limit and the minimum is this share of it. Manually authored routes keep their own minimum." })}
           {numeric("below_weight", "Below minimum", 0, 10000, { disabled: !settings.use_speed_targets })}
           {numeric("above_weight", "Above maximum", 0, 10000, { disabled: !settings.use_speed_targets })}
           {numeric("reference_weight", "Deviation from average", 0, 10000, { disabled: !settings.use_speed_targets })}

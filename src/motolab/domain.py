@@ -415,8 +415,9 @@ class Series:
 
 
 class RouteLookup:
-    def __init__(self, route: Route):
+    def __init__(self, route: Route, min_speed_fraction: float = 0.5):
         self.length = route.length_m
+        self.min_speed_fraction = min_speed_fraction
         self.series = {}
         self.knots = []
         self.mapped_limits = (
@@ -535,7 +536,7 @@ class RouteLookup:
             maximum = self.mapped_limits.at(distance, linear=False)[0]
             reference = self.series.get("reference_speed_mps")
             return (
-                None if maximum is None else maximum / 2,
+                None if maximum is None else maximum * self.min_speed_fraction,
                 reference.at(distance, linear=False)[0] if reference else None,
                 maximum,
             )
@@ -611,6 +612,8 @@ class Settings(Input):
     payload_kg: Annotated[float, Field(ge=0, le=350)] = 80
     initial_fuel_l: Annotated[float, Field(gt=0, le=80)] | None = 10
     use_speed_targets: bool = True
+    # Assumed lower bound of the traffic pace, as a share of a mapped limit.
+    min_speed_fraction: Fraction = 0.5
     fuel_weight: Fraction = 0.5
     below_weight: Annotated[float, Field(ge=0, le=10000)] = 22
     above_weight: Annotated[float, Field(ge=0, le=10000)] = 55

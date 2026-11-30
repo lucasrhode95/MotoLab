@@ -81,7 +81,7 @@ def validate_first_stop(route, vehicle, settings):
     if not stops:
         return
     chassis, drivetrain = vehicle.chassis, vehicle.drivetrain
-    lookup = RouteLookup(route)
+    lookup = RouteLookup(route, settings.min_speed_fraction)
     fuel = (settings.fuel_in_tank_l(vehicle) or 0) * vehicle.fuel.density_kg_l
     mass = vehicle.mass_kg(fuel, settings.payload_kg)
     # Upper bounds on braking help from grade, tire rolling loss, drag and
@@ -235,7 +235,7 @@ class RouteModel:
         grid_scale: float = 1.0,
         signals=(),
     ):
-        self.route = RouteLookup(route)
+        self.route = RouteLookup(route, settings.min_speed_fraction)
         self.vehicle = vehicle
         self.settings = settings
         self.grid_scale = grid_scale

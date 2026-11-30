@@ -4,7 +4,7 @@ import { customized, simulationGroups } from "./advanced";
 import { RouteMap } from "./routemap";
 import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Detail, Series, View } from "./chart";
-import { api, bounds, isPending, mappedLimitValues, number, objectiveLabel, runPath } from "./model";
+import { api, bounds, defaultMinSpeedFraction, isPending, mappedLimitValues, number, objectiveLabel, runPath } from "./model";
 import type { Project, Result, Run, RunProgress, Sample, ScenarioTrace, Settings } from "./model";
 
 function elapsed(value: number) {
@@ -229,6 +229,7 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
   const rpmTrace = scenarioResult.rpm_trace ?? [];
   const route = result.request.effective_route;
   const savedSettings = result.request.draft.settings;
+  const minSpeedFraction = savedSettings.min_speed_fraction ?? defaultMinSpeedFraction;
   const roadCondition = route.road_condition === "wet" ? "wet" : route.road_condition === "forecast"
     ? telemetry.some(sample => sample.wet_road) ? "wet from forecast"
       : route.points.some(point => point.rain_age_hours != null) || route.defaults.rain_age_hours != null ? "dry from forecast" : "dry assumption (forecast unavailable)"
@@ -245,7 +246,7 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
   const guidelineNames = ["Minimum", "Average", "Maximum"];
   const speedGuidelines: Series[] = guidelineFields.flatMap((field, index) => {
     const mapped = !!route.speed_limits?.length && field !== "reference_speed_mps";
-    const values = new Map<number, number>(mapped ? mappedLimitValues(route, index === 0 ? 0.5 : 1) : []);
+    const values = new Map<number, number>(mapped ? mappedLimitValues(route, index === 0 ? minSpeedFraction : 1) : []);
     const baseline = route.defaults[field];
     if (!mapped) {
       if (baseline != null) values.set(0, baseline * 3.6);
@@ -258,7 +259,7 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
     const last = [...values.values()].at(-1)!;
     if (!values.has(route.length_m)) values.set(route.length_m, last);
     return [{
-      key: `target-${field}`, label: mapped ? index === 0 ? "Minimum (half the limit)" : "Mapped speed limit" : `${guidelineNames[index]} target`,
+      key: `target-${field}`, label: mapped ? index === 0 ? `Minimum (${Math.round(100 * minSpeedFraction)}% of the limit)` : "Mapped speed limit" : `${guidelineNames[index]} target`,
       color: chartColors[index === 1 ? 0 : index === 0 ? 1 : 2], opacity: 0.38,
       dash: index !== 1, step: true,
       values: [...values].map(([distance, speed]) => [byTime ? convert(telemetry, distance, true) : distance, speed] as [number, number]),

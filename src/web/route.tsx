@@ -5,7 +5,7 @@ import type { Series } from "./chart";
 import { Balloon, Check, Field as InputField, Numeric, RoadConditionInput } from "./inputs";
 import { MapImport } from "./mapimport";
 import { RouteMap } from "./routemap";
-import { api, bounds, downloadRoute, mappedLimitValues, number } from "./model";
+import { api, bounds, defaultMinSpeedFraction, downloadRoute, mappedLimitValues, number } from "./model";
 import type { Conditions, Draft, Field, Point, RoadConditionOverride, Route, RouteEvent, Settings } from "./model";
 
 const speedFields = ["min_speed_mps", "reference_speed_mps", "max_speed_mps"] as const;
@@ -362,6 +362,7 @@ export function RouteEditor({ draft, readonly, change }: {
   draft: Draft; readonly: boolean; change: (draft: Draft) => void;
 }) {
   const { route, settings } = draft;
+  const minSpeedFraction = settings.min_speed_fraction ?? defaultMinSpeedFraction;
   const [cursor, setCursor] = useState<number | null>(null);
   const zoom = useZoom(route.length_m);
   const [selection, select] = useState<Selection | null>(null);
@@ -621,13 +622,13 @@ export function RouteEditor({ draft, readonly, change }: {
             step: isSpeed, values: fieldSamples(route, field).map(([x, y]) => [x, ui(field, y)]),
           }));
           if (isSpeed && hasMappedLimits) series.push(
-            { key: "mapped-min", label: "Minimum (half the limit)", color: chartColors[1], step: true, dash: true, values: mappedLimitValues(route, 0.5) },
+            { key: "mapped-min", label: `Minimum (${Math.round(100 * minSpeedFraction)}% of the limit)`, color: chartColors[1], step: true, dash: true, values: mappedLimitValues(route, minSpeedFraction) },
             { key: "mapped-max", label: "Mapped speed limit", color: chartColors[2], step: true, dash: true, values: mappedLimitValues(route, 1) },
           );
           const range = chartRange(series, group.padding);
           return <Chart key={group.title} title={group.title} unit={group.unit} series={series} range={range} length={route.length_m}
             help={group.fields[0] === "curvature_per_m" ? "Curvature is estimated from the map at import. Click a point to set its radius in metres." : isSpeed ? hasMappedLimits
-              ? "Dashed lines show the mapped speed limit and half of it. Gaps indicate unknown limits. The solid average is an editable OSRM routing estimate."
+              ? "Dashed lines show the mapped speed limit and the configured share of it. Gaps indicate unknown limits. The solid average is an editable OSRM routing estimate."
               : speedHelp : undefined} disabled={disabled}
             headingAction={isSpeed ? <button type="button" role="switch" aria-label="Use speed targets"
               aria-checked={speedEnabled} disabled={readonly} className="speed-switch" onClick={toggleSpeed} /> : undefined}
