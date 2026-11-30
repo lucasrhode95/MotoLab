@@ -46,6 +46,9 @@ export type Settings = {
   clutch_penalty_ml: number;
   brake_threshold: number | null;
   corner_threshold: number | null;
+  high_rpm_threshold: number;
+  lug_rpm_margin: number;
+  lug_load_threshold: number;
   wet_grip_multiplier: number;
   rain_lookback_hours: number;
   continuous_speeds: "auto" | "on" | "off";

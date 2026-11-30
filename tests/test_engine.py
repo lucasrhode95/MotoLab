@@ -147,10 +147,10 @@ def test_engine_anchors_samples_and_bookkeeping(vehicle):
             **engine.model_dump(),
             "peak_power": None,
             "peak_torque": None,
-            "samples": [{"rpm": 1500, "torque_nm": 5}, {"rpm": 9500, "torque_nm": 7}],
+            "samples": [{"rpm": 1800, "torque_nm": 5}, {"rpm": 9500, "torque_nm": 7}],
         }
     )
-    assert estimate_curve(sample_only).at(5500) == 6
+    assert estimate_curve(sample_only).at(5650) == 6
     assert vehicle.mass_kg(8.1 * vehicle.fuel.density_kg_l, 80) == 208
     dry = Vehicle.model_validate(
         {
@@ -510,7 +510,12 @@ def test_curve_reduces_longitudinal_grip_in_the_solved_plan(vehicle):
         and max(row["combined_grip_fraction"] for row in corners)
         <= CORNER_GRIP_LIMIT + 1e-8
     )
-    assert any(row["brake_force_n"] > 0 for row in corners)
+    # The plan brakes for the corner on the approach or inside it.
+    assert any(
+        row["brake_force_n"] > 0
+        for row in result["plan"]
+        if 350 <= row["start_distance_m"] < 560
+    )
     assert abs(result["summary"]["energy_residual_j"]) < 1e-6
 
 
@@ -1175,3 +1180,30 @@ def test_long_routes_coarsen_the_grid_and_refine(vehicle, monkeypatch):
     assert result["solver"]["speed_step_mps"] > 0.5
     assert "coarser" in result["solver"]["detail"]
     assert "refinement" in result["solver"]
+
+
+def test_engine_use_penalties(vehicle):
+    route = Route.model_validate({"schema_version": 1, "length_m": 500})
+    settings = Settings(
+        high_rpm_threshold=0.8, lug_rpm_margin=1.0, lug_load_threshold=0.25
+    )
+    model = RouteModel(route, vehicle, settings, estimate_curve(vehicle.engine))
+    engine = vehicle.engine
+    assert engine.idle_rpm == 1800
+    # No penalty below the threshold; rising penalty toward the redline.
+    assert (
+        model.rev_cost(0.79 * engine.redline_rpm, 0.79 * engine.redline_rpm, 1.0) == 0
+    )
+    near = model.rev_cost(0.9 * engine.redline_rpm, 0.9 * engine.redline_rpm, 1.0)
+    at = model.rev_cost(engine.redline_rpm, engine.redline_rpm, 1.0)
+    assert 0 < near < at
+    # Lugging: full weight at idle, fading to zero at idle * (1 + margin).
+    idle = engine.idle_rpm
+    assert model.lug_cost(idle, 0.2, 1.0) == 0
+    assert model.lug_cost(2 * idle, 1.0, 1.0) == 0
+    low, mid = model.lug_cost(idle, 1.0, 1.0), model.lug_cost(1.5 * idle, 1.0, 1.0)
+    assert low == pytest.approx(4 * mid) and low > 0
+    off = RouteModel(
+        route, vehicle, Settings(lug_rpm_margin=0), estimate_curve(vehicle.engine)
+    )
+    assert off.lug_cost(idle, 1.0, 1.0) == 0

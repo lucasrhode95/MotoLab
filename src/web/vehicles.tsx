@@ -52,7 +52,7 @@ const injection: FuelSystem = { kind: "injection", part_load_equivalence: 1, idl
   full_load_equivalence: 1.1, fuel_cut_rpm: 2000 };
 const blank: Vehicle = {
   schema_version: 2, name: "", description: "",
-  engine: { displacement_cc: 150, idle_rpm: 1500, redline_rpm: 9500, peak_power: null, peak_torque: null, samples: [],
+  engine: { displacement_cc: 150, idle_rpm: 1800, redline_rpm: 9500, peak_power: null, peak_torque: null, samples: [],
     fuel_system: carburetor, indicated_efficiency: 0.32, closed_pumping_mep_bar: 0.8, crank_inertia_kg_m2: 0.006, accessory_power_w: 100,
     friction: { constant_bar: 0.6, per_krpm_bar: 0.1, per_krpm2_bar: 0.012 } },
   drivetrain: { primary_ratio: 3.3, final_ratio: 3, gears: [3, 1.9, 1.45, 1.17, 0.96], efficiency: 0.91, shift_time_s: 0.35, click_time_s: 0.25, clutch_capacity_nm: 16 },

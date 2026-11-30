@@ -580,6 +580,12 @@ class Settings(Input):
     clutch_penalty_ml: Annotated[float, Field(ge=0, le=50)] = 0.1
     brake_threshold: Fraction | None = None
     corner_threshold: Fraction | None = None
+    # Engine-use comfort penalties. High revs are penalized above this share
+    # of the redline; wide throttle is penalized below idle * (1 + margin),
+    # fading to zero at that ceiling, once load exceeds the load threshold.
+    high_rpm_threshold: Fraction = 0.85
+    lug_rpm_margin: Annotated[float, Field(ge=0, le=5)] = 0.15
+    lug_load_threshold: Fraction = 0.25
     wet_grip_multiplier: Annotated[float, Field(ge=0.2, le=1)] = 0.8
     rain_lookback_hours: Annotated[float, Field(ge=0, le=6)] = 1
     # Continuous speeds for the graph's gear sequence: automatic when a long

@@ -32,13 +32,15 @@ from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
 MODEL_VERSION = "spatial-physics-v7"
-OPTIMIZER_VERSION = "spatial-path-v11"
+OPTIMIZER_VERSION = "spatial-path-v12"
 SHIFT_COST_S = 0.25
 BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}
 BRAKE_PENALTY_WEIGHT = 20.0
 CORNER_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.45}
 CORNER_GRIP_LIMIT = 0.80
 CORNER_PENALTY_WEIGHT = 20.0
+REV_PENALTY_WEIGHT = 20.0
+LUG_PENALTY_WEIGHT = 20.0
 STOP_SPEED = 0.35
 MAX_TRANSITIONS = 8_000_000
 MAX_SPEED_STEP = 2.0  # m/s. Coarsest grid tried automatically for long routes.
@@ -586,6 +588,35 @@ class RouteModel:
         excess = np.maximum(0.0, force / capacity - self.brake_threshold)
         return BRAKE_PENALTY_WEIGHT * excess**2 * duration / self.time_scale
 
+    def rev_cost(self, rpm0, rpm1, duration):
+        """Penalty for revving near the redline, averaged over both ends."""
+        redline = self.vehicle.engine.redline_rpm
+        start = self.settings.high_rpm_threshold * redline
+        span = max(redline - start, 1.0)
+        excess0 = np.maximum(0.0, (rpm0 - start) / span)
+        excess1 = np.maximum(0.0, (rpm1 - start) / span)
+        return (
+            REV_PENALTY_WEIGHT
+            * (excess0**2 + excess1**2)
+            / 2
+            * duration
+            / self.time_scale
+        )
+
+    def lug_cost(self, rpm, load, duration):
+        """Penalty for wide throttle at low RPM, fading out above idle."""
+        idle = self.vehicle.engine.idle_rpm
+        margin = self.settings.lug_rpm_margin
+        if margin <= 0:
+            return np.zeros(np.broadcast(rpm, load, duration).shape)
+        ceiling = idle * (1 + margin)
+        closeness = np.clip((ceiling - rpm) / (ceiling - idle), 0.0, 1.0)
+        threshold = self.settings.lug_load_threshold
+        excess = np.maximum(0.0, load - threshold) / max(1 - threshold, 1e-9)
+        return (
+            LUG_PENALTY_WEIGHT * (closeness * excess) ** 2 * duration / self.time_scale
+        )
+
     def corner_load(self, v0, v1, curvature, grip):
         lateral_acceleration = np.maximum(v0, v1) ** 2 * curvature
         return lateral_acceleration, self.mass * lateral_acceleration / grip
@@ -693,6 +724,9 @@ class RouteModel:
             tracking + self.time_weight * duration
         ) / self.time_scale + self.fuel_weight * fuel / self.fuel_scale
         cost += self.brake_cost(brake, road["brake_capacity"], duration)
+        factor = self.mode_factor[mode]
+        cost += self.rev_cost(v0 * factor, v1 * factor, duration)
+        cost += np.where(engaged, self.lug_cost(rpm, load, duration), 0.0)
         if np.any(road["curvature"]):
             _, fraction = self.corner_load(v0, v1, road["curvature"], road["grip"])
             cost += self.corner_cost(fraction, duration)
@@ -1155,8 +1189,11 @@ class RouteModel:
                 fuel += rev_fuel
                 tracking += self.tracking_cost(start, start, rev_time, band)
             costs = (
-                tracking + self.time_weight * elapsed
-            ) / self.time_scale + self.fuel_weight * fuel / self.fuel_scale
+                (tracking + self.time_weight * elapsed) / self.time_scale
+                + self.fuel_weight * fuel / self.fuel_scale
+                + self.rev_cost(rpm, np.maximum(rpm, end * factor), travel)
+                + self.lug_cost(rpm, load, slip)
+            )
             heads = np.where(
                 end < lock, self.launch_node(option, cols), self.node(1, cols)
             )
@@ -1363,6 +1400,10 @@ class RouteModel:
                     base_cost[rows, cols]
                     + self.fuel_weight * fuel / self.fuel_scale
                     + self.brake_cost(brakes, brake_capacity, duration_rc)
+                    + self.rev_cost(
+                        v0[rows, cols] * factor, v1[rows, cols] * factor, duration_rc
+                    )
+                    + self.lug_cost(rpm_rc, load, engaged[rows, cols])
                 )
                 if shifting:
                     costs = costs + SHIFT_COST_S / self.time_scale

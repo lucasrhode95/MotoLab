@@ -3,7 +3,7 @@ name: Haojue Chopper Road 150
 description: Brazilian-market Chopper Road 150
 engine:
   displacement_cc: 149
-  idle_rpm: 1500
+  idle_rpm: 1800
   redline_rpm: 9500
   peak_power: {value: 11.27, unit: cv, rpm: 8000}
   peak_torque: {value: 1.16, unit: kgf_m, rpm: 6000}
@@ -36,7 +36,7 @@ chassis:
   wheelbase_m: 1.285
   rear_share: 0.55
   cg_height_m: 0.59
-  drag_area_m2: 0.65
+  drag_area_m2: 0.605
   rolling_coefficient: 0.0165
   grip_coefficient: 0.75
   brake_limit_mps2: 6

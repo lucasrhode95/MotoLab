@@ -266,6 +266,20 @@ Performance. These are calibration defaults. Continuous refinement holds
 the graph's speeds on curved intervals. Results show interval estimates for
 lateral acceleration, lateral grip use, and combined grip use.
 
+Engine use has two comfort penalties with the same form as the braking
+penalty: a weight of 20 times the interval duration times a squared excess,
+normalized like time. High revs are penalized above 85% of the redline by
+default, with the excess measured as a share of the band from that point to
+the redline and averaged over the interval's start and end RPM. Lugging
+penalizes throttle above 25% of the range from closed to full load at low
+RPM. It applies at full weight at idle and fades linearly to zero at
+idle × (1 + margin), with a default margin of 15%. Both thresholds and the
+margin are rider settings. Powered intervals in gear 2 and above still
+require at least 1.15 × idle, so with the default margin the lugging penalty
+mainly affects first gear and launch slip. Continuous-speed refinement
+does not model either penalty; exact replay includes them, and a refined
+plan is kept only if its replayed cost is lower.
+
 Friction braking has a soft threshold of 25% of available force in Economy,
 30% in Balanced, and 50% in Performance. Each motion interval adds 20 times
 its duration in seconds times the squared fraction above the threshold, using
