@@ -13,7 +13,7 @@ from re import fullmatch
 from shutil import rmtree
 from tempfile import NamedTemporaryFile, mkdtemp
 from threading import BoundedSemaphore, RLock
-from time import sleep
+from time import monotonic, sleep
 from uuid import uuid4
 
 import yaml
@@ -27,6 +27,7 @@ from .physics import CURVE_METHOD, CurvePoint, TorqueCurve, estimate_curve
 BUILTIN = "haojue-chopper-road-150"
 DATA = files("motolab").joinpath("data")
 PENDING = {"queued", "running"}
+PROGRESS_INTERVAL_S = 0.25
 LOGGER = logging.getLogger(__name__)
 ASSUMPTIONS = [
     "Warm engine with an uncalibrated Willans-type fuel estimate. Carburetor and fuel-injection profiles share the engine core and differ in metering.",
@@ -164,7 +165,7 @@ def resolved_inputs(request):
     return authored, vehicle, route, curve
 
 
-def compute(request):
+def compute(request, progress=None):
     authored, vehicle, route, curve = resolved_inputs(request)
     result = solve(
         authored.route,
@@ -172,6 +173,7 @@ def compute(request):
         authored.settings,
         effective=route,
         curve=curve,
+        progress=progress,
     )
     return {
         "schema_version": 1,
@@ -404,15 +406,18 @@ class Store:
         return {"id": key, "builtin": False, "vehicle": vehicle}
 
     @staticmethod
-    def set_status(folder, status, phase, message=None):
-        status = {
+    def set_status(folder, status, phase, message=None, progress=None):
+        record = {
             **status,
             "status": phase,
             "updated_at": utc_now(),
             "message": message,
         }
-        atomic_json(folder / "status.json", status)
-        return status
+        record.pop("progress", None)
+        if progress is not None:
+            record["progress"] = progress
+        atomic_json(folder / "status.json", record)
+        return record
 
     def submit(self, project, draft):
         key = uuid4().hex
@@ -455,7 +460,8 @@ class Store:
             raise ValueError("Only queued runs can be executed.")
         try:
             status = self.set_status(folder, status, "running")
-            result = compute(read_json(folder / "request.json"))
+            progress = RunProgress(self, folder, status)
+            result = compute(read_json(folder / "request.json"), progress=progress)
             atomic_json(folder / "result.json", result)
         except Exception as exc:
             return self.set_status(folder, status, "failed", str(exc))
@@ -465,6 +471,38 @@ class Store:
             "completed" if result["feasible"] else "infeasible",
             result.get("reason"),
         )
+
+
+class RunProgress:
+    """Write a run's progress into its status file, at most every 0.25 s.
+
+    The first call of each stage, a change of stage and the closing call of a
+    stage always write, so the last stored value of a stage is exact.
+    """
+
+    def __init__(self, store, folder, status):
+        self.store = store
+        self.folder = folder
+        self.status = status
+        self.stage = None
+        self.written = None
+
+    def __call__(self, stage, done, total):
+        now = monotonic()
+        if (
+            stage != self.stage
+            or done == total
+            or self.written is None
+            or now - self.written >= PROGRESS_INTERVAL_S
+        ):
+            self.stage = stage
+            self.written = now
+            self.status = self.store.set_status(
+                self.folder,
+                self.status,
+                "running",
+                progress={"stage": stage, "done": done, "total": total},
+            )
 
 
 class Worker:
