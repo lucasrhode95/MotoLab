@@ -288,32 +288,54 @@ estimate. Stationary waiting does not count as a speed-band violation. Open
 lights do not add a stop or wait. Give-way events are displayed but do not yet
 alter the riding plan.
 
-Default estimates are 50 s closed / 40 s open with a 0.56 closed probability
-and 25 s wait for a vehicle signal, 25 s / 45 s and 12.5 s wait for a
-signalized pedestrian crossing, and 3 s for a stop sign. These are editable
-engineering assumptions, not timings specified by the [Brazilian MBST Volume
-V](https://www.gov.br/transportes/pt-br/assuntos/transito/arquivos-senatran/docs/Sinalizacao_semaforicavol_V_alterado.pdf/%40%40display-file/file).
-That manual describes signal phases and requires local signal programs to be
-assessed; a uniform cycle cannot be inferred for every intersection.
+Probabilistic lights cycle through green, amber, and red. Estimated
+defaults are 40 s green and 50 s red (including clearance). Signalized
+pedestrian crossings use 45 s green and 25 s red. Amber defaults to 3 s
+through 40 km/h, 4 s through 60 km/h, and 5 s above that, using the
+authored maximum speed as a proxy for the posted limit. With no speed
+profile it uses 3 s. The amber estimates follow the intervals discussed
+in section 6.7 of [Brazilian MBST Volume V](https://www.gov.br/transportes/pt-br/assuntos/transito/arquivos-senatran/docs/Sinalizacao_semaforicavol_V_alterado.pdf/%40%40display-file/file).
+Actual timings are specific to each intersection.
 
-Each light becomes visible 100 m ahead by default. The policy can react at
-the first control station within that distance. A glide already in progress
-can continue to its planned end. The same motion grid is used across
-visibility settings, so a longer sighting distance gives at least as much
-information on that grid. The backward pass averages each
-branch's optimal cost-to-go at the reveal and minimizes cost at ordinary
-stations. It uses the joint observations where windows overlap, and drops
-an observation after the motorcycle passes its light. Up to eight windows
-can overlap at one station. The signal remains in the observed phase for
-the rest of the approach.
+At the first control station within sight (100 m by default), a random
+arrival sees each colour with probability proportional to its duration.
+The residual time is uniform over that phase. Conditional on the colour
+surviving another interval, its remaining support shrinks by the time
+elapsed. An observed switch starts a new phase clock. A countdown display
+reveals the initial residual bucket too.
 
-Results follow this policy for the all-open, all-closed, and most-likely
-traces. Expected fuel, time and cost come from the backward pass. Saved
-outcome distributions enumerate all combinations through six lights and
-use a reproducible 128-draw sample on longer lists. This sampling affects
-only the saved distribution. Time pricing applies the hard limit and
-Economy time goal to the expected trip time. Pooled-label search, SCIP
-and continuous speed refinement are skipped for probabilistic events.
+The clock uses 1 s buckets by default. Each edge advances it by the lower
+or upper adjacent bucket count with weights proportional to the fractional
+duration. This avoids rounding every short edge to zero. Colour changes
+inside an edge use the edge's interpolated motion to check amber onset.
+Cycle lengths and crossing times therefore have clock and motion grid
+error. On amber, the rider must stop if (v^2/(2a)) fits before the line,
+using comfortable deceleration (a=3\,\mathrm{m/s^2}) by default. Otherwise
+the rider may proceed only if the current speed can clear the line before
+red. An action with any unsafe branch is inadmissible. Red arrival requires
+a stop and a wait to green. If red ends on the approach, the rider may
+continue. The optimization integrates the conditional residual wait and
+fuel, including the start-stop threshold. If amber requires a stop and
+the rider reaches the line during amber, the wait includes the rest of
+amber and the red phase.
+
+The backward pass branches only inside visibility windows. Close
+probabilistic signals within 30 m use the first control at the intersection.
+Overlapping observations are evaluated jointly, including colour changes
+during another light's wait. When the configurable joint state budget is
+exceeded, farther lights use the binary observation and fixed-wait model.
+The result identifies those lights. Pooled-label search, SCIP, and the
+continuous speed refinement are skipped for probabilistic routes.
+
+Expected fuel, time, and score come from the backward pass. Expected time
+is used for the hard limit and Economy arrival goal. Seeded replays (1,000
+by default) estimate P10–P90 and provide alternate trips. The result keeps
+the compact replay data so **Draw again** works after restart without solving.
+The all-green trace can retry each group of overlapping windows to find
+a ride that reached every light on green. The worst sampled trace has the highest sampled motion-and-wait
+score. This is a sample extreme, and the spread excludes an Economy
+penalty applied to the expected trip time. Signal colours appear on the
+time axis.
 
 To compare strategies fairly, set **Maximum travel time**, a hard limit that
 fixes the Economy plan's average speed, and **Finish at starting speed**, so

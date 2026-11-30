@@ -3,8 +3,8 @@ import { Balloon } from "./inputs";
 import { RouteMap } from "./routemap";
 import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Detail, Series, View } from "./chart";
-import { isPending, number, objectiveLabel, runPath } from "./model";
-import type { Project, Result, Run, Sample } from "./model";
+import { api, isPending, number, objectiveLabel, runPath } from "./model";
+import type { Project, Result, Run, Sample, ScenarioTrace } from "./model";
 
 function elapsed(value: number) {
   const seconds = Math.round(value);
@@ -91,8 +91,16 @@ export function Results({ project, run, result, edit }: { project: Project; run?
   const [cursor, setCursor] = useState<number | null>(null);
   const [byTime, setByTime] = useState(false);
   const [scenario, setScenario] = useState<"most_likely" | "all_open" | "all_closed">("most_likely");
-  useEffect(() => { setScenario("most_likely"); }, [run?.id]);
-  const summaryLength = result?.summary ? (byTime ? result.summary.travel_time_s : result.summary.distance_m) : 1;
+  const [draw, setDraw] = useState<{ runId: string; index: number; trace: ScenarioTrace }>();
+  const [drawing, setDrawing] = useState(false);
+  const [drawError, setDrawError] = useState("");
+  const cycleRun = Boolean(result?.signal_spread);
+  useEffect(() => { setScenario("most_likely"); setDraw(undefined); setDrawError(""); }, [run?.id]);
+  useEffect(() => { if (cycleRun) setByTime(true); }, [cycleRun, run?.id]);
+  const activeDraw = draw && draw.runId === run?.id ? draw : undefined;
+  const selected = (scenario === "most_likely" ? activeDraw?.trace : undefined)
+    ?? result?.scenarios?.[scenario] ?? result;
+  const summaryLength = selected?.summary ? (byTime ? selected.summary.travel_time_s : selected.summary.distance_m) : 1;
   const zoom = useZoom(summaryLength);
   if (!run) return <div className="workspace empty-state"><div className="panel">
     <h2>No simulation results yet</h2><p>Set up a fixed route and run a simulation to see a riding plan here.</p>
@@ -110,11 +118,30 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     <div className="actions"><a href={`${href}/route`}>Export as JSON</a>{result && <a href={`${href}/result`} download="motolab-result.json">Download result</a>}</div>
   </div></div>;
   if (!result) return <div className="workspace empty-state"><div className="panel" role="status"><h2>Loading saved result</h2></div></div>;
-  const scenarioResult = result.scenarios?.[scenario] ?? result;
+  const scenarioResult = selected ?? result;
+  const redraw = async () => {
+    const count = result.signal_spread?.draws ?? 0;
+    if (count < 2) return;
+    const index = ((activeDraw?.index ?? 0) + 1 + Math.floor(Math.random() * (count - 1))) % count;
+    setDrawing(true);
+    setDrawError("");
+    try {
+      const trace = await api<ScenarioTrace>(`${runPath(project.id, run.id)}/signal-draw/${index}`);
+      setDraw({ runId: run.id, index, trace });
+      setCursor(null);
+    } catch (error) {
+      setDrawError(error instanceof Error ? error.message : "The sampled trip could not be opened.");
+    } finally {
+      setDrawing(false);
+    }
+  };
+  const signalLabel = (key: typeof scenario) => cycleRun
+    ? key === "all_open" ? "All green on arrival" : key === "all_closed" ? "Worst sampled" : "Sampled trip"
+    : key === "all_open" ? "All open" : key === "all_closed" ? "All closed" : "Most likely";
   if (!scenarioResult.feasible) return <div className="workspace empty-state"><div className="panel">
     <h2>No feasible plan for this signal scenario</h2>
     <label>Traffic signal scenario<select value={scenario} onChange={event => setScenario(event.target.value as typeof scenario)}>
-      <option value="most_likely">Most likely</option><option value="all_open">All open</option><option value="all_closed">All closed</option>
+      {(["most_likely", "all_open", "all_closed"] as const).map(key => <option key={key} value={key}>{signalLabel(key)}</option>)}
     </select></label>
     <p>{scenarioResult.reason ?? "The selected outcome does not meet the current hard limits."}</p>
   </div></div>;
@@ -183,6 +210,7 @@ export function Results({ project, run, result, edit }: { project: Project; run?
   const rpmSeries: Series[] = [{ key: "rpm", label: "RPM", color: chartColors[2],
     values: rpmTrace.map(sample => [x(sample), sample.rpm]) }];
   const fuelSeries = [data("fuel", "Accumulated fuel", 3, s => s.fuel_kg / density * 1000)];
+  const timeline = "signal_timeline" in scenarioResult ? scenarioResult.signal_timeline : undefined;
   // Gear and control percentages keep fixed scales; continuous traces rescale to the zoomed view.
   const charts: [string, string, number[], Series[]][] = [
     ["Speed", "km/h", fit([...speedSeries, ...speedGuidelines], yTicks(summary.max_speed_mps * 3.6)), [...speedSeries, ...speedGuidelines]],
@@ -196,6 +224,7 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     ]],
     ["Fuel used", "mL", fit(fuelSeries, yTicks(summary.fuel_l * 1000)), fuelSeries],
   ];
+  if (byTime && timeline?.length) charts.splice(1, 0, ["Signal colours", "", [0, timeline.length], []]);
   const track = route.track;
   const mapDistance = cursor === null ? null : byTime ? convert(rpmTrace.length ? rpmTrace : telemetry, cursor, false) : cursor;
   const mapRange: View = byTime
@@ -246,13 +275,18 @@ export function Results({ project, run, result, edit }: { project: Project; run?
               <div><dt>Fuel</dt><dd>{result.expected.fuel_l === null ? "Unavailable" : `${number(result.expected.fuel_l * 1000)} mL`}</dd></div>
               <div><dt>Score</dt><dd>{result.expected.score === null ? "Unavailable" : number(result.expected.score, 4)}</dd></div>
             </dl>
+            {result.signal_spread && <dl className="stats">
+              <div><dt>Time P10–P90</dt><dd>{elapsed(result.signal_spread.p10.travel_time_s)} – {elapsed(result.signal_spread.p90.travel_time_s)}</dd></div>
+              <div><dt>Fuel P10–P90</dt><dd>{number(result.signal_spread.p10.fuel_l * 1000)} – {number(result.signal_spread.p90.fuel_l * 1000)} mL</dd></div>
+              <div><dt>Score P10–P90</dt><dd>{number(result.signal_spread.p10.score, 3)} – {number(result.signal_spread.p90.score, 3)}</dd></div>
+            </dl>}
             <small>{result.expected.evaluation}</small>
           </section>}
-          {result.scenarios && <Balloon label="Scenario totals" trigger="Open, closed and most-likely totals">
+          {result.scenarios && <Balloon label="Scenario totals" trigger="Signal outcome totals">
             <table className="scenario-table"><thead><tr><th>Signal outcome</th><th>Time</th><th>Fuel</th><th>Score</th></tr></thead><tbody>
               {(["all_open", "all_closed", "most_likely"] as const).map(key => {
-                const scenarioData = result.scenarios![key];
-                return <tr key={key}><th>{key === "all_open" ? "All open" : key === "all_closed" ? "All closed" : "Most likely"}</th>
+                const scenarioData = key === "most_likely" ? activeDraw?.trace ?? result.scenarios![key] : result.scenarios![key];
+                return <tr key={key}><th>{signalLabel(key)}</th>
                   <td>{scenarioData.summary ? elapsed(scenarioData.summary.travel_time_s) : "—"}</td>
                   <td>{scenarioData.summary ? `${number(scenarioData.summary.fuel_l * 1000)} mL` : "—"}</td>
                   <td>{scenarioData.solver?.objective === undefined ? "—" : number(scenarioData.solver.objective, 4)}</td></tr>;
@@ -279,8 +313,13 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     <div className="panel charts-panel">
       <div className="chart-toolbar"><h2>Simulation traces</h2>
         {result.scenarios && <label>Signal outcome<select value={scenario} onChange={event => { setScenario(event.target.value as typeof scenario); setCursor(null); }}>
-          <option value="most_likely">Most likely</option><option value="all_open">All open</option><option value="all_closed">All closed</option>
+          {(["most_likely", "all_open", "all_closed"] as const).map(key => <option key={key} value={key}>{signalLabel(key)}</option>)}
         </select></label>}
+        {cycleRun && "signal_seed" in scenarioResult && <small>Seed {scenarioResult.signal_seed}</small>}
+        {cycleRun && scenario === "most_likely" && <button type="button" disabled={drawing} onClick={() => void redraw()}>
+          {drawing ? "Opening trip…" : "Draw again"}
+        </button>}
+        {drawError && <small className="error" role="alert">{drawError}</small>}
         <label>Horizontal axis<select value={byTime ? "time" : "distance"} onChange={event => {
           const toTime = event.target.value === "time";
           setCursor(null);
@@ -301,6 +340,14 @@ export function Results({ project, run, result, edit }: { project: Project; run?
         highlight={name === "Fuel used" ? position => { const phase = phaseAt(position); return phase ? [phase.start, phase.end] : null; } : undefined}>
         {name === "Gear" && shifts?.filter(shift => visibleIn(byTime ? shift.time_s : shift.distance_m, zoom.view)).map(shift => <span key={shift.time_s} className="shift-marker" style={{ left: `${percentIn(byTime ? shift.time_s : shift.distance_m, zoom.view)}%` }}
           title={`Shift to gear ${shift.gear} at ${number(shift.distance_m / 1000, 3)} km`} />)}
+        {name === "Signal colours" && timeline?.flatMap((signal, lane) => signal.changes.map(([start, colour], index) => {
+          const end = signal.changes[index + 1]?.[0] ?? signal.departure_s;
+          const left = Math.max(0, percentIn(start, zoom.view));
+          const right = Math.min(100, percentIn(end, zoom.view));
+          return right > left ? <span key={`${lane}:${index}`} className={`signal-phase ${colour}`}
+            style={{ left: `${left}%`, width: `${right - left}%`, top: `${(lane + .5) / timeline.length * 100}%` }}
+            title={`${colour} at ${number(signal.distance_m / 1000, 3)} km · ${elapsed(start)} – ${elapsed(end)}`} /> : null;
+        }))}
       </Chart>)}</div>
       <Axis length={length} cursor={cursor} duration={byTime} view={zoom.view} />
       <ZoomBar zoom={zoom} />

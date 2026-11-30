@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, PointerEvent } from "react";
 import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Series } from "./chart";
-import { Balloon, Field as InputField, Numeric } from "./inputs";
+import { Balloon, Check, Field as InputField, Numeric } from "./inputs";
 import { MapImport } from "./mapimport";
 import { RouteMap } from "./routemap";
 import { api, bounds, downloadRoute, number } from "./model";
@@ -231,9 +231,14 @@ function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, cha
         {(form.mode ?? "probabilistic") === "probabilistic" && <div className="form-grid">
           <Numeric label="Closed phase (s)" value={form.closed_s ?? settings.traffic_light_closed_s} min={1} max={600} change={value => value !== null && setForm({ ...form, closed_s: value })} />
           <Numeric label="Open phase (s)" value={form.open_s ?? settings.traffic_light_open_s} min={1} max={600} change={value => value !== null && setForm({ ...form, open_s: value })} />
-          <Numeric label="Probability closed" value={form.probability_closed ?? settings.traffic_light_probability_closed} min={0} max={1} change={value => value !== null && setForm({ ...form, probability_closed: value })} />
+          <Numeric label="Amber phase (s)" value={form.amber_s ?? null} min={0.1} max={60} dismiss
+            help="Leave blank to estimate the amber duration from the route’s local maximum speed."
+            change={value => setForm({ ...form, amber_s: value })} />
+          <Check label="Countdown display" checked={form.countdown ?? false}
+            help="The rider can see how much time remains in the current phase."
+            change={countdown => setForm({ ...form, countdown })} />
         </div>}
-        {(form.mode ?? "probabilistic") !== "open" && <Numeric label="Wait if closed (s)" value={form.wait_s ?? settings.traffic_light_wait_s} min={0} max={600} change={value => value !== null && setForm({ ...form, wait_s: value })} />}
+        {form.mode === "closed" && <Numeric label="Wait if closed (s)" value={form.wait_s ?? settings.traffic_light_wait_s} min={0} max={600} change={value => value !== null && setForm({ ...form, wait_s: value })} />}
       </>}
       {form.kind === "stop_sign" && <Numeric label="Wait (s)" value={form.wait_s ?? settings.stop_sign_wait_s} min={0} max={600}
         change={value => value !== null && setForm({ ...form, wait_s: value })} />}

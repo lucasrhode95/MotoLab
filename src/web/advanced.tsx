@@ -2,7 +2,7 @@ import { Field, Numeric } from "./inputs";
 import { objectiveLabel } from "./model";
 import type { Objective, Settings } from "./model";
 
-const numericHelp = {
+const numericHelp: Partial<Record<keyof Settings, string>> = {
   payload_kg: "Combined mass of the rider, passengers, and cargo. The motorcycle and starting fuel are counted separately.",
   below_weight: "How strongly the optimizer avoids speeds below the route minimum. Larger values make a shortfall more costly.",
   above_weight: "How strongly the optimizer avoids speeds above the route maximum. Larger values make an excess more costly.",
@@ -13,7 +13,7 @@ export function Advanced({ settings, readonly, tankCapacity, update }: {
   settings: Settings; readonly: boolean; tankCapacity?: number; update: (settings: Settings) => void;
 }) {
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => update({ ...settings, [key]: value });
-  const numeric = (key: "payload_kg" | "below_weight" | "above_weight" | "reference_weight", label: string, min: number, max: number, disable = false) =>
+  const numeric = (key: "payload_kg" | "below_weight" | "above_weight" | "reference_weight" | "signal_bucket_s" | "stop_deceleration_mps2" | "signal_state_limit" | "signal_draws" | "signal_seed", label: string, min: number, max: number, disable = false) =>
     <Numeric label={label} help={numericHelp[key]} value={settings[key]} min={min} max={max} disabled={readonly || disable} change={v => { if (v !== null) set(key, v); }} />;
   return <div className="workspace advanced">
     <div className="page-heading"><h2>Simulation (advanced)</h2></div>
@@ -84,13 +84,18 @@ export function Advanced({ settings, readonly, tankCapacity, update }: {
         <Numeric label="Traffic signal visibility (m)" help="The riding plan can react at the first control point within this distance of each signal." value={settings.event_visibility_m} min={20} max={1000} disabled={readonly}
           change={v => { if (v !== null) set("event_visibility_m", v); }} />
         <div className="form-grid">
+          {numeric("signal_bucket_s", "Signal time bucket (s)", 0.25, 5)}
+          {numeric("stop_deceleration_mps2", "Comfortable braking at amber (m/s²)", 0.1, 10)}
+          {numeric("signal_state_limit", "Maximum joint signal states", 16, 8192)}
+          {numeric("signal_draws", "Sampled trips", 100, 5000)}
+          {numeric("signal_seed", "Signal sampling seed", 0, 4294967295)}
           <Numeric label="Signal closed phase (s)" value={settings.traffic_light_closed_s} min={1} max={600} disabled={readonly}
             change={v => { if (v !== null) set("traffic_light_closed_s", v); }} />
           <Numeric label="Signal open phase (s)" value={settings.traffic_light_open_s} min={1} max={600} disabled={readonly}
             change={v => { if (v !== null) set("traffic_light_open_s", v); }} />
-          <Numeric label="Probability signal is closed" value={settings.traffic_light_probability_closed} min={0} max={1} disabled={readonly}
+          <Numeric label="Binary fallback closed probability" value={settings.traffic_light_probability_closed} min={0} max={1} disabled={readonly}
             change={v => { if (v !== null) set("traffic_light_probability_closed", v); }} />
-          <Numeric label="Wait at a closed signal (s)" value={settings.traffic_light_wait_s} min={0} max={600} disabled={readonly}
+          <Numeric label="Fixed closed signal wait (s)" value={settings.traffic_light_wait_s} min={0} max={600} disabled={readonly}
             change={v => { if (v !== null) set("traffic_light_wait_s", v); }} />
           <Numeric label="Stop sign wait (s)" value={settings.stop_sign_wait_s} min={0} max={600} disabled={readonly}
             change={v => { if (v !== null) set("stop_sign_wait_s", v); }} />

@@ -11,6 +11,7 @@ export type RouteEvent = {
   distance_m: number; kind: "traffic_light" | "stop_sign" | "give_way" | "level_crossing";
   mode?: "probabilistic" | "open" | "closed" | null;
   closed_s?: number | null; open_s?: number | null; probability_closed?: number | null;
+  amber_s?: number | null; countdown?: boolean;
   wait_s?: number | null; source: string;
 };
 export type Route = {
@@ -38,6 +39,11 @@ export type Settings = {
   clutch_penalty_ml: number;
   continuous_speeds: "auto" | "on" | "off";
   event_visibility_m: number;
+  signal_bucket_s: number;
+  stop_deceleration_mps2: number;
+  signal_state_limit: number;
+  signal_draws: number;
+  signal_seed: number;
   traffic_light_closed_s: number;
   traffic_light_open_s: number;
   traffic_light_probability_closed: number;
@@ -98,8 +104,15 @@ export type Sample = {
   distance_m: number; time_s: number; speed_mps: number; gear: number; fuel_kg: number;
   rpm?: number; load?: number; throttle?: number; brake?: number; fuel_kg_s?: number; clutch?: boolean;
 };
+export type SignalColour = "green" | "amber" | "red";
+export type SignalTimeline = {
+  distance_m: number; arrival_s: number; departure_s: number; arrival_colour: SignalColour;
+  changes: [number, SignalColour][];
+};
+type SignalStatistics = { travel_time_s: number; fuel_l: number; score: number };
 export type ScenarioTrace = {
-  feasible: boolean; reason?: string | null; expected_weight: number;
+  feasible: boolean; reason?: string | null; expected_weight?: number;
+  signal_seed?: number; signal_timeline?: SignalTimeline[];
   summary?: {
     distance_m: number; travel_time_s: number; fuel_kg?: number; fuel_l: number;
     max_speed_mps: number; finish_speed_mps: number; event_wait_s?: number;
@@ -146,6 +159,7 @@ export type Result = {
   shifts?: { time_s: number; distance_m: number; gear: number }[];
   expected?: { travel_time_s: number | null; fuel_kg: number | null; fuel_l: number | null; score: number | null; evaluation: string };
   scenarios?: Record<"all_open" | "all_closed" | "most_likely", ScenarioTrace>;
+  signal_spread?: { draws: number; mean: SignalStatistics; p10: SignalStatistics; p90: SignalStatistics };
 };
 export const objectiveLabel: Record<Objective, string> = { economy: "Economy", performance: "Performance", balanced: "Balanced" };
 export const isPending = (stage: Stage) => stage === "queued" || stage === "running";

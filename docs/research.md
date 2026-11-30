@@ -4,6 +4,31 @@ These findings inform the simulation model. See the
 [implemented model and benchmarks](simulation.md) for the
 choices used by the engine and the remaining calibration gaps.
 
+## Traffic signal references
+
+| Reference | What fits MotoLab |
+| --- | --- |
+| [SUMO traffic lights](https://eclipse.dev/sumo/docs/Simulation/Traffic_Lights.html) | SUMO derives its generated amber durations from the incoming road speed and distinguishes drivers who can brake comfortably from those already too close. MotoLab uses that same separation and checks that continuing can clear the stop line before red. |
+| [SUMO Green Light Optimal Speed Advisory](https://eclipse.dev/sumo/docs/Simulation/GLOSA.html) | SUMO slows toward a known upcoming green and can account for a detector's queue estimate. Use its reported arrival behavior as a comparison for MotoLab's countdown case. In colour-only mode the rider has only a distribution over switch times. |
+| [Gaspard and Vladimirsky, Optimal Driving Under Traffic Signal Uncertainty](https://arxiv.org/abs/2201.04521) | Their backward optimal control branches when the driver learns the switch time and identifies a forbidden region where the vehicle can neither stop nor clear the light. The spatial graph uses the same ideas to price conditional observations and reject unsafe actions. |
+| [Shafik, Eteifa and Rakha, Optimization of Vehicle Trajectories Considering Uncertainty in Actuated Traffic Signal Timings](https://arxiv.org/abs/2208.13709) | Their advisory optimizes a trajectory from a distribution of switch times. Recorded time-to-switch distributions would be a useful alternative to fixed-cycle residuals for actuated lights when local data is available. |
+
+Useful validation cases are a visible countdown that allows coasting to
+green, the same cycle with only colour visible, and approaches on both
+sides of the comfortable braking boundary. Compare clock resolutions on
+the same motion mesh before interpreting a small fuel difference. For
+busy intersections the next modeling step is a queue clearance delay or
+a measured switch-time distribution for a particular movement. Both need
+local data. The current cycle policy assumes a clear road at the signal.
+
+On the 200 m short-red fixture (12 s green, 3 s amber, 8 s red and 60 m
+visibility), a 1 s clock gave an expected score of 1.5467 versus 1.6076
+for the binary approximation on that fixture. Clock buckets of 0.5 s
+and 0.25 s gave scores of 1.5506 and 1.5520. The expected fuel at those
+three resolutions was 5.99, 5.61, and 5.94 mL. The combined score is
+more stable than either of its components on this fixture, so use the
+fuel and time results separately when comparing a small change.
+
 | Reference | What MotoLab adopts |
 | --- | --- |
 | NLR FASTSim combines vehicle parameters with prescribed drive cycles and steps through them to compute achieved speed and energy flows. [FASTSim simulation documentation](https://natlabrockies.github.io/fastsim/simdrive/) | Reuse the idea of independent vehicle inputs and test scenarios. Use prescribed cycles as optional validation data for the physical parameters. |
