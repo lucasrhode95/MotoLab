@@ -29,6 +29,7 @@ from .domain import Route
 
 OSRM_URL = "https://router.project-osrm.org/route/v1/driving/"
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_FALLBACK_URL = "https://overpass.private.coffee/api/interpreter"
 ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODER_URL = "https://photon.komoot.io/api/"
@@ -248,7 +249,7 @@ def osrm_route(start, end, fetch):
 def fetch_overpass(node_ids):
     """Fetch control nodes and the road ways touching the selected route."""
     ids = ",".join(map(str, node_ids))
-    for timeout in (25, 55):
+    for url, timeout in ((OVERPASS_URL, 25), (OVERPASS_FALLBACK_URL, 55)):
         query = (
             f"[out:json][timeout:{timeout}];"
             f"node(id:{ids})->.route_nodes;"
@@ -257,7 +258,7 @@ def fetch_overpass(node_ids):
             "(way(bn.route_nodes)[highway];way(bn.controls););out body;"
         )
         request = Request(
-            OVERPASS_URL,
+            url,
             data=urlencode({"data": query}).encode("utf-8"),
             headers={
                 "User-Agent": USER_AGENT,
@@ -268,12 +269,17 @@ def fetch_overpass(node_ids):
         try:
             with urlopen(request, timeout=timeout + 10) as response:
                 result = json.load(response)
+                if not isinstance(result, dict) or not isinstance(
+                    result.get("elements"), list
+                ):
+                    raise ValueError("Overpass returned an unreadable response")
                 if result.get("remark"):
                     raise TimeoutError(result["remark"])
                 return result
         except (OSError, ValueError) as error:
             if timeout == 55 or (
-                isinstance(error, HTTPError) and error.code not in (429, 502, 503, 504)
+                isinstance(error, HTTPError)
+                and error.code not in (408, 429, 500, 502, 503, 504)
             ):
                 raise ImportFailed(f"Overpass could not be reached: {error}") from error
 
@@ -541,6 +547,7 @@ def import_route(
     spacing_m=50.0,
     fetch=fetch_json,
     overpass_provider=None,
+    cached_overpass=None,
 ):
     """Build route JSON and the raw provider responses for a trip.
 
@@ -565,6 +572,7 @@ def import_route(
     segment_times = np.r_[0.0, np.cumsum(annotation["duration"])]
     events = []
     speed_limits = [{"distance_m": 0.0}]
+    osm_status = "unavailable"
     node_ids = annotation.get("nodes") or []
     if node_ids and len(node_ids) == len(annotation["distance"]) + 1:
         try:
@@ -581,11 +589,23 @@ def import_route(
                     }.values()
                 )
             }
-            raw["overpass"] = overpass
             events = route_events(annotation, overpass)
             speed_limits = mapped_speed_limits(annotation, overpass)
+            raw["overpass"] = overpass
+            osm_status = "live"
         except (ImportFailed, KeyError, TypeError, ValueError) as error:
             raw["event_import_warning"] = str(error)
+            cached = cached_overpass(annotation) if cached_overpass else None
+            if cached is not None:
+                key, overpass = cached
+                events = route_events(annotation, overpass)
+                speed_limits = mapped_speed_limits(annotation, overpass)
+                raw["overpass"] = overpass
+                raw["overpass_cached_from"] = key
+                raw["event_import_warning"] = (
+                    "Live OpenStreetMap lookup failed. Map data was restored from a previous import of the same route."
+                )
+                osm_status = "cached"
     else:
         raw["event_import_warning"] = (
             "OSRM did not provide enough node IDs to import route events or speed limits."
@@ -719,6 +739,7 @@ def import_route(
             "points": points,
             "events": events,
             "speed_limits": speed_limits,
+            "osm_data_status": osm_status,
         }
     )
     raw["request"] = {

@@ -337,10 +337,11 @@ def test_overpass_failure_keeps_route_and_reports_warning():
     assert route.length_m > 0 and len(route.track) > 1
     assert route.events == []
     assert route.speed_limits[0].max_speed_mps is None
+    assert route.osm_data_status == "unavailable"
     assert raw["event_import_warning"] == "Overpass timed out"
 
 
-def test_overpass_retries_node_query_with_longer_timeout(monkeypatch):
+def test_overpass_retries_node_query_on_mirror(monkeypatch):
     from motolab import route_import
 
     attempts = []
@@ -348,15 +349,68 @@ def test_overpass_retries_node_query_with_longer_timeout(monkeypatch):
     def open_request(request, timeout):
         query = parse_qs(request.data.decode())["data"][0]
         assert "node(id:42,43)" in query
-        attempts.append((timeout, query))
+        attempts.append((request.full_url, timeout, query))
         if len(attempts) == 1:
             raise ConnectionResetError("first attempt")
         return BytesIO(b'{"elements":[]}')
 
     monkeypatch.setattr(route_import, "urlopen", open_request)
     assert route_import.fetch_overpass([42, 43]) == {"elements": []}
-    assert [timeout for timeout, _ in attempts] == [35, 65]
-    assert "[timeout:55]" in attempts[-1][1]
+    assert [(url, timeout) for url, timeout, _ in attempts] == [
+        (route_import.OVERPASS_URL, 35),
+        (route_import.OVERPASS_FALLBACK_URL, 65),
+    ]
+    assert "[timeout:55]" in attempts[-1][2]
+
+
+def test_overpass_failure_recovers_an_exact_saved_route(tmp_path):
+    store = Store(tmp_path)
+    fetch = fake_provider()
+
+    def with_nodes(url, params):
+        reply = fetch(url, params)
+        if "router" in url:
+            reply["routes"][0]["legs"][0]["annotation"]["nodes"] = list(range(41))
+        return reply
+
+    def offline(_):
+        raise ImportFailed("Overpass returned 502")
+
+    route, raw = import_route(
+        START,
+        END,
+        fetch=with_nodes,
+        overpass_provider=lambda nodes: {
+            "elements": [
+                {
+                    "type": "way",
+                    "id": 42,
+                    "nodes": nodes,
+                    "tags": {"highway": "primary", "maxspeed": "60"},
+                },
+                {"type": "node", "id": 15, "tags": {"highway": "traffic_signals"}},
+            ]
+        },
+    )
+    key = store.save_import(route, raw)
+    recovered, audit = import_route(
+        START,
+        END,
+        fetch=with_nodes,
+        overpass_provider=offline,
+        cached_overpass=store.cached_overpass,
+    )
+    assert route.osm_data_status == "live"
+    assert recovered.osm_data_status == "cached"
+    assert recovered.events == route.events and len(recovered.events) == 1
+    assert recovered.speed_limits == route.speed_limits
+    assert recovered.speed_limits[0].max_speed_mps == pytest.approx(60 / 3.6)
+    assert audit["overpass_cached_from"] == key
+    annotation = raw["osrm"]["routes"][0]["legs"][0]["annotation"]
+    assert (
+        store.cached_overpass({**annotation, "nodes": annotation["nodes"][::-1]})
+        is None
+    )
 
 
 def test_import_builds_a_route_the_simulator_accepts(tmp_path):

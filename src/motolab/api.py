@@ -194,6 +194,7 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
             departure=request.departure,
             name=request.name,
             road_condition=request.road_condition,
+            cached_overpass=store.cached_overpass,
         )
         with store.lock:
             key = store.save_import(route, raw)

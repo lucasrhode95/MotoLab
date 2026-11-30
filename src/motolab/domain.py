@@ -311,6 +311,7 @@ class RoadConditionOverride(Input):
 
 class Route(Input):
     schema_version: Literal[1]
+    osm_data_status: Literal["live", "cached", "unavailable"] | None = None
     name: Name | None = None
     length_m: Annotated[float, Field(gt=0, le=250000)]
     time_goal_s: Annotated[float, Field(ge=0.06, le=86400)] | None = None

@@ -336,6 +336,32 @@ class Store:
         atomic_json(folder / "providers.json", raw)
         return key
 
+    def cached_overpass(self, annotation):
+        """Look up prior map data on the exact directed OSRM segments."""
+        for path in sorted(self.imports_root.glob("*/providers.json"), reverse=True):
+            try:
+                raw = read_json(path)
+                if raw.get("event_import_warning") and not raw.get(
+                    "overpass_cached_from"
+                ):
+                    continue
+                overpass = raw.get("overpass")
+                if not isinstance(overpass, dict) or not isinstance(
+                    overpass.get("elements"), list
+                ):
+                    continue
+                original = raw["osrm"]["routes"][0]["legs"][0]["annotation"]
+                if not all(
+                    original.get(field) == annotation[field]
+                    for field in ("nodes", "distance")
+                ):
+                    continue
+                return raw.get("overpass_cached_from") or path.parent.name, overpass
+            except (OSError, ValueError, KeyError, IndexError, TypeError):
+                # Interrupted imports and unreadable snapshots do not block recovery.
+                continue
+        return None
+
     def vehicle(self, key):
         if key == BUILTIN:
             return read_vehicle(

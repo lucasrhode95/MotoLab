@@ -579,6 +579,8 @@ export function RouteEditor({ draft, readonly, change }: {
           forecast={route.points.some(point => point.rain_age_hours != null) || route.defaults.rain_age_hours != null}
           change={road_condition => change({ ...draft, route: { ...route, road_condition } })} />
         <RoadOverrides route={route} readonly={readonly} apply={applyRoute} />
+        {route.osm_data_status === "unavailable" && <small className="error">OpenStreetMap traffic controls and speed limits were unavailable at import.</small>}
+        {route.osm_data_status === "cached" && <small>Traffic controls and speed limits came from a previous lookup for this route.</small>}
         {!readonly && <button onClick={() => setMapOpen(true)}>Route from map</button>}
         <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={e => {
           const file = e.target.files?.[0]; e.target.value = ""; if (file) importRoute(file);

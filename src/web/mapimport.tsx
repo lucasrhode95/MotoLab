@@ -154,9 +154,11 @@ export function MapImport({ open, track, close, imported }: {
     {start && end && !preview && !previewError && <small role="status">Finding the road path…</small>}
     {previewError && <p className="error" role="alert">{previewError}</p>}
     {built && <div className="route-event-summary" role="status">
-      <strong>{eventCount("traffic_light")} traffic lights, {eventCount("stop_sign")} stop signs from OpenStreetMap</strong>
-      {eventCount("give_way") > 0 && <small>{eventCount("give_way")} give-way signs recorded for reference.</small>}
-      <small>{Math.round(100 * knownLimitDistance / built.route.length_m)}% of the route has a mapped speed limit.</small>
+      {built.route.osm_data_status === "unavailable" ? <strong>Traffic controls and speed limits unavailable</strong> : <>
+        <strong>{eventCount("traffic_light")} traffic lights, {eventCount("stop_sign")} stop signs from OpenStreetMap</strong>
+        {eventCount("give_way") > 0 && <small>{eventCount("give_way")} give-way signs recorded for reference.</small>}
+        <small>{Math.round(100 * knownLimitDistance / built.route.length_m)}% of the route has a mapped speed limit.</small>
+      </>}
       {built.warning && <small>{built.warning}</small>}
     </div>}
       <Field label="Departure for weather" help="Selects the weather forecast along the route. OSRM uses a static driving profile to choose the path, regardless of departure time.">
@@ -169,7 +171,7 @@ export function MapImport({ open, track, close, imported }: {
     }} />
     <small>Address search: <a href="https://github.com/komoot/photon" target="_blank" rel="noreferrer">Photon</a> with OpenStreetMap data.
       Road path and typical speeds: OpenStreetMap via OSRM. Elevation and weather: Open-Meteo (CC BY 4.0).
-      Speed limits and live traffic are not included yet, so the speed band is estimated from typical road speeds.</small>
+      Average speeds use routing estimates. Speed limits and traffic controls come from OpenStreetMap.</small>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="actions">
       <button type="button" onClick={() => dialog.current?.close()}>Cancel</button>

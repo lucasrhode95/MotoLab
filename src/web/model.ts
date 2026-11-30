@@ -19,6 +19,7 @@ export type RouteEvent = {
   wait_s?: number | null; source: string;
 };
 export type Route = {
+  osm_data_status?: "live" | "cached" | "unavailable" | null;
   road_condition?: RoadCondition;
   road_condition_overrides?: RoadConditionOverride[];
   schema_version: 1;
