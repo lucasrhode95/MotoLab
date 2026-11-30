@@ -32,7 +32,7 @@ from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
 MODEL_VERSION = "spatial-physics-v7"
-OPTIMIZER_VERSION = "spatial-path-v10"
+OPTIMIZER_VERSION = "spatial-path-v11"
 SHIFT_COST_S = 0.25
 BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}
 BRAKE_PENALTY_WEIGHT = 20.0
@@ -609,13 +609,23 @@ class RouteModel:
         # An unknown mapped limit contributes no upper penalty. Substitute
         # the edge's highest speed to keep the penalty arithmetic finite.
         if not np.all(np.isfinite(upper)):
-            upper = np.where(np.isfinite(upper), upper, np.maximum(v0, v1))
+            upper = np.where(
+                np.isfinite(upper), upper, np.maximum(target, np.maximum(v0, v1))
+            )
         below, below_sq = positive_moments(lower - v0, lower - v1)
         above, above_sq = positive_moments(v0 - upper, v1 - upper)
-        start, end = v0 - target, v1 - target
-        reference_sq = (start**2 + start * end + end**2) / 3
-        reference_sq -= below_sq + 2 * (target - lower) * below
-        reference_sq -= above_sq + 2 * (upper - target) * above
+        tolerance = target * self.settings.reference_deadband
+        slow, fast = target - tolerance, target + tolerance
+        _, slow_sq = positive_moments(slow - v0, slow - v1)
+        _, fast_sq = positive_moments(v0 - fast, v1 - fast)
+        # Cap the reference deviation at the speed-band limits. Beyond them
+        # only the separate minimum/maximum penalties keep increasing.
+        reference_sq = np.where(
+            slow > lower, slow_sq - below_sq - 2 * (slow - lower) * below, 0
+        )
+        reference_sq += np.where(
+            fast < upper, fast_sq - above_sq - 2 * (upper - fast) * above, 0
+        )
         return (
             duration
             / 100

@@ -192,7 +192,14 @@ def band_penalty(model, length, band, grid):
     settings = model.settings
     below = np.maximum(0, lower - speed) ** 2
     above = np.maximum(0, speed - upper) ** 2
-    deviation = (np.clip(speed, lower, upper) - target) ** 2
+    deviation = (
+        np.maximum(
+            0,
+            abs(np.clip(speed, lower, upper) - target)
+            - target * settings.reference_deadband,
+        )
+        ** 2
+    )
     cost = (
         length
         / speed

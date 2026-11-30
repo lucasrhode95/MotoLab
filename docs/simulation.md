@@ -285,7 +285,11 @@ time goal is set. Performance minimizes normalized travel time. Balanced
 combines the two costs using the selected fuel weight. Each objective adds
 0.25 seconds of equivalent cost per completed gear change and duration-
 weighted quadratic deviations below the minimum, above the maximum, and
-from the average. The average deviation uses speed clamped to the band.
+from the average. Average-speed deviations within ±10% of the tracking target
+carry no tracking cost by default. Beyond that, the cost grows with the square
+of the excess. The minimum and maximum penalties still apply. Set the tolerance
+in Simulation → Rider, where 0% tracks the exact target. The average deviation
+uses speed clamped to the band.
 The average is the expected traffic speed and may lie outside the authored
 limits, for example in a jam or where traffic exceeds the posted limit.
 Traffic sets the pace: the effective band then stretches to include the

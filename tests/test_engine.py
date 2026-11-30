@@ -863,6 +863,24 @@ def test_overlapping_signal_windows_share_approach_and_average_four_outcomes(veh
         assert abs(scenario["summary"]["energy_residual_j"]) < 1e-6
 
 
+def test_average_speed_deadband_preserves_independent_speed_limits(vehicle):
+    route = read_route("flat.json")
+    curve = estimate_curve(vehicle.engine)
+    model = RouteModel(route, vehicle, Settings(), curve)
+    band = (5.0, 10.0, 20.0)
+    speeds = np.array([8.0, 9.0, 10.0, 11.0, 12.0, 21.0])
+    assert model.tracking_cost(speeds, speeds, 2, band) == pytest.approx(
+        [0.1, 0, 0, 0, 0.1, 9.2]
+    )
+    assert model.tracking_cost(8.0, 12.0, 2, band) == pytest.approx(1 / 60)
+    assert model.tracking_cost(11.0, 11.0, 2, (5, 10, 10.5)) == pytest.approx(0.275)
+    assert model.tracking_cost(12.0, 12.0, 2, (0, 10, float("inf"))) == pytest.approx(
+        0.1
+    )
+    exact = RouteModel(route, vehicle, Settings(reference_deadband=0), curve)
+    assert exact.tracking_cost(9.0, 9.0, 2, band) == pytest.approx(0.1)
+
+
 def test_penalty_duration_and_independent_time_goal(vehicle):
     tracking = Tracking()
     tracking.add((5, 10, 20), 0, 10, 2)

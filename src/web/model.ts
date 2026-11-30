@@ -67,6 +67,7 @@ export type Settings = {
   below_weight: number;
   above_weight: number;
   reference_weight: number;
+  reference_deadband: number;
 };
 
 export function mappedLimitValues(route: Route, ratio: number): [number, number][] {

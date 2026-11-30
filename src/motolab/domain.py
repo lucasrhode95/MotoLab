@@ -592,6 +592,7 @@ class Settings(Input):
     below_weight: Annotated[float, Field(ge=0, le=10000)] = 22
     above_weight: Annotated[float, Field(ge=0, le=10000)] = 55
     reference_weight: Annotated[float, Field(ge=0, le=10000)] = 5
+    reference_deadband: Fraction = 0.1
     event_visibility_m: Annotated[float, Field(ge=20, le=1000)] = 100
     signal_bucket_s: Annotated[float, Field(ge=0.25, le=5)] = 1
     stop_deceleration_mps2: Annotated[float, Field(gt=0, le=10)] = 3

@@ -107,13 +107,23 @@ def make_request(draft, vehicle, project_id, run_id):
     settings = draft.settings
     effective_settings = settings.model_dump(
         mode="json",
-        exclude={"below_weight", "above_weight", "reference_weight"},
+        exclude={
+            "below_weight",
+            "above_weight",
+            "reference_weight",
+            "reference_deadband",
+        },
     )
     effective_settings["initial_fuel_l"] = settings.fuel_in_tank_l(vehicle)
     if (time_goal := settings.active_time_goal(effective)) is not None:
         effective_settings["time_goal_s"] = time_goal
     if settings.use_speed_targets and RouteLookup(effective).has_speed:
-        for key in ("below_weight", "above_weight", "reference_weight"):
+        for key in (
+            "below_weight",
+            "above_weight",
+            "reference_weight",
+            "reference_deadband",
+        ):
             effective_settings[key] = getattr(settings, key)
     return {
         "schema_version": 1,

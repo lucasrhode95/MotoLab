@@ -30,7 +30,7 @@ const fieldBounds: Record<Field, [number, number]> = {
 };
 const measurementHelp: Record<Field, string> = {
   min_speed_mps: "Preferred lower speed. Staying below it adds a penalty that grows with the shortfall and time spent there.",
-  reference_speed_mps: "Preferred cruising speed. The optimizer penalizes deviations in either direction.",
+  reference_speed_mps: "Preferred cruising speed. Deviations outside the average speed tolerance in Simulation → Rider add a penalty.",
   max_speed_mps: "Preferred upper speed. Staying above it adds a penalty that grows with the excess and time spent there.",
   elevation_m: "Height above sea level. Changes in altitude determine the road slope. Altitude also affects estimated air pressure.",
   temperature_k: "Outside air temperature. It affects air density, aerodynamic drag, and the engine's available torque.",
