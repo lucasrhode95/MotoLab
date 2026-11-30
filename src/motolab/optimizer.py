@@ -32,7 +32,7 @@ from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
 MODEL_VERSION = "spatial-physics-v7"
-OPTIMIZER_VERSION = "spatial-path-v14"
+OPTIMIZER_VERSION = "spatial-path-v15"
 SHIFT_COST_S = 0.25
 BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}
 BRAKE_PENALTY_WEIGHT = 20.0
@@ -273,7 +273,9 @@ class RouteModel:
             self.finish_band[0] if self.finish_band else 1.0,
             settings.start_speed_mps if settings.finish == "start_speed" else 0.0,
         )
-        self.goal = settings.active_time_goal(route)
+        # Optional soft arrival target, in every objective. Arriving later adds a
+        # dimensionless penalty of 5 * (lateness / target)^2; it is never a limit.
+        self.goal = route.time_goal_s
         self.initial_gear = next(
             (
                 i
@@ -282,9 +284,9 @@ class RouteModel:
             ),
             len(self.ratios),
         )
+        # Internal safety bound that keeps the graph finite. Without a time
+        # weight (Economy, no target) the cheapest plan would otherwise crawl.
         self.time_limit_s = min(28800, 90 + self.route.length / 2)
-        if settings.max_time_s is not None:
-            self.time_limit_s = min(self.time_limit_s, settings.max_time_s)
         self.edge_time_limit_s = float("inf") if signals else self.time_limit_s
         self.time_scale = self.route.length / 14
         self.fuel_scale = self.route.length * 0.000025 * self.vehicle.fuel.density_kg_l
@@ -2341,6 +2343,13 @@ def solve(route, vehicle, settings, *, effective=None, curve=None):
     return solve_signals(effective, vehicle, settings, curve, signals)
 
 
+def expected_goal(model, time):
+    """Expected arrival against the target; empty when no target is set."""
+    if model.goal is None:
+        return {}
+    return {"goal": {"target_s": model.goal, "difference_s": time - model.goal}}
+
+
 def solve_signals(route, vehicle, settings, curve, signals):
     model, edges, metadata, coarsened = build_graph(
         route, vehicle, settings, curve, signals
@@ -2421,7 +2430,7 @@ def solve_signals(route, vehicle, settings, curve, signals):
             elapsed, _, worst_fuel = diagnostic
             reason = (
                 f"No priced policy meets the resource limits. The last candidate "
-                f"takes {elapsed:.1f} s on average (limit {model.time_limit_s:.1f} s) "
+                f"takes {elapsed:.1f} s on average (safety bound {model.time_limit_s:.1f} s) "
                 f"and uses up to {worst_fuel / vehicle.fuel.density_kg_l:.3f} L."
             )
         return {
@@ -2436,7 +2445,9 @@ def solve_signals(route, vehicle, settings, curve, signals):
         status="feasible" if priced else "optimal", transitions=len(edges.tails)
     )
     if priced:
-        solver["detail"] += " Travel-time and fuel limits use priced policy candidates."
+        solver["detail"] += (
+            " The arrival target, safety time bound and fuel limit use priced policy candidates."
+        )
     if cycle_model:
         return cycle_result(model, edges, policy, decisions, solver, score, time, fuel)
 
@@ -2558,6 +2569,7 @@ def solve_signals(route, vehicle, settings, curve, signals):
             "fuel_l": fuel / vehicle.fuel.density_kg_l,
             "score": score,
             "evaluation": "The policy reacts at the first control station within sight of each light. Totals average all possible outcomes.",
+            **expected_goal(model, time),
         },
         scenarios=traces,
         signal_outcomes={
@@ -2619,6 +2631,7 @@ def cycle_result(model, edges, policy, decisions, solver, score, time, fuel):
             "fuel_l": fuel / density,
             "score": score,
             "evaluation": "The backward pass averages the observed signal cycles. The spread comes from seeded policy replays.",
+            **expected_goal(model, time),
         },
         "signal_replay": pack_cycle_draws(model, edges, saved),
         "signal_spread": signal_spread(totals),

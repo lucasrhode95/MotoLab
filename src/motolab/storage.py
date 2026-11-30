@@ -115,8 +115,8 @@ def make_request(draft, vehicle, project_id, run_id):
         },
     )
     effective_settings["initial_fuel_l"] = settings.fuel_in_tank_l(vehicle)
-    if (time_goal := settings.active_time_goal(effective)) is not None:
-        effective_settings["time_goal_s"] = time_goal
+    if effective.time_goal_s is not None:
+        effective_settings["time_goal_s"] = effective.time_goal_s
     if settings.use_speed_targets and RouteLookup(effective).has_speed:
         for key in (
             "below_weight",

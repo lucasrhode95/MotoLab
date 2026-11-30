@@ -591,7 +591,6 @@ class Settings(Input):
     launch_max_accel_mps2: Annotated[float, Field(gt=0, le=20)] | None = None
     start_speed_mps: Annotated[float, Field(ge=0, le=80)] = 0
     finish: Literal["rolling", "stop", "start_speed"] = "stop"
-    max_time_s: Annotated[float, Field(ge=1, le=86400)] | None = None
     speed_step_mps: Annotated[float, Field(ge=0.1, le=5)] = 0.5
     # Fuel-equivalent cost of each declutch-and-re-engage cycle (effort, wear).
     clutch_penalty_ml: Annotated[float, Field(ge=0, le=50)] = 0.1
@@ -629,13 +628,6 @@ class Settings(Input):
     traffic_light_wait_s: Annotated[float, Field(ge=0, le=600)] = 25
     stop_sign_wait_s: Annotated[float, Field(ge=0, le=600)] = 3
 
-    @model_validator(mode="before")
-    @classmethod
-    def drop_retired(cls, data):
-        if isinstance(data, dict) and "lug_rpm_margin" in data:
-            data = {k: v for k, v in data.items() if k != "lug_rpm_margin"}
-        return data
-
     @model_validator(mode="after")
     def ordered_steps(self):
         if self.step_min_m > self.step_max_m:
@@ -643,9 +635,6 @@ class Settings(Input):
                 "The minimum distance step must be at most the maximum step"
             )
         return self
-
-    def active_time_goal(self, route: Route) -> float | None:
-        return route.time_goal_s if self.objective == "economy" else None
 
     def fuel_in_tank_l(self, vehicle: Vehicle) -> float | None:
         if self.initial_fuel_l is None:

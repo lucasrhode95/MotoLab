@@ -395,7 +395,7 @@ for farther lights when the full cycle product would be too large. The motion
 stations stay fixed as visibility changes. Cycle-aware glides end at reveal
 points or the next signal line, where the rider can act on the observation.
 Compiled Bellman updates handle the common single-cycle window. Expected time
-limits and the optional Economy time goal use repeated backward passes with
+limits and the optional arrival target use repeated backward passes with
 different prices. Discrete policies can leave a gap between the best priced
 feasible policy and the constrained optimum. The fuel budget checks the
 maximum fuel across possible outcomes of a candidate policy.
@@ -411,8 +411,9 @@ a new policy.
 The switch beside the speed chart applies to the whole route. When it is
 off, the draft and saved route retain the speed values, and the solver omits
 speed tracking, band penalties, and the speed-band finish minimum. The
-optional Economy arrival goal is independent and stored as `time_goal_s`.
-Leaving it blank omits the lateness penalty.
+optional arrival target is independent and stored as `time_goal_s`. It adds a
+lateness penalty in every objective. Leaving it blank omits the penalty. Travel
+time has no user-set hard cap.
 
 Apply separate finite penalties below the route minimum and above the route
 maximum in all three objectives. Increase cost with the magnitude and duration
@@ -476,7 +477,7 @@ The result saves separate phase samples for the speed, RPM and clutch charts.
 
 An optimization request specifies the motorcycle and route, payload and
 environment, initial state, applicable constraints, and one of three objectives.
-Objective settings express trade-offs such as the economy travel-time goal or
+Objective settings express trade-offs such as the arrival target or
 the relative costs used for a balanced run. The optimizer selects the riding
 strategy within those constraints.
 
@@ -487,13 +488,16 @@ physics constrains the feasible combinations.
 
 | Objective | Formulation |
 | --- | --- |
-| Economy | Prioritize low fuel consumption and penalize late arrival when a travel-time goal is set. Report the time difference. |
+| Economy | Prioritize low fuel consumption |
 | Performance | Minimize travel time subject to physical and applicable operational constraints |
 | Balanced | Combine normalized costs for fuel, time, comfort, gear changes, and traffic-flow deviations as applicable |
 
+Every objective also penalizes arriving later than the optional arrival target
+and reports the time difference.
+
 Include the speed cost in each objective so quicker or lower-fuel candidates
 also account for sustained departures from the route's target pace. Evaluate
-how the cost trades off against the time goal in Economy. Retain the goal
+how the cost trades off against the arrival target. Retain the target
 outcome as a separate result.
 
 The route optimizer creates a layered graph over speed, gear, and clutch
@@ -539,7 +543,7 @@ on narrow screens and keep chart rows tall enough to read and edit.
 | Area | Controls and data |
 | --- | --- |
 | Vehicle | Select or edit a profile by part. Each profile can include a free-text description and sources. |
-| Route | Set a manual distance or preview a road path, edit conditions and stop/signal events, toggle speed targets, set an optional time goal, and transfer route JSON through the actions menu. |
+| Route | Set a manual distance or preview a road path, edit conditions and stop/signal events, toggle speed targets, set an optional arrival target, and transfer route JSON through the actions menu. |
 | Simulation | Configure Trip, Rider, Road & weather, Traffic signals, and Solver settings. |
 | Results | Show the saved plan, let the chart cursor locate it on the map, and export its route or result. |
 
@@ -556,9 +560,9 @@ using the saved plan. Manual routes can omit the track.
   length. Give each graph its own vertical scale and units. Start with speed
   (dashed minimum and maximum, solid average), altitude, temperature, and
   headwind. At startup show constant defaults across the full length.
-  Explain the preferred band, cruising target, and travel-time goal beside
+  Explain the preferred band, cruising target, and arrival target beside
   the **Speed targets** chart title. Hide the speed chart, speed
-  fields, and time-goal input while the global targets setting is off, and keep the
+  fields, and arrival-target input while the global targets setting is off, and keep the
   authored values in the route.
 - Show one vertical dashed cursor at the same distance across every chart.
   Hide it when the pointer leaves the plots outside an active drag.
@@ -624,7 +628,7 @@ following layout.
 | `route.json` | Immutable copy of the accepted route, for round-trip import and download |
 | `request.json` | Project and run IDs, authored configuration, resolved vehicle and reference fuel snapshots, scenario inputs, objective, numerical settings, and model and schema versions |
 | `status.json` | Queued, running, completed, infeasible, failed, or interrupted, with any diagnostic message |
-| `result.json` | Self-contained completed or infeasible result with authored and effective routes, resolved request, versions, feasibility, time-goal outcome and speed-penalty diagnostics, solver status, and available plan, fuel, time, and sampled series |
+| `result.json` | Self-contained completed or infeasible result with authored and effective routes, resolved request, versions, feasibility, arrival-target outcome and speed-penalty diagnostics, solver status, and available plan, fuel, time, and sampled series |
 
 Use local routes such as `/projects/:projectId` for the project and
 `/projects/:projectId/runs/:runId` for a specific run. Validate that the run

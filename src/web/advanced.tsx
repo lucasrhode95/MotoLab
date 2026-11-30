@@ -5,7 +5,7 @@ import { objectiveLabel } from "./model";
 import type { Objective, Settings } from "./model";
 
 export const simulationGroups = {
-  Trip: ["objective", "fuel_weight", "start_speed_mps", "finish", "max_time_s", "payload_kg", "initial_fuel_l"],
+  Trip: ["objective", "fuel_weight", "start_speed_mps", "finish", "payload_kg", "initial_fuel_l"],
   Rider: ["launch_release_time_s", "launch_max_accel_mps2", "clutch_penalty_ml", "brake_threshold", "corner_threshold", "high_rpm_threshold", "lug_ceiling_fraction", "lug_load_threshold", "below_weight", "above_weight", "reference_weight", "reference_deadband"],
   "Road & weather": ["wet_grip_multiplier", "rain_lookback_hours"],
   "Traffic signals": ["event_visibility_m", "stop_deceleration_mps2", "traffic_light_closed_s", "traffic_light_open_s", "traffic_light_probability_closed", "traffic_light_wait_s", "stop_sign_wait_s"],
@@ -65,7 +65,6 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
           {field("finish", "Finish", <Field label="Finish"><select value={settings.finish} disabled={readonly} onChange={e => set("finish", e.target.value as Settings["finish"])}>
             <option value="rolling">Rolling finish</option><option value="start_speed">Finish at starting speed</option><option value="stop">Stopped finish</option>
           </select></Field>)}
-          {numeric("max_time_s", "Maximum travel time (s)", 1, 86400, { optional: true, help: "A hard cap on travel time. Set the optional travel-time goal on the Route tab." })}
           {numeric("payload_kg", "Rider and cargo (kg)", 0, 350, { help: "Combined mass of rider, passengers, and cargo." })}
           {numeric("initial_fuel_l", "Starting fuel (L)", 0.001, 80, { optional: true, help: "Leave blank to omit fuel mass and the fuel budget. Starting fuel is capped at the tank capacity." })}
         </div>

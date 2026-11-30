@@ -948,12 +948,86 @@ def test_penalty_duration_and_independent_time_goal(vehicle):
     assert targeted["summary"]["finish_speed_mps"] >= 30 / 3.6
     assert disabled["goal"]["target_s"] == 30
     assert "speed_tracking" not in disabled
-    assert (
-        Settings(objective="economy").active_time_goal(
-            route.model_copy(update={"time_goal_s": None})
-        )
-        is None
+
+
+@pytest.fixture(scope="module")
+def hills_plans(vehicle):
+    """Solve the built-in hills route once per objective and arrival target."""
+    route = read_route("hills.json")
+    plans = {}
+
+    def plan(objective, target_s=None):
+        if (objective, target_s) not in plans:
+            plans[objective, target_s] = solve(
+                route.model_copy(update={"time_goal_s": target_s}),
+                vehicle,
+                Settings(objective=objective, use_speed_targets=False),
+            )
+        return plans[objective, target_s]
+
+    return plan
+
+
+def test_arrival_target_speeds_up_balanced_and_performance(hills_plans):
+    free = hills_plans("balanced")
+    assert "goal" not in free
+    free_s = free["summary"]["travel_time_s"]
+    tight = hills_plans("balanced", 0.8 * free_s)
+    assert tight["goal"]["target_s"] == pytest.approx(0.8 * free_s)
+    assert tight["summary"]["travel_time_s"] < 0.95 * free_s
+    assert tight["summary"]["fuel_l"] > free["summary"]["fuel_l"]
+    # A target the plan already meets changes nothing.
+    assert hills_plans("balanced", 1.5 * free_s)["summary"][
+        "travel_time_s"
+    ] == pytest.approx(free_s, rel=1e-6)
+    # Performance already pays for every second; lateness is extra on top.
+    fast = hills_plans("performance")["summary"]["travel_time_s"]
+    pushed = hills_plans("performance", 1)["summary"]["travel_time_s"]
+    assert pushed < fast
+
+
+def test_unreachable_arrival_target_stays_feasible_and_arrives_early(hills_plans):
+    free = hills_plans("performance")["summary"]["travel_time_s"]
+    times = []
+    for objective in ("economy", "balanced", "performance"):
+        result = hills_plans(objective, 1)
+        assert result["feasible"], result.get("reason")
+        assert result["goal"]["difference_s"] > 0
+        times.append(result["summary"]["travel_time_s"])
+    assert max(times) < free
+    assert max(times) < 1.01 * min(times)
+
+
+def test_arrival_target_prices_expected_time_with_signals(vehicle):
+    route = {
+        "schema_version": 1,
+        "length_m": 500,
+        "events": [
+            {
+                "distance_m": 250,
+                "kind": "traffic_light",
+                "mode": "probabilistic",
+                "probability_closed": 0.5,
+                "wait_s": 10,
+                "source": "test",
+            }
+        ],
+    }
+    settings = Settings(
+        objective="balanced",
+        use_speed_targets=False,
+        finish="rolling",
+        continuous_speeds="off",
+        event_visibility_m=500,
     )
+    free = solve(Route.model_validate(route), vehicle, settings)
+    tight = solve(Route.model_validate({**route, "time_goal_s": 5}), vehicle, settings)
+    assert free["feasible"] and tight["feasible"], tight.get("reason")
+    assert "goal" not in free["expected"]
+    goal = tight["expected"]["goal"]
+    assert goal["target_s"] == 5
+    assert goal["difference_s"] == pytest.approx(tight["expected"]["travel_time_s"] - 5)
+    assert tight["expected"]["travel_time_s"] <= free["expected"]["travel_time_s"]
 
 
 def test_objective_tradeoff_without_speed_targets(vehicle):
@@ -1036,25 +1110,32 @@ def test_solver_adapter_preserves_coupled_lateness_cost():
 
 def matched(vehicle, kmh, length=1500, **extra):
     route = Route.model_validate(
-        {"schema_version": 1, "name": "Flat", "length_m": length, "defaults": {}}
+        {
+            "schema_version": 1,
+            "name": "Flat",
+            "length_m": length,
+            "time_goal_s": length / (kmh / 3.6),
+            "defaults": {},
+        }
     )
     settings = Settings(
         objective="economy",
         use_speed_targets=False,
         start_speed_mps=kmh / 3.6,
         finish="start_speed",
-        max_time_s=length / (kmh / 3.6),
         **{"clutch_penalty_ml": 0, "initial_fuel_l": 4, **extra},
     )
     return solve(route, vehicle, settings)
 
 
-def test_hard_time_limit_start_speed_finish_and_glides(vehicle):
+def test_arrival_target_start_speed_finish_and_glides(vehicle):
     result = matched(vehicle, 40)
     summary = result["summary"]
     assert result["feasible"] and result["solver"]["status"] in ("optimal", "feasible")
-    assert summary["travel_time_s"] <= 1500 / (40 / 3.6) + 1e-9
-    assert summary["travel_time_s"] >= 0.97 * 1500 / (40 / 3.6)
+    # The target is soft: the plan lands within a few percent of it.
+    target = 1500 / (40 / 3.6)
+    assert result["goal"]["target_s"] == pytest.approx(target)
+    assert 0.97 * target <= summary["travel_time_s"] <= 1.05 * target
     assert summary["finish_speed_mps"] >= 40 / 3.6 - 1e-9
     assert result["solver"]["best_bound"] <= result["solver"]["objective"]
     assert abs(summary["energy_residual_j"]) < 1e-6
@@ -1141,19 +1222,21 @@ def test_traffic_average_outside_limits_sets_the_band():
 
 
 def test_default_speed_grid_matches_a_finer_grid(vehicle):
-    """Guards the discretization: halving the speed step must barely move the optimum."""
+    """Guards the discretization: halving the speed step must barely move the optimal score."""
     default = matched(vehicle, 45, length=1500)
     finer = matched(vehicle, 45, length=1500, speed_step_mps=0.25)
     for result in (default, finer):
         solver = result["solver"]
         assert (solver["objective"] - solver["best_bound"]) / solver["objective"] < 0.02
-    ratio = default["summary"]["fuel_l"] / finer["summary"]["fuel_l"]
+    # The soft arrival target lets a finer grid trade a little time for fuel, so
+    # compare the optimal score (fuel plus lateness), not fuel alone.
+    ratio = default["solver"]["objective"] / finer["solver"]["objective"]
     assert 0.98 < ratio < 1.025
 
 
 def test_clutch_cycle_penalty_trades_fuel_for_fewer_cycles(vehicle):
     free = matched(vehicle, 40)
-    penalized = matched(vehicle, 40, clutch_penalty_ml=0.5)
+    penalized = matched(vehicle, 40, clutch_penalty_ml=0.2)
     steady = matched(vehicle, 40, clutch_penalty_ml=5)
     cycles = [r["summary"]["clutch_engagements"] for r in (free, penalized, steady)]
     assert cycles[0] > cycles[1] > cycles[2] == 0
@@ -1163,14 +1246,19 @@ def test_clutch_cycle_penalty_trades_fuel_for_fewer_cycles(vehicle):
 
 def test_continuous_speeds_refine_the_grid_plan(vehicle):
     route = Route.model_validate(
-        {"schema_version": 1, "name": "Flat", "length_m": 1000, "defaults": {}}
+        {
+            "schema_version": 1,
+            "name": "Flat",
+            "length_m": 1000,
+            "time_goal_s": 90,
+            "defaults": {},
+        }
     )
     common = dict(
         objective="economy",
         use_speed_targets=False,
         start_speed_mps=40 / 3.6,
         finish="start_speed",
-        max_time_s=90,
         speed_step_mps=1.0,
         initial_fuel_l=4,
         clutch_penalty_ml=0,
@@ -1182,7 +1270,7 @@ def test_continuous_speeds_refine_the_grid_plan(vehicle):
     assert refined["solver"]["objective"] <= grid["solver"]["objective"]
     assert "GLOP" in refined["solver"]["name"]
     summary = refined["summary"]
-    assert summary["travel_time_s"] <= 90 + 1e-6
+    assert summary["travel_time_s"] <= 1.05 * 90
     assert summary["finish_speed_mps"] >= 40 / 3.6 - 1e-6
     assert abs(summary["energy_residual_j"]) < 1e-6
 
@@ -1198,7 +1286,13 @@ def test_long_routes_coarsen_the_grid_and_refine(vehicle, monkeypatch):
 
     monkeypatch.setattr(optimizer, "MAX_TRANSITIONS", 150_000)
     route = Route.model_validate(
-        {"schema_version": 1, "name": "Flat", "length_m": 1000, "defaults": {}}
+        {
+            "schema_version": 1,
+            "name": "Flat",
+            "length_m": 1000,
+            "time_goal_s": 90,
+            "defaults": {},
+        }
     )
     result = solve(
         route,
@@ -1208,7 +1302,6 @@ def test_long_routes_coarsen_the_grid_and_refine(vehicle, monkeypatch):
             use_speed_targets=False,
             start_speed_mps=40 / 3.6,
             finish="start_speed",
-            max_time_s=90,
         ),
     )
     assert result["feasible"]
@@ -1242,10 +1335,6 @@ def test_engine_use_penalties(vehicle):
     assert low == pytest.approx(4 * mid) and low > 0
     off = RouteModel(route, vehicle, Settings(lug_ceiling_fraction=0), curve)
     assert off.lug_cost(idle, 1.0, 1.0) == 0
-    # Retired settings still load.
-    assert (
-        Settings.model_validate({"lug_rpm_margin": 0.15}).lug_ceiling_fraction is None
-    )
 
 
 def test_tip_in_hesitates_longer_at_low_rpm_and_for_carburetors(vehicle):

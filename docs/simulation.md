@@ -172,14 +172,17 @@ resource use, and energy balance, and saves the solver's output as MotoLab
 JSON.
 
 If the unconstrained shortest path meets all trip budgets, it is globally
-optimal on this grid. A hard travel-time limit is solved by pricing time:
+optimal on this grid. Only two trip-wide limits are hard: the fuel budget and
+an internal safety bound on travel time, `min(8 h, 90 s + length / 2 m/s)`,
+which keeps an Economy plan with no time cost from crawling. A plan over the
+bound is solved by pricing time:
 each priced shortest path gives a Lagrangian lower bound, and bisection on
 the price brackets the limit. Because the trade-off between fuel and time
 jumps between plan families, the adapter also prices leading route stages
 lower than the rest to blend a slower and a faster plan along the route, then
 runs an exact time-constrained label search on the union of every plan found.
-For an Economy time goal, weighted shortest-path solves provide an incumbent
-and a lower bound for the piecewise-linear lateness cost. SCIP handles small
+For an arrival target, in any objective, weighted shortest-path solves
+provide an incumbent and a lower bound for the piecewise-linear lateness cost. SCIP handles small
 coupled cases, up to 60,000 transitions and 15 seconds, and never replaces a
 better plan. A graph projected above 8 million transitions first reduces the distance
 budget. Only then does it try the coarser 1 or 2 m/s speed lattice.
@@ -312,9 +315,16 @@ across signal outcomes. Continuous-speed refinement approximates the brake
 cost at the original interval duration and checks the exact cost on replay.
 
 Time is normalized by a 14 m/s reference trip and fuel by 2.5 L/100 km.
-Economy minimizes normalized fuel and penalizes lateness when an active
-time goal is set. Performance minimizes normalized travel time. Balanced
-combines the two costs using the selected fuel weight. Each objective adds
+Economy minimizes normalized fuel. Performance minimizes normalized travel
+time. Balanced combines the two costs using the selected fuel weight. Every
+objective adds a lateness penalty of 5 × (lateness / target)², already
+dimensionless, when the optional arrival target on the Route tab is set.
+Arriving early costs nothing extra, and a blank target leaves the plan to the
+objective alone. The target is never a limit, so a target below what the
+motorcycle can achieve leaves the plan feasible and as early as practical.
+The penalty adds to the time cost: Performance already pays for every second,
+and its marginal cost per second of lateness matches that time cost at about
+10% lateness on a 14 m/s trip. Each objective also adds
 0.25 seconds of equivalent cost per completed gear change and duration-
 weighted quadratic deviations below the minimum, above the maximum, and
 from the average. Average-speed deviations within ±10% of the tracking target
@@ -329,7 +339,7 @@ average, so riding with traffic carries no band penalty.
 The provisional weights are 22 for below, 55 for above, and 5 for average
 deviation. A rolling finish must meet the minimum of the final traversed
 section when targets are enabled. The speed chart switch ignores its saved speed targets, penalties, diagnostics,
-and rolling finish minimum when off. The optional Economy arrival goal is
+and rolling finish minimum when off. The optional arrival target is
 independent of that switch.
 
 The clutch is modeled as engaged or declutched, with re-engagement time and
@@ -411,18 +421,23 @@ The result identifies those lights. Pooled-label search, SCIP, and the
 continuous speed refinement are skipped for probabilistic routes.
 
 Expected fuel, time, and score come from the backward pass. Expected time
-is used for the hard limit and Economy arrival goal. Seeded replays (1,000
+is used for the safety bound and the arrival target. Penalizing the
+expected time, not the time of each outcome, keeps the backward pass additive
+across stages. The pass prices each second at the penalty's slope at the
+expected arrival.
+The result reports the expected time against the target. Seeded replays (1,000
 by default) estimate P10–P90 and provide alternate trips. The result keeps
 the compact replay data so **Draw again** works after restart without solving.
 The all-green trace can retry each group of overlapping windows to find
 a ride that reached every light on green. The worst sampled trace has the highest sampled motion-and-wait
-score. This is a sample extreme, and the spread excludes an Economy
+score. This is a sample extreme, and the spread excludes the lateness
 penalty applied to the expected trip time. Signal colours appear on the
 time axis.
 
-To compare strategies fairly, set **Maximum travel time**, a hard limit that
-fixes the Economy plan's average speed, and **Finish at starting speed**, so
-no plan gains by shedding kinetic energy before the line.
+To compare strategies fairly, set the **Arrival target** on the Route tab,
+which holds the Economy plan's average speed within a few percent, and
+**Finish at starting speed**, so no plan gains by shedding kinetic energy
+before the line.
 
 ## Standing-start benchmark
 
@@ -484,8 +499,9 @@ fuel, a standing start, and a rolling finish. These are model predictions.
 
 ## Riding strategy study
 
-Flat 3 km road, Economy, hard travel-time limit at the stated average speed,
-starting and finishing at that speed, using the adaptive distance mesh and a
+Flat 3 km road, Economy, travel time held at the stated average speed (the
+tables below came from an exact cap; the soft target arrives a few percent
+late), starting and finishing at that speed, using the adaptive distance mesh and a
 0.5 m/s speed lattice. Steady cruise
 is the best gear at constant speed. Solver gaps were below 2%.
 
@@ -531,7 +547,7 @@ part. Two effects dominated:
    only decelerates at its natural rate, so a single-interval edge can land
    on a grid speed only by braking off the difference. That loss looked like
    physics but was an artefact. Multi-interval glide edges remove most of it.
-2. **A hard time limit makes the problem non-convex.** Plans come in
+2. **A time constraint makes the problem non-convex.** Plans come in
    families (steady, or pulse-and-glide with a given amplitude), and
    travel time jumps between families. A single price on time cannot reach
    every time in between, so the adapter blends plans along the route and

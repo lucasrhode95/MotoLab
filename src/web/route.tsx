@@ -571,8 +571,8 @@ export function RouteEditor({ draft, readonly, change }: {
         </div>
         <Numeric label="Route length (km)" help={mapped ? "The distance follows the mapped road path." : "Total distance along the route. Editing this value moves the endpoint."}
           value={route.length_m / 1000} min={1} max={250} disabled={readonly || mapped} change={v => { if (v !== null) setDistance(rounded(v * 1000)); }} />
-        <Numeric label="Travel-time goal (min)"
-          help="Optional for Economy. Arriving later adds a penalty."
+        <Numeric label="Arrival target (min)"
+          help="Optional. Arriving later than this adds a penalty in every objective. Leave blank to let the objective decide."
           value={route.time_goal_s == null ? null : route.time_goal_s / 60} min={0.001} max={1440} disabled={readonly}
           dismiss change={value => change({ ...draft, route: { ...route, time_goal_s: value === null ? null : value * 60 } })} />
         <RoadConditionInput value={route.road_condition ?? "dry"} disabled={readonly}

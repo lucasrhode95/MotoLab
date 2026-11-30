@@ -42,7 +42,6 @@ export type Settings = {
   launch_max_accel_mps2: number | null;
   start_speed_mps: number;
   finish: "rolling" | "stop" | "start_speed";
-  max_time_s: number | null;
   speed_step_mps: number;
   clutch_penalty_ml: number;
   brake_threshold: number | null;
@@ -188,7 +187,7 @@ export type Result = {
   telemetry?: Sample[];
   rpm_trace?: (Pick<Sample, "distance_m" | "time_s" | "speed_mps"> & { rpm: number; clutch: boolean })[];
   shifts?: { time_s: number; distance_m: number; gear: number }[];
-  expected?: { travel_time_s: number | null; fuel_kg: number | null; fuel_l: number | null; score: number | null; evaluation: string };
+  expected?: { travel_time_s: number | null; fuel_kg: number | null; fuel_l: number | null; score: number | null; evaluation: string; goal?: { target_s: number; difference_s: number } };
   scenarios?: Record<"all_open" | "all_closed" | "most_likely", ScenarioTrace>;
   signal_spread?: { draws: number; mean: SignalStatistics; p10: SignalStatistics; p90: SignalStatistics };
 };

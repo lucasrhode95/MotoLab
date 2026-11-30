@@ -308,11 +308,12 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
             <div><dt>Clutch slip energy</dt><dd>{number(summary.clutch_slip_j / 1000, 2)} kJ</dd></div>
             {summary.acceleration_to_50_kph_s !== null && <div><dt>First 50 km/h</dt><dd>{number(summary.acceleration_to_50_kph_s)} s</dd></div>}
           </dl>
-          {goal && <p>{goal.difference_s > 0 ? `${elapsed(goal.difference_s)} over` : `${elapsed(-goal.difference_s)} under`} the {elapsed(goal.target_s)} goal.</p>}
+          {goal && <p>Arrives {goal.difference_s > 0 ? `${elapsed(goal.difference_s)} late` : `${elapsed(-goal.difference_s)} early`} against the {elapsed(goal.target_s)} arrival target.</p>}
           {result.expected && <section className="scenario-totals">
             <h3>Expected trip</h3>
             <dl className="stats">
               <div><dt>Travel time</dt><dd>{result.expected.travel_time_s === null ? "Unavailable" : elapsed(result.expected.travel_time_s)}</dd></div>
+              {result.expected.goal && <div><dt>Against arrival target</dt><dd>{result.expected.goal.difference_s > 0 ? `${elapsed(result.expected.goal.difference_s)} late` : `${elapsed(-result.expected.goal.difference_s)} early`}</dd></div>}
               <div><dt>Fuel</dt><dd>{result.expected.fuel_l === null ? "Unavailable" : `${number(result.expected.fuel_l * 1000)} mL`}</dd></div>
               <div><dt>Score</dt><dd>{result.expected.score === null ? "Unavailable" : number(result.expected.score, 4)}</dd></div>
             </dl>

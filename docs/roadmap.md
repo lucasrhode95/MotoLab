@@ -11,7 +11,7 @@
   speed and throttle where feasible. Use them to check fuel, timing and
   the operating limits of solved plans.
 - [ ] **STR-02** Quantify when solved plans use pulse and glide. Compare
-  vehicles, distances, time goals and endpoint states on equivalent
+  vehicles, distances, arrival targets and endpoint states on equivalent
   scenarios, accounting for endpoint kinetic energy.
 - [ ] **STR-03** Generate performance and operating maps across speed, gear,
   RPM, throttle, grade, weather, and payload. Report acceleration intervals,
