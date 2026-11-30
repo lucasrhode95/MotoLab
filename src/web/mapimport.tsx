@@ -2,12 +2,50 @@ import { useEffect, useRef, useState } from "react";
 import { AddressSearch } from "./addresssearch";
 import type { Endpoint } from "./addresssearch";
 import { Check, Field, RoadConditionInput } from "./inputs";
-import { api } from "./model";
-import type { RoadCondition, Route, RouteEvent, Track } from "./model";
+import { api, bounds } from "./model";
+import type { ImportJob, ImportStepKey, ImportStepState, RoadCondition, Route, RouteEvent, Track } from "./model";
 import { RouteMap } from "./routemap";
 import type { MapView, Spot } from "./routemap";
 
 const locationKey = "motolab.recentRouteArea";
+
+const importSteps: { key: ImportStepKey; label: string }[] = [
+  { key: "route", label: "Road route" },
+  { key: "map", label: "Traffic lights and stop signs" },
+  { key: "elevation", label: "Elevation" },
+  { key: "weather", label: "Weather forecast" },
+  { key: "assemble", label: "Building the route" },
+];
+
+function StepIcon({ state }: { state: ImportStepState }) {
+  if (state === "running") return <span className="spinner step-icon" aria-hidden="true" />;
+  return <span className={`step-icon ${state}`} aria-hidden="true">
+    {state === "done" ? "✓" : state === "failed" ? "✕" : state === "skipped" ? "–" : "○"}
+  </span>;
+}
+
+/** The five import steps, in the order the importer runs them. */
+function ImportChecklist({ job }: { job: ImportJob }) {
+  return <ol className="import-steps" aria-label="Import progress">
+    {job.steps.map(step => {
+      const label = importSteps.find(item => item.key === step.key)?.label ?? step.key;
+      const counted = step.total !== null && step.total > 1;
+      const done = step.done ?? 0;
+      const percent = counted ? Math.round(100 * bounds(done / step.total!, 0, 1)) : 0;
+      return <li key={step.key} className={`import-step ${step.state}`}>
+        <StepIcon state={step.state} />
+        <div>
+          <span className="import-step-label">{label}{counted ? ` ${done}/${step.total}` : ""}</span>
+          {counted && <div className="progress-track" role="progressbar" aria-label={`${label} progress`}
+            aria-valuemin={0} aria-valuemax={step.total!} aria-valuenow={done}>
+            <div className="progress-fill" style={{ width: `${percent}%` }} />
+          </div>}
+          {step.note && <small>{step.note}</small>}
+        </div>
+      </li>;
+    })}
+  </ol>;
+}
 
 function recentArea(): MapView | null {
   try {
@@ -43,7 +81,9 @@ export function MapImport({ open, track, close, imported }: {
   const [built, setBuilt] = useState<{ route: Route; warning?: string | null }>();
   const [previewError, setPreviewError] = useState("");
   const buildRequest = useRef<AbortController | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [job, setJob] = useState<ImportJob & { id: string }>();
+  const [starting, setStarting] = useState(false);
+  const busy = starting || job?.status === "running";
   const [error, setError] = useState("");
   const endpoints = start && end ? {
     start: { latitude: start.lat, longitude: start.lng },
@@ -96,20 +136,58 @@ export function MapImport({ open, track, close, imported }: {
     return () => request.abort();
   }, [open, start, end]);
 
+  useEffect(() => {
+    if (!open) setJob(undefined);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || job?.status !== "running" || !job.id) return;
+    const controller = new AbortController();
+    let timer = 0;
+    const poll = async () => {
+      try {
+        const reply = await api<ImportJob>(`/routes/imports/${job.id}`, "GET", undefined, controller.signal);
+        if (controller.signal.aborted) return;
+        setJob({ ...reply, id: job.id });
+        if (reply.status === "running") timer = window.setTimeout(poll, 500);
+      } catch (problem) {
+        if (!controller.signal.aborted) setError((problem as Error).message);
+      }
+    };
+    timer = window.setTimeout(poll, 500);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [open, job?.id, job?.status]);
+
+  useEffect(() => {
+    if (job?.status === "completed" && job.result)
+      setBuilt({ route: job.result.route, warning: job.result.event_import_warning });
+    if (job?.status === "failed") setError(job.error ?? "The route could not be imported.");
+  }, [job]);
+
   async function build() {
     if (!endpoints || !preview || busy) return;
     const request = new AbortController();
     buildRequest.current = request;
-    setBusy(true); setError("");
+    setStarting(true); setError(""); setBuilt(undefined);
+    const withWeather = weather;
+    setJob({
+      id: "",
+      status: "running",
+      steps: importSteps.map(({ key }) => ({
+        key, state: key === "weather" && !withWeather ? "skipped" : "pending",
+        done: null, total: null, note: null,
+      })),
+      result: null, error: null,
+    });
     try {
-      const reply = await api<{ route: Route; event_import_warning?: string | null }>("/routes/import", "POST", {
-        ...endpoints, departure: weather ? new Date(departure).toISOString() : null, road_condition: condition,
+      const reply = await api<{ id: string }>("/routes/imports", "POST", {
+        ...endpoints, departure: withWeather ? new Date(departure).toISOString() : null, road_condition: condition,
       }, request.signal);
-      if (!request.signal.aborted) setBuilt({ route: reply.route, warning: reply.event_import_warning });
+      if (!request.signal.aborted) setJob(previous => previous && { ...previous, id: reply.id });
     } catch (problem) {
-      if (!request.signal.aborted) setError((problem as Error).message);
+      if (!request.signal.aborted) { setError((problem as Error).message); setJob(undefined); }
     } finally {
-      if (buildRequest.current === request) setBusy(false);
+      if (buildRequest.current === request) setStarting(false);
     }
   }
 
@@ -153,6 +231,7 @@ export function MapImport({ open, track, close, imported }: {
       }} />}
     {start && end && !preview && !previewError && <small role="status">Finding the road path…</small>}
     {previewError && <p className="error" role="alert">{previewError}</p>}
+    {job && job.status !== "completed" && <ImportChecklist job={job} />}
     {built && <div className="route-event-summary" role="status">
       {built.route.osm_data_status === "unavailable" ? <strong>Traffic controls and speed limits unavailable</strong> : <>
         <strong>{eventCount("traffic_light")} traffic lights, {eventCount("stop_sign")} stop signs from OpenStreetMap</strong>
@@ -176,10 +255,10 @@ export function MapImport({ open, track, close, imported }: {
     <div className="actions">
       <button type="button" onClick={() => dialog.current?.close()}>Cancel</button>
       {built ? <>
-        <button type="button" disabled={busy} onClick={() => setBuilt(undefined)}>Change route</button>
+        <button type="button" disabled={busy} onClick={() => { setBuilt(undefined); setJob(undefined); }}>Change route</button>
         <button type="button" className="primary" onClick={() => { imported(built.route); dialog.current?.close(); }}>Use this route</button>
       </> : <button type="button" className="primary" disabled={!preview || busy} onClick={() => void build()}>
-        {busy ? "Building route…" : "Build route"}</button>}
+        {starting ? "Starting import…" : busy ? "Building route…" : "Build route"}</button>}
     </div>
   </dialog>;
 }

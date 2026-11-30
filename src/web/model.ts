@@ -83,8 +83,22 @@ export function mappedLimitValues(route: Route, ratio: number): [number, number]
 }
 export type Draft = { route: Route; vehicle_id: string; settings: Settings };
 export type Project = { id: string; name: string; created_at: string; vehicle_name: string | null };
+export type RunProgress = { stage: string; done: number; total: number };
 export type Run = {
   id: string; number: number; status: Stage; objective: Objective; created_at: string; message: string | null;
+  progress?: RunProgress | null;
+};
+export type ImportStepState = "pending" | "running" | "done" | "skipped" | "failed";
+export type ImportStepKey = "route" | "map" | "elevation" | "weather" | "assemble";
+export type ImportStep = {
+  key: ImportStepKey; state: ImportStepState;
+  done: number | null; total: number | null; note: string | null;
+};
+export type ImportJob = {
+  status: "running" | "completed" | "failed";
+  steps: ImportStep[];
+  result: { route: Route; import_id: string; event_import_warning?: string | null } | null;
+  error: string | null;
 };
 export type ProjectDetail = { project: Project; draft: Draft; runs: Run[] };
 export type PowerUnit = "cv" | "kW" | "hp";

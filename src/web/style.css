@@ -221,6 +221,28 @@ button.marker:hover, button.marker.selected { background: var(--marker); }
 .spinner { display: inline-block; vertical-align: -2px; width: 1.1rem; height: 1.1rem; border: 2px solid var(--divider); border-top-color: var(--accent); border-radius: 50%; margin-right: .5rem; animation: rotate .8s linear infinite; }
 @keyframes rotate { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+.progress-track { position: relative; overflow: hidden; height: .5rem; border: 1px solid var(--divider); border-radius: 1rem; background: var(--field); }
+.progress-fill { height: 100%; border-radius: inherit; background: var(--accent); transition: width .2s ease; }
+.progress-track.indeterminate::after { content: ""; position: absolute; inset-block: 0; width: 38%; border-radius: inherit; background: var(--accent); animation: sweep 1.1s ease-in-out infinite; }
+@keyframes sweep { from { left: -38%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill { transition: none; }
+  .progress-track.indeterminate::after { animation: none; left: 31%; }
+}
+.run-progress { display: grid; gap: .4rem; }
+.run-progress p { margin: 0; }
+.run-progress strong { color: var(--text); }
+.import-steps { list-style: none; display: grid; gap: .45rem; margin: 0; padding: .65rem .8rem; border: 1px solid var(--divider); border-radius: .45rem; }
+.import-step { display: grid; grid-template-columns: 1.3rem minmax(0, 1fr); align-items: start; gap: .45rem; font-size: .86rem; }
+.import-step > div { display: grid; gap: .3rem; min-width: 0; }
+.import-step .progress-track { height: .4rem; }
+.import-step .spinner { margin-right: 0; }
+.step-icon { display: grid; place-items: center; width: 1.2rem; height: 1.2rem; font-size: .82rem; line-height: 1; color: var(--muted); }
+.import-step.done .step-icon { color: var(--accent); }
+.import-step.failed .step-icon { color: var(--danger); }
+.import-step.pending, .import-step.skipped { color: var(--muted); }
+.import-step.running .import-step-label { color: var(--text); }
+.import-step small { color: var(--muted); }
 .stats { display: grid; margin: 0; gap: .42rem; font-size: .86rem; }
 .stats div { display: flex; justify-content: space-between; gap: .6rem; }
 .stats dt { color: var(--muted); }

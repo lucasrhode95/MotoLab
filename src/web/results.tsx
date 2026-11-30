@@ -4,12 +4,41 @@ import { customized, simulationGroups } from "./advanced";
 import { RouteMap } from "./routemap";
 import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Detail, Series, View } from "./chart";
-import { api, isPending, mappedLimitValues, number, objectiveLabel, runPath } from "./model";
-import type { Project, Result, Run, Sample, ScenarioTrace, Settings } from "./model";
+import { api, bounds, isPending, mappedLimitValues, number, objectiveLabel, runPath } from "./model";
+import type { Project, Result, Run, RunProgress, Sample, ScenarioTrace, Settings } from "./model";
 
 function elapsed(value: number) {
   const seconds = Math.round(value);
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+const stageLabels: Record<string, string> = {
+  graph: "Building route graph",
+  glides: "Precomputing glides",
+  path: "Finding the best path",
+  pricing: "Fitting time and fuel limits",
+  policy: "Planning for traffic lights",
+  refine: "Refining speeds",
+  draws: "Sampling trips",
+};
+
+/** What the solver is doing right now, and how far it has got. */
+function RunProgressBar({ progress }: { progress?: RunProgress | null }) {
+  if (!progress) return null;
+  const label = stageLabels[progress.stage] ?? progress.stage;
+  const { done, total } = progress;
+  if (total <= 1) return <div className="run-progress">
+    <p><strong>{label}</strong></p>
+    <div className="progress-track indeterminate" role="progressbar" aria-label={label} />
+  </div>;
+  const percent = Math.round(100 * bounds(done / total, 0, 1));
+  return <div className="run-progress">
+    <p><strong>{label} · {percent}%</strong></p>
+    <div className="progress-track" role="progressbar" aria-label={label}
+      aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}>
+      <div className="progress-fill" style={{ width: `${percent}%` }} />
+    </div>
+  </div>;
 }
 
 /** Converts a position between the distance and time axes along the plan. */
@@ -114,6 +143,7 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
   if (isPending(run.status)) return <div className="workspace empty-state"><div className="panel" role="status">
     <h2><span className="spinner" />{run.status === "queued" ? "Simulation queued" : "Computing riding plan"}</h2>
     <p>Run {run.number} · {objectiveLabel[run.objective]}</p>
+    {run.status === "queued" ? <p>Waiting in the queue</p> : <RunProgressBar progress={run.progress} />}
     <a href={`${href}/route`}>Export as JSON</a>
   </div></div>;
   if (run.status !== "completed") return <div className="workspace empty-state"><div className="panel">
