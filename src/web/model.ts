@@ -1,7 +1,7 @@
 export type Objective = "economy" | "performance" | "balanced";
 export type Stage = "queued" | "running" | "completed" | "infeasible" | "failed" | "interrupted";
 export type SpeedField = "min_speed_mps" | "reference_speed_mps" | "max_speed_mps";
-export type Field = SpeedField | "elevation_m" | "temperature_k" | "headwind_mps";
+export type Field = SpeedField | "elevation_m" | "temperature_k" | "headwind_mps" | "curvature_per_m";
 export type Conditions = Partial<Record<Field, number | null>> & {
   pressure_pa?: number | null; sea_level_pressure_pa?: number | null;
 };
@@ -114,6 +114,7 @@ export type RunInfo = { status: Run; request: RunRequest };
 export type Sample = {
   distance_m: number; time_s: number; speed_mps: number; gear: number; fuel_kg: number;
   rpm?: number; load?: number; throttle?: number; brake?: number; fuel_kg_s?: number; clutch?: boolean;
+  lateral_accel_mps2?: number; lateral_grip_fraction?: number; combined_grip_fraction?: number;
 };
 export type SignalColour = "green" | "amber" | "red";
 export type SignalTimeline = {

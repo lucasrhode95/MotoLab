@@ -228,6 +228,16 @@ export function Results({ project, run, result, edit }: { project: Project; run?
     ]],
     ["Fuel used", "mL", fit(fuelSeries, yTicks(summary.fuel_l * 1000)), fuelSeries],
   ];
+  if (telemetry.some(sample => (sample.lateral_accel_mps2 ?? 0) > 0)) {
+    const lateral = [data("lateral", "Estimated lateral acceleration", 0, s => s.lateral_accel_mps2, true)];
+    charts.splice(1, 0,
+      ["Lateral acceleration", "m/s²", fit(lateral, [0, 2, 4]), lateral],
+      ["Estimated grip use", "%", [0, 25, 50, 75, 100], [
+        data("lateral-grip", "Lateral", 1, s => (s.lateral_grip_fraction ?? 0) * 100, true),
+        data("combined-grip", "Combined", 2, s => s.combined_grip_fraction === undefined ? undefined : s.combined_grip_fraction * 100, true),
+      ]],
+    );
+  }
   if (byTime && timeline?.length) charts.splice(1, 0, ["Signal colours", "", [0, timeline.length], []]);
   const track = route.track;
   const mapDistance = cursor === null ? null : byTime ? convert(rpmTrace.length ? rpmTrace : telemetry, cursor, false) : cursor;

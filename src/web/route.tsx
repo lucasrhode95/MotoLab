@@ -10,7 +10,7 @@ import type { Conditions, Draft, Field, Point, Route, RouteEvent, Settings } fro
 
 const speedFields = ["min_speed_mps", "reference_speed_mps", "max_speed_mps"] as const;
 const defaultValues: Conditions = {
-  elevation_m: 0, temperature_k: 293.15, headwind_mps: 0,
+  elevation_m: 0, temperature_k: 293.15, headwind_mps: 0, curvature_per_m: 0,
 };
 type Group = { title: string; unit: string; fields: readonly Field[]; names?: string[]; padding: number };
 const groups: Group[] = [
@@ -18,6 +18,7 @@ const groups: Group[] = [
   { title: "Altitude", unit: "m", fields: ["elevation_m"], padding: 10 },
   { title: "Temperature", unit: "°C", fields: ["temperature_k"], padding: 2 },
   { title: "Headwind", unit: "km/h", fields: ["headwind_mps"], padding: 5 },
+  { title: "Curvature", unit: "1/km", fields: ["curvature_per_m"], padding: 2 },
 ];
 const mappedSpeedGroup: Group = {
   ...groups[0], fields: ["reference_speed_mps"], names: ["Average (routing estimate)"],
@@ -25,6 +26,7 @@ const mappedSpeedGroup: Group = {
 const fieldBounds: Record<Field, [number, number]> = {
   min_speed_mps: [0, 300], reference_speed_mps: [0.00001, 300], max_speed_mps: [0.00001, 500],
   elevation_m: [-500, 5000], temperature_k: [233.15, 333.15], headwind_mps: [-60, 60],
+  curvature_per_m: [0, 1],
 };
 const measurementHelp: Record<Field, string> = {
   min_speed_mps: "Preferred lower speed. Staying below it adds a penalty that grows with the shortfall and time spent there.",
@@ -33,10 +35,11 @@ const measurementHelp: Record<Field, string> = {
   elevation_m: "Height above sea level. Changes in altitude determine the road slope. Altitude also affects estimated air pressure.",
   temperature_k: "Outside air temperature. It affects air density, aerodynamic drag, and the engine's available torque.",
   headwind_mps: "Wind along the route. Positive values blow against the motorcycle. Negative values are a tailwind.",
+  curvature_per_m: "Radius in metres. Smaller radii mean tighter turns. Enter 0 for a straight road. Curvature blends between adjacent points.",
 };
 const speedHelp = "The solid line is the cruising target. The dashed lines show the preferred band. Turn the switch off to keep the values and ignore them during simulation.";
-const ui = (field: Field, value: number) => field.endsWith("_mps") ? value * 3.6 : field === "temperature_k" ? value - 273.15 : value;
-const si = (field: Field, value: number) => field.endsWith("_mps") ? value / 3.6 : field === "temperature_k" ? value + 273.15 : value;
+const ui = (field: Field, value: number) => field.endsWith("_mps") ? value * 3.6 : field === "temperature_k" ? value - 273.15 : field === "curvature_per_m" ? value * 1000 : value;
+const si = (field: Field, value: number) => field.endsWith("_mps") ? value / 3.6 : field === "temperature_k" ? value + 273.15 : field === "curvature_per_m" ? value / 1000 : value;
 const rounded = (value: number) => Number(value.toFixed(6));
 
 function fieldSamples(route: Route, field: Field): [number, number][] {
@@ -537,7 +540,7 @@ export function RouteEditor({ draft, readonly, change }: {
           );
           const range = chartRange(series, group.padding);
           return <Chart key={group.title} title={group.title} unit={group.unit} series={series} range={range} length={route.length_m}
-            help={isSpeed ? hasMappedLimits
+            help={group.fields[0] === "curvature_per_m" ? "Curvature is estimated from the map at import. Click a point to set its radius in metres." : isSpeed ? hasMappedLimits
               ? "Dashed lines show the mapped speed limit and half of it. Gaps indicate unknown limits. The solid average is an editable OSRM routing estimate."
               : speedHelp : undefined} disabled={disabled}
             headingAction={isSpeed ? <button type="button" role="switch" aria-label="Use speed targets"
@@ -570,11 +573,19 @@ export function RouteEditor({ draft, readonly, change }: {
           disabled={selection.original === 0 || selection.original === route.length_m}
           change={distance => { if (distance !== null) select({ ...selection, distance }); }} />
         {adding && <small>Change the measurements you want to set at this distance.</small>}
-        <div className={adding ? "form-grid" : "point-measurements"}>{(selection.group ? [selection.group] : editableGroups).flatMap(group => group.fields.map((field, i) => <Numeric key={field}
+        <div className={adding ? "form-grid" : "point-measurements"}>{(selection.group ? [selection.group] : editableGroups).flatMap(group => group.fields.map((field, i) => {
+          if (field === "curvature_per_m") {
+            const curvature = selection.values[field] ?? valueAt(route, field, selection.distance);
+            return <Numeric key={field} label="Corner radius (m)" help={measurementHelp[field]}
+              value={curvature ? rounded(1 / curvature) : 0} min={0}
+              change={v => { if (v !== null) select({ ...selection, values: { ...selection.values, [field]: v === 0 ? 0 : 1 / Math.max(1, v) } }); }} />;
+          }
+          return <Numeric key={field}
           label={`${group.names?.[i] ?? group.title} (${group.unit})`} help={measurementHelp[field]}
           value={rounded(ui(field, selection.values[field] ?? valueAt(route, field, selection.distance)))}
           min={ui(field, fieldBounds[field][0])} max={ui(field, fieldBounds[field][1])}
-          change={v => { if (v !== null) select({ ...selection, values: { ...selection.values, [field]: si(field, v) } }); }} />))}</div>
+          change={v => { if (v !== null) select({ ...selection, values: { ...selection.values, [field]: si(field, v) } }); }} />;
+        }))}</div>
         {error && <p role="alert" className="error">{error}</p>}
         <div className="actions">
           {selection.original !== null && <button type="button" className="danger" onClick={() => {
