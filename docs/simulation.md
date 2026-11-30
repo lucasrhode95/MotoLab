@@ -171,6 +171,29 @@ transitions back into its own plan and telemetry, checks their continuity,
 resource use, and energy balance, and saves the solver's output as MotoLab
 JSON.
 
+### Progress reporting
+
+`solve` accepts an optional `progress(stage, done, total)` callable. Each stage
+fixes one total and reports non-decreasing work at most 200 times, and its last
+report has `done == total`. Exceptions from the callback propagate, so a worker
+can cancel a solve. With no callback the solve is unchanged.
+
+| Stage | Work counted | `done / total` |
+| --- | --- | --- |
+| `graph` | Route intervals while `RouteModel.build` adds edges | intervals built / all intervals |
+| `glides` | Glide spans precomputed by `all_glides` | spans done / spans |
+| `path` | The path search around `solve_path` | `0/1`, then `1/1` |
+| `pricing` | Time and fuel pricing passes | pass / a fixed upper bound, closed at the bound |
+| `policy` | Backward passes in `solve_signals` | stations done / station count |
+| `refine` | The GLOP refinement | `0/1`, then `1/1` |
+| `draws` | Sampled trips in `cycle_result` | draws done / `signal_draws` |
+
+`graph` starts only after the early size projection has passed, so a grid that
+is retried does not restart a stage the caller has already seen. The run worker
+throttles these reports into `status.json` (see
+[architecture](architecture.md#files-and-reproducibility)).
+
+
 If the unconstrained shortest path meets all trip budgets, it is globally
 optimal on this grid. Only two trip-wide limits are hard: the fuel budget and
 an internal safety bound on travel time, `min(8 h, 90 s + length / 2 m/s)`,

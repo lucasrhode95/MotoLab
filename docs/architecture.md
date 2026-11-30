@@ -375,6 +375,17 @@ stores raw Overpass data alongside OSRM and Open-Meteo responses. OpenStreetMap
 coverage is incomplete; an unavailable Overpass service leaves a usable route
 and returns a warning. The importer does not currently use Mapillary.
 
+The importer runs as a background job. `POST /api/routes/imports` accepts the
+same endpoints, departure, name and road condition, returns `202` with a job ID,
+and `GET /api/routes/imports/{id}` reports the job's status and five ordered
+steps: `route` (OSRM road path), `map` (traffic controls and speed limits),
+`elevation`, `weather` and `assemble`. Each step reports `pending`, `running`,
+`done`, `skipped` or `failed`, with an optional note such as the Overpass mirror
+retry, and optional done/total counts for batched work. A step that never starts
+is `skipped`; `weather` is skipped when no departure was given. The job keeps
+the built route and the raw provider responses under `imports/` and holds only
+the latest 20 jobs in memory.
+
 Route events are distance-indexed route JSON. Stop signs and closed traffic
 lights add an exact optimizer station, a required stop, a configurable wait,
 and a relaunch. An open traffic light has no physical effect. Give-way signs
@@ -627,7 +638,7 @@ following layout.
 | --- | --- |
 | `route.json` | Immutable copy of the accepted route, for round-trip import and download |
 | `request.json` | Project and run IDs, authored configuration, resolved vehicle and reference fuel snapshots, scenario inputs, objective, numerical settings, and model and schema versions |
-| `status.json` | Queued, running, completed, infeasible, failed, or interrupted, with any diagnostic message |
+| `status.json` | Queued, running, completed, infeasible, failed, or interrupted, with any diagnostic message. A running run also carries `progress` with the solver stage and its completed and total work; the terminal states clear it |
 | `result.json` | Self-contained completed or infeasible result with authored and effective routes, resolved request, versions, feasibility, arrival-target outcome and speed-penalty diagnostics, solver status, and available plan, fuel, time, and sampled series |
 
 Use local routes such as `/projects/:projectId` for the project and
@@ -647,6 +658,26 @@ constraints, objective settings, numerical settings, and any random seed
 needed for reproduction. Include provider data used at execution time so a
 request can be run again offline. Given equivalent inputs and model versions,
 results should agree within stated tolerances.
+
+## Local API
+
+The loopback API serves the React application and accepts requests from its own
+local origin only. A run's status file is the only thing the UI polls.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/projects`, `POST /api/projects` | List and create projects |
+| `GET /api/projects/{project}`, `DELETE /api/projects/{project}` | Read a project with its draft and runs, or delete it |
+| `PUT /api/projects/{project}/draft` | Replace the editable draft |
+| `POST /api/projects/{project}/runs` | Submit a run (`202`) |
+| `GET /api/projects/{project}/runs/{run}` | Status and request snapshot |
+| `GET /api/projects/{project}/runs/{run}/result`, `/route` | Saved result and route files |
+| `GET /api/projects/{project}/runs/{run}/signal-draw/{index}` | Expand one saved signal draw |
+| `POST /api/projects/{project}/runs/{run}/use-as-draft` | Copy a run's inputs into the draft |
+| `POST /api/routes/validate`, `/search`, `/preview` | Validate a route, search addresses, preview the road path |
+| `POST /api/routes/imports`, `GET /api/routes/imports/{id}` | Start a route import job and poll its steps |
+| `GET /api/vehicles`, `POST /api/vehicles`, `PUT /api/vehicles/{id}` | List and save vehicle profiles |
+| `GET /api/settings/defaults` | Default simulation settings |
 
 ## Calibration and validation
 
