@@ -272,13 +272,31 @@ normalized like time. High revs are penalized above 85% of the redline by
 default, with the excess measured as a share of the band from that point to
 the redline and averaged over the interval's start and end RPM. Lugging
 penalizes throttle above 25% of the range from closed to full load at low
-RPM. It applies at full weight at idle and fades linearly to zero at
-idle × (1 + margin), with a default margin of 15%. Both thresholds and the
-margin are rider settings. Powered intervals in gear 2 and above still
-require at least 1.15 × idle, so with the default margin the lugging penalty
-mainly affects first gear and launch slip. Continuous-speed refinement
-does not model either penalty; exact replay includes them, and a refined
-plan is kept only if its replayed cost is lower.
+RPM. It applies at full weight at idle and fades linearly to zero at a
+ceiling of idle + k × (peak-power RPM − idle). The fuel system sets k: 0.25
+for a carburetor and 0.125 for injection. The injection value follows the
+WLTP minimum drive speed for higher gears, and the carburetor value matches
+the rider's report of sluggish response below about 3,500 RPM. On the Haojue
+the ceiling is about 3,350 RPM. A rider setting can override k.
+
+Opening a closed throttle hesitates: a carburetor's vacuum-lifted slide and
+the fuel film on the intake walls both settle over engine cycles, and fewer
+cycles pass each second at low RPM. The delay is a fixed lag plus a number of
+power cycles (one every two revolutions), scaled by the throttle opening:
+0.1 s and 10 cycles for a carburetor, 0.05 s and 3 cycles for injection. A
+full opening at 2,000 RPM therefore takes about 0.7 s on a carburetor and
+0.14 s with injection. Torque is assumed to ramp in linearly, so half the
+delay is charged as travel time in every objective, and the engine burns
+20% (carburetor) or 5% (injection) extra fuel during it. The cost applies
+where the throttle is known to have been closed: after a shift, on
+re-engagement after a glide, and at launch. The solver state holds no
+throttle history, so gradual roll-ons within a gear are covered only by the
+lugging penalty. All these values are provisional and are to be calibrated
+with phone-recorded roll-on and snap-throttle runs.
+
+Continuous-speed refinement does not model these engine penalties; exact
+replay includes them, and a refined plan is kept only if its replayed cost
+is lower.
 
 Friction braking has a soft threshold of 25% of available force in Economy,
 30% in Balanced, and 50% in Performance. Each motion interval adds 20 times

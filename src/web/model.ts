@@ -47,7 +47,7 @@ export type Settings = {
   brake_threshold: number | null;
   corner_threshold: number | null;
   high_rpm_threshold: number;
-  lug_rpm_margin: number;
+  lug_ceiling_fraction: number | null;
   lug_load_threshold: number;
   wet_grip_multiplier: number;
   rain_lookback_hours: number;
@@ -89,13 +89,16 @@ export type Run = {
 export type ProjectDetail = { project: Project; draft: Draft; runs: Run[] };
 export type PowerUnit = "cv" | "kW" | "hp";
 export type TorqueUnit = "kgf_m" | "Nm";
-export type FuelSystem = {
+type Drivability = {
+  lug_ceiling_fraction: number; tip_in_cycles: number; tip_in_lag_s: number; tip_in_enrichment: number;
+};
+export type FuelSystem = Drivability & ({
   kind: "carburetor"; part_load_equivalence: number; idle_equivalence: number;
   full_load_equivalence: number; jetting_air_density_kg_m3: number;
 } | {
   kind: "injection"; part_load_equivalence: number; idle_equivalence: number;
   full_load_equivalence: number; fuel_cut_rpm: number | null;
-};
+});
 export type Vehicle = {
   schema_version: 2;
   name: string;

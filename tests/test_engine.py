@@ -382,6 +382,9 @@ def test_launch_converges_and_objective_selects_its_intensity(vehicle):
                     finish="rolling",
                     initial_fuel_l=4,
                     clutch_penalty_ml=0,
+                    # Isolate the objective's effect from the lugging zone,
+                    # which lifts the gentlest launch above its ceiling.
+                    lug_ceiling_fraction=0,
                 ),
             )
             assert result["feasible"]
@@ -1184,10 +1187,9 @@ def test_long_routes_coarsen_the_grid_and_refine(vehicle, monkeypatch):
 
 def test_engine_use_penalties(vehicle):
     route = Route.model_validate({"schema_version": 1, "length_m": 500})
-    settings = Settings(
-        high_rpm_threshold=0.8, lug_rpm_margin=1.0, lug_load_threshold=0.25
-    )
-    model = RouteModel(route, vehicle, settings, estimate_curve(vehicle.engine))
+    curve = estimate_curve(vehicle.engine)
+    settings = Settings(high_rpm_threshold=0.8, lug_load_threshold=0.25)
+    model = RouteModel(route, vehicle, settings, curve)
     engine = vehicle.engine
     assert engine.idle_rpm == 1800
     # No penalty below the threshold; rising penalty toward the redline.
@@ -1197,13 +1199,42 @@ def test_engine_use_penalties(vehicle):
     near = model.rev_cost(0.9 * engine.redline_rpm, 0.9 * engine.redline_rpm, 1.0)
     at = model.rev_cost(engine.redline_rpm, engine.redline_rpm, 1.0)
     assert 0 < near < at
-    # Lugging: full weight at idle, fading to zero at idle * (1 + margin).
+    # The carburetor's lugging zone ends a quarter of the way from idle to
+    # peak-power RPM, with full weight at idle fading to zero at the ceiling.
     idle = engine.idle_rpm
+    assert model.lug_ceiling == pytest.approx(idle + 0.25 * (8000 - idle))
+    middle = (idle + model.lug_ceiling) / 2
     assert model.lug_cost(idle, 0.2, 1.0) == 0
-    assert model.lug_cost(2 * idle, 1.0, 1.0) == 0
-    low, mid = model.lug_cost(idle, 1.0, 1.0), model.lug_cost(1.5 * idle, 1.0, 1.0)
+    assert model.lug_cost(model.lug_ceiling, 1.0, 1.0) == 0
+    low, mid = model.lug_cost(idle, 1.0, 1.0), model.lug_cost(middle, 1.0, 1.0)
     assert low == pytest.approx(4 * mid) and low > 0
-    off = RouteModel(
-        route, vehicle, Settings(lug_rpm_margin=0), estimate_curve(vehicle.engine)
-    )
+    off = RouteModel(route, vehicle, Settings(lug_ceiling_fraction=0), curve)
     assert off.lug_cost(idle, 1.0, 1.0) == 0
+    # Retired settings still load.
+    assert (
+        Settings.model_validate({"lug_rpm_margin": 0.15}).lug_ceiling_fraction is None
+    )
+
+
+def test_tip_in_hesitates_longer_at_low_rpm_and_for_carburetors(vehicle):
+    route = Route.model_validate({"schema_version": 1, "length_m": 500})
+    curve = estimate_curve(vehicle.engine)
+    model = RouteModel(route, vehicle, Settings(), curve)
+    low, low_fuel = model.tip_in(2000.0, 1.0, 1e-3, 10.0)
+    high, high_fuel = model.tip_in(6000.0, 1.0, 1e-3, 10.0)
+    assert low > high > 0 and low_fuel > high_fuel > 0
+    assert model.tip_in(2000.0, 0.0, 1e-3, 10.0)[0] == 0
+    # Full opening at 2000 RPM: 0.1 s + 10 cycles / (2000 / 120) = 0.7 s.
+    assert low_fuel == pytest.approx(0.2 * 1e-3 * 0.7)
+    injected = Vehicle.model_validate(
+        {
+            **vehicle.model_dump(),
+            "engine": {
+                **vehicle.engine.model_dump(),
+                "fuel_system": {"kind": "injection"},
+            },
+        }
+    )
+    efi = RouteModel(route, injected, Settings(), estimate_curve(injected.engine))
+    assert efi.tip_in(2000.0, 1.0, 1e-3, 10.0)[0] < low
+    assert efi.lug_ceiling < model.lug_ceiling

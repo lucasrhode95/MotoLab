@@ -32,7 +32,7 @@ from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
 MODEL_VERSION = "spatial-physics-v7"
-OPTIMIZER_VERSION = "spatial-path-v12"
+OPTIMIZER_VERSION = "spatial-path-v13"
 SHIFT_COST_S = 0.25
 BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}
 BRAKE_PENALTY_WEIGHT = 20.0
@@ -41,6 +41,8 @@ CORNER_GRIP_LIMIT = 0.80
 CORNER_PENALTY_WEIGHT = 20.0
 REV_PENALTY_WEIGHT = 20.0
 LUG_PENALTY_WEIGHT = 20.0
+# Hesitation seconds are charged like travel seconds in every objective.
+TIP_IN_WEIGHT = 1.0
 STOP_SPEED = 0.35
 MAX_TRANSITIONS = 8_000_000
 MAX_SPEED_STEP = 2.0  # m/s. Coarsest grid tried automatically for long routes.
@@ -298,6 +300,12 @@ class RouteModel:
             self.brake_threshold = settings.brake_threshold
         if settings.corner_threshold is not None:
             self.corner_threshold = settings.corner_threshold
+        system = vehicle.engine.fuel_system
+        rated_rpm = max(curve.points, key=lambda p: p.torque_nm * p.rpm).rpm
+        fraction = settings.lug_ceiling_fraction
+        if fraction is None:
+            fraction = system.lug_ceiling_fraction
+        self.lug_ceiling = idle + fraction * max(0.0, rated_rpm - idle)
         self.clutch_penalty = (
             settings.clutch_penalty_ml / 1000 * vehicle.fuel.density_kg_l
         )
@@ -606,16 +614,32 @@ class RouteModel:
     def lug_cost(self, rpm, load, duration):
         """Penalty for wide throttle at low RPM, fading out above idle."""
         idle = self.vehicle.engine.idle_rpm
-        margin = self.settings.lug_rpm_margin
-        if margin <= 0:
+        ceiling = self.lug_ceiling
+        if ceiling <= idle:
             return np.zeros(np.broadcast(rpm, load, duration).shape)
-        ceiling = idle * (1 + margin)
         closeness = np.clip((ceiling - rpm) / (ceiling - idle), 0.0, 1.0)
         threshold = self.settings.lug_load_threshold
         excess = np.maximum(0.0, load - threshold) / max(1 - threshold, 1e-9)
         return (
             LUG_PENALTY_WEIGHT * (closeness * excess) ** 2 * duration / self.time_scale
         )
+
+    def tip_in(self, rpm, load, flow, engaged):
+        """Hesitation cost and extra fuel of opening a closed throttle.
+
+        The delay is a fixed lag plus a number of power cycles (one per two
+        revolutions), scaled by the throttle opening. Torque is taken to ramp
+        linearly over the delay, so half of it is lost as travel time.
+        """
+        system = self.vehicle.engine.fuel_system
+        cycles_per_s = np.maximum(rpm, 1.0) / 120
+        delay = (system.tip_in_lag_s + system.tip_in_cycles / cycles_per_s) * load
+        extra = system.tip_in_enrichment * flow * np.minimum(delay, engaged)
+        cost = (
+            TIP_IN_WEIGHT * 0.5 * delay / self.time_scale
+            + self.fuel_weight * extra / self.fuel_scale
+        )
+        return cost, extra
 
     def corner_load(self, v0, v1, curvature, grip):
         lateral_acceleration = np.maximum(v0, v1) ** 2 * curvature
@@ -1182,6 +1206,10 @@ class RouteModel:
                 locked_rpm[rows, cols], locked_demand[rows, cols], density
             )
             elapsed, fuel = travel.copy(), flow * slip + locked_flow * (travel - slip)
+            # The throttle opens once, as the launch leaves rest.
+            opening = np.where(starting | (start <= STOP_SPEED + 1e-9), load, 0.0)
+            tip_cost, extra = self.tip_in(rpm, opening, flow, travel)
+            fuel += extra
             tracking = self.tracking_cost(start, end, travel, band)
             if starting:
                 rev_time, rev_fuel = self.spin_up(rpm, density)
@@ -1193,6 +1221,7 @@ class RouteModel:
                 + self.fuel_weight * fuel / self.fuel_scale
                 + self.rev_cost(rpm, np.maximum(rpm, end * factor), travel)
                 + self.lug_cost(rpm, load, slip)
+                + tip_cost
             )
             heads = np.where(
                 end < lock, self.launch_node(option, cols), self.node(1, cols)
@@ -1396,6 +1425,16 @@ class RouteModel:
                 fuel = flow * engaged[rows, cols] + idle_flow * np.minimum(
                     duration_rc, delay_rc
                 )
+                tip_cost = 0.0
+                if prior != gear:
+                    # The throttle was closed for the shift or the glide.
+                    tip_cost, extra = self.tip_in(
+                        np.maximum(v0[rows, cols] * factor, engine.idle_rpm),
+                        load,
+                        flow,
+                        engaged[rows, cols],
+                    )
+                    fuel = fuel + extra
                 costs = (
                     base_cost[rows, cols]
                     + self.fuel_weight * fuel / self.fuel_scale
@@ -1404,6 +1443,7 @@ class RouteModel:
                         v0[rows, cols] * factor, v1[rows, cols] * factor, duration_rc
                     )
                     + self.lug_cost(rpm_rc, load, engaged[rows, cols])
+                    + tip_cost
                 )
                 if shifting:
                     costs = costs + SHIFT_COST_S / self.time_scale

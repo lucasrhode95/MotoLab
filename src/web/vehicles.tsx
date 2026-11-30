@@ -47,9 +47,11 @@ const parameterHelp = {
   brake_limit_mps2: "Maximum deceleration available from the service brakes. Tire grip can lower the amount the model can apply.",
 };
 const carburetor: FuelSystem = { kind: "carburetor", part_load_equivalence: 1.08, idle_equivalence: 1.15,
-  full_load_equivalence: 1.15, jetting_air_density_kg_m3: 1.225 };
+  full_load_equivalence: 1.15, jetting_air_density_kg_m3: 1.225,
+  lug_ceiling_fraction: 0.25, tip_in_cycles: 10, tip_in_lag_s: 0.1, tip_in_enrichment: 0.2 };
 const injection: FuelSystem = { kind: "injection", part_load_equivalence: 1, idle_equivalence: 1,
-  full_load_equivalence: 1.1, fuel_cut_rpm: 2000 };
+  full_load_equivalence: 1.1, fuel_cut_rpm: 2000,
+  lug_ceiling_fraction: 0.125, tip_in_cycles: 3, tip_in_lag_s: 0.05, tip_in_enrichment: 0.05 };
 const blank: Vehicle = {
   schema_version: 2, name: "", description: "",
   engine: { displacement_cc: 150, idle_rpm: 1800, redline_rpm: 9500, peak_power: null, peak_torque: null, samples: [],
@@ -205,6 +207,16 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
                   change={value => { if (value !== null) patch("engine", { fuel_system: { ...vehicle.engine.fuel_system, jetting_air_density_kg_m3: value } as FuelSystem }); }} />
               : <Numeric label="Fuel cut-off above (RPM)" help={parameterHelp.fuel_cut_rpm} value={vehicle.engine.fuel_system.fuel_cut_rpm} min={0} max={24000} dismiss disabled={readOnly}
                   change={value => patch("engine", { fuel_system: { ...vehicle.engine.fuel_system, fuel_cut_rpm: value } as FuelSystem })} />}
+          </div>
+          <h3>Drivability (provisional)</h3>
+          <div className="form-grid">
+            {([
+              ["lug_ceiling_fraction", "Lugging zone top (% of idle-to-rated span)", 0, 100, 100, "Wide throttle below idle plus this share of the span from idle to peak-power RPM adds a lugging penalty. Typical defaults are 25% for a carburetor and 12.5% for fuel injection."],
+              ["tip_in_cycles", "Throttle-opening delay (power cycles)", 0, 100, 1, "Power cycles of hesitation when a closed throttle opens fully, from slide lift and the fuel film. Fewer cycles pass each second at low RPM, so the delay is longer there."],
+              ["tip_in_lag_s", "Throttle-opening fixed lag (s)", 0, 2, 1, "Fixed hesitation added to the cycle-based delay for a full opening."],
+              ["tip_in_enrichment", "Throttle-opening extra fuel (%)", 0, 100, 100, "Extra fuel burned during the hesitation, as a share of the engine's fuel flow."],
+            ] as const).map(([key, label, min, max, scale, help]) => <Numeric key={key} label={label} help={help} value={vehicle.engine.fuel_system[key] * scale} min={min} max={max} disabled={readOnly}
+              change={value => { if (value !== null) patch("engine", { fuel_system: { ...vehicle.engine.fuel_system, [key]: value / scale } }); }} />)}
           </div>
           {vehicle.engine.samples.length > 0 && <small>{vehicle.engine.samples.length} crankshaft samples included from the profile YAML.</small>}
         </>}

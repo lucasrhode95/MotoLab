@@ -71,6 +71,14 @@ class Carburetor(Input):
     idle_equivalence: Annotated[float, Field(ge=0.8, le=1.6)] = 1.15
     full_load_equivalence: Annotated[float, Field(ge=0.8, le=1.6)] = 1.15
     jetting_air_density_kg_m3: Annotated[float, Field(ge=0.6, le=1.5)] = 1.225
+    # Provisional drivability terms, to be calibrated with roll-on tests.
+    # Wide throttle is penalized below idle + lug_ceiling_fraction * (rated - idle).
+    lug_ceiling_fraction: Fraction = 0.25
+    # A throttle opening hesitates for tip_in_lag_s plus tip_in_cycles power
+    # cycles, scaled by the opening, and burns tip_in_enrichment extra fuel then.
+    tip_in_cycles: Annotated[float, Field(ge=0, le=100)] = 10
+    tip_in_lag_s: Annotated[float, Field(ge=0, le=2)] = 0.1
+    tip_in_enrichment: Annotated[float, Field(ge=0, le=1)] = 0.2
 
 
 class FuelInjection(Input):
@@ -81,6 +89,14 @@ class FuelInjection(Input):
     idle_equivalence: Annotated[float, Field(ge=0.8, le=1.6)] = 1.0
     full_load_equivalence: Annotated[float, Field(ge=0.8, le=1.6)] = 1.10
     fuel_cut_rpm: Annotated[float, Field(ge=0, le=24000)] | None = 2000
+    # Provisional drivability terms, to be calibrated with roll-on tests.
+    # Wide throttle is penalized below idle + lug_ceiling_fraction * (rated - idle).
+    lug_ceiling_fraction: Fraction = 0.125
+    # A throttle opening hesitates for tip_in_lag_s plus tip_in_cycles power
+    # cycles, scaled by the opening, and burns tip_in_enrichment extra fuel then.
+    tip_in_cycles: Annotated[float, Field(ge=0, le=100)] = 3
+    tip_in_lag_s: Annotated[float, Field(ge=0, le=2)] = 0.05
+    tip_in_enrichment: Annotated[float, Field(ge=0, le=1)] = 0.05
 
 
 class StartStop(Input):
@@ -581,10 +597,11 @@ class Settings(Input):
     brake_threshold: Fraction | None = None
     corner_threshold: Fraction | None = None
     # Engine-use comfort penalties. High revs are penalized above this share
-    # of the redline; wide throttle is penalized below idle * (1 + margin),
+    # of the redline; wide throttle is penalized below the lugging ceiling,
     # fading to zero at that ceiling, once load exceeds the load threshold.
     high_rpm_threshold: Fraction = 0.85
-    lug_rpm_margin: Annotated[float, Field(ge=0, le=5)] = 0.15
+    # Blank uses the fuel system's lugging ceiling.
+    lug_ceiling_fraction: Fraction | None = None
     lug_load_threshold: Fraction = 0.25
     wet_grip_multiplier: Annotated[float, Field(ge=0.2, le=1)] = 0.8
     rain_lookback_hours: Annotated[float, Field(ge=0, le=6)] = 1
@@ -610,6 +627,13 @@ class Settings(Input):
     traffic_light_probability_closed: Fraction = 0.56
     traffic_light_wait_s: Annotated[float, Field(ge=0, le=600)] = 25
     stop_sign_wait_s: Annotated[float, Field(ge=0, le=600)] = 3
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_retired(cls, data):
+        if isinstance(data, dict) and "lug_rpm_margin" in data:
+            data = {k: v for k, v in data.items() if k != "lug_rpm_margin"}
+        return data
 
     @model_validator(mode="after")
     def ordered_steps(self):

@@ -6,7 +6,7 @@ import type { Objective, Settings } from "./model";
 
 export const simulationGroups = {
   Trip: ["objective", "fuel_weight", "start_speed_mps", "finish", "max_time_s", "payload_kg", "initial_fuel_l"],
-  Rider: ["launch_release_time_s", "launch_max_accel_mps2", "clutch_penalty_ml", "brake_threshold", "corner_threshold", "high_rpm_threshold", "lug_rpm_margin", "lug_load_threshold", "below_weight", "above_weight", "reference_weight", "reference_deadband"],
+  Rider: ["launch_release_time_s", "launch_max_accel_mps2", "clutch_penalty_ml", "brake_threshold", "corner_threshold", "high_rpm_threshold", "lug_ceiling_fraction", "lug_load_threshold", "below_weight", "above_weight", "reference_weight", "reference_deadband"],
   "Road & weather": ["wet_grip_multiplier", "rain_lookback_hours"],
   "Traffic signals": ["event_visibility_m", "stop_deceleration_mps2", "traffic_light_closed_s", "traffic_light_open_s", "traffic_light_probability_closed", "traffic_light_wait_s", "stop_sign_wait_s"],
   Solver: ["step_min_m", "step_max_m", "interval_budget", "speed_step_mps", "continuous_speeds", "signal_bucket_s", "signal_state_limit", "signal_draws"],
@@ -79,7 +79,7 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
           {numeric("brake_threshold", "Braking penalty starts at (%)", 0, 100, { optional: true, scale: 100, help: "Share of available brake force. Blank uses 25% Economy, 30% Balanced, or 50% Performance." })}
           {numeric("corner_threshold", "Cornering penalty starts at (%)", 0, 100, { optional: true, scale: 100, help: "Share of lateral grip. Blank uses 25% Economy, 30% Balanced, or 45% Performance." })}
           {numeric("high_rpm_threshold", "High-RPM penalty starts at (% of redline)", 0, 100, { scale: 100, help: "Revving above this share of the redline adds a penalty that grows toward the redline." })}
-          {numeric("lug_rpm_margin", "Lugging zone above idle (%)", 0, 500, { scale: 100, help: "Wide throttle is penalized from idle up to this much above idle, fading out toward the top of the zone." })}
+          {numeric("lug_ceiling_fraction", "Lugging zone top (% of idle-to-rated span)", 0, 100, { optional: true, scale: 100, help: "Wide throttle is penalized from idle up to idle plus this share of the span to peak-power RPM, fading out toward the top. Blank uses the vehicle's fuel-system value." })}
           {numeric("lug_load_threshold", "Lugging penalty above throttle (%)", 0, 100, { scale: 100, help: "Throttle opening, as a share between closed and full load, above which the lugging penalty applies." })}
         </div>
         <h3>Speed penalties</h3>
