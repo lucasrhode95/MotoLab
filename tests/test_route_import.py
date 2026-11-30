@@ -196,6 +196,96 @@ def test_signalized_crossing_uses_short_cycle_estimate():
     ]
 
 
+def test_mapped_limits_keep_boundaries_and_travel_direction():
+    from motolab.route_import import mapped_speed_limits, speed_bands
+
+    annotation = {"nodes": [1, 2, 3, 4, 5], "distance": [120.25, 90, 40, 31]}
+    overpass = {
+        "elements": [
+            {
+                "type": "way",
+                "id": 1,
+                "nodes": [1, 2],
+                "tags": {
+                    "highway": "primary",
+                    "maxspeed:forward": "60",
+                    "maxspeed:backward": "40",
+                },
+            },
+            {
+                "type": "way",
+                "id": 2,
+                "nodes": [3, 2],
+                "tags": {
+                    "highway": "primary",
+                    "oneway": "-1",
+                    "maxspeed:backward": "30 mph",
+                },
+            },
+            {
+                "type": "way",
+                "id": 3,
+                "nodes": [3, 4],
+                "tags": {"highway": "residential"},
+            },
+            {
+                "type": "way",
+                "id": 4,
+                "nodes": [4, 5],
+                "tags": {
+                    "highway": "secondary",
+                    "maxspeed": "50",
+                    "maxspeed:conditional": "30 @ (Mo-Fr)",
+                },
+            },
+            {
+                "type": "way",
+                "id": 5,
+                "nodes": [2, 4],
+                "tags": {
+                    "highway": "secondary",
+                    "maxspeed": "75",
+                },
+            },
+        ]
+    }
+    limits = mapped_speed_limits(annotation, overpass)
+    assert limits == [
+        {"distance_m": 0, "max_speed_mps": 60 / 3.6, "reverse_max_speed_mps": 40 / 3.6},
+        {
+            "distance_m": 120.25,
+            "max_speed_mps": 30 * 0.44704,
+            "reverse_max_speed_mps": None,
+        },
+        {"distance_m": 210.25, "max_speed_mps": None, "reverse_max_speed_mps": None},
+    ]
+    pace = speed_bands(np.array([0.0, 100.0, 300.0]), np.array([10.13, 11.28]))
+    assert pace[0][1] == pytest.approx((10.13 + 2 * 11.28) / 3)
+
+
+def test_imported_pace_outside_band_does_not_move_limit():
+    from motolab.domain import Route
+    from motolab.storage import route_data
+
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 1000,
+            "defaults": {"reference_speed_mps": 20.37},
+            "speed_limits": [
+                {"distance_m": 0, "max_speed_mps": 16},
+                {"distance_m": 125.13},
+            ],
+        }
+    )
+    lookup = RouteLookup(Route.model_validate(route_data(route)))
+    assert lookup.authored_band_at(120) == (8, 20.37, 16)
+    assert lookup.band_at(120) == (8, 16, 16)
+    assert lookup.authored_band_at(125.13) == (None, 20.37, None)
+    assert lookup.band_at(125.13) == (0, 20.37, float("inf"))
+    assert 125.13 in lookup.speed_knots
+
+
 def test_overpass_failure_keeps_route_and_reports_warning():
     fetch = fake_provider()
 
@@ -217,6 +307,7 @@ def test_overpass_failure_keeps_route_and_reports_warning():
     )
     assert route.length_m > 0 and len(route.track) > 1
     assert route.events == []
+    assert route.speed_limits[0].max_speed_mps is None
     assert raw["event_import_warning"] == "Overpass timed out"
 
 
@@ -230,7 +321,7 @@ def test_overpass_retries_node_query_with_longer_timeout(monkeypatch):
         assert "node(id:42,43)" in query
         attempts.append((timeout, query))
         if len(attempts) == 1:
-            raise TimeoutError("first attempt")
+            raise ConnectionResetError("first attempt")
         return BytesIO(b'{"elements":[]}')
 
     monkeypatch.setattr(route_import, "urlopen", open_request)

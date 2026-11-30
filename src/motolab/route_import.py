@@ -5,6 +5,7 @@ where the data came from:
 
 - OSRM (OpenStreetMap routing) gives the road path and a typical speed for
   every road segment.
+- Overpass gives traffic controls and mapped speed limits on the route.
 - Open-Meteo gives terrain elevation (Copernicus DEM) and the weather
   forecast: temperature, surface pressure and wind.
 
@@ -17,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from math import atan2, cos, degrees, radians, sin
+from re import fullmatch
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -204,8 +206,8 @@ def speed_bands(distances, speeds):
     """Piecewise-constant (start distance, average speed) from segment speeds.
 
     The OpenStreetMap routing speed stands in for the average traffic speed.
-    It is averaged over stretches of ``SPEED_SPACING_M``, rounded to 5 km/h,
-    and merged where neighbours agree.
+    It is averaged over stretches of ``SPEED_SPACING_M`` and merged where
+    neighbours agree. This estimate is independent of the mapped speed limit.
     """
     bands, start = [], 0.0
     total = distances[-1]
@@ -215,11 +217,13 @@ def speed_bands(distances, speeds):
             end = total
         inside = (distances[:-1] < end) & (distances[1:] > start)
         lengths = np.minimum(distances[1:], end) - np.maximum(distances[:-1], start)
-        weights = np.where(inside, np.maximum(lengths, 0), 0)
-        mean = float(np.average(speeds, weights=weights)) if weights.sum() else 0.0
-        rounded = max(10.0, round(mean * 3.6 / 5) * 5) / 3.6
-        if not bands or abs(bands[-1][1] - rounded) > 1e-9:
-            bands.append((start, rounded))
+        weights = np.where(inside & np.isfinite(speeds) & (speeds > 0), lengths, 0)
+        if weights.sum():
+            mean = float(
+                np.dot(np.where(weights > 0, speeds, 0), weights) / weights.sum()
+            )
+            if not bands or abs(bands[-1][1] - mean) > 1e-9:
+                bands.append((start if bands else 0.0, mean))
         start = end
     return bands
 
@@ -242,13 +246,15 @@ def osrm_route(start, end, fetch):
 
 
 def fetch_overpass(node_ids):
-    """Fetch route nodes and their parent ways in a single Overpass query."""
+    """Fetch control nodes and the road ways touching the selected route."""
     ids = ",".join(map(str, node_ids))
     for timeout in (25, 55):
         query = (
             f"[out:json][timeout:{timeout}];"
-            f'node(id:{ids})[~"^(highway|crossing|stop)$"~"^(traffic_signals|stop|give_way|all)$"]'
-            "->.controls;.controls out tags;way(bn.controls);out body;"
+            f"node(id:{ids})->.route_nodes;"
+            'node.route_nodes[~"^(highway|crossing|stop)$"~"^(traffic_signals|stop|give_way|all)$"]'
+            "->.controls;.controls out tags;"
+            "(way(bn.route_nodes)[highway];way(bn.controls););out body;"
         )
         request = Request(
             OVERPASS_URL,
@@ -265,7 +271,7 @@ def fetch_overpass(node_ids):
                 if result.get("remark"):
                     raise TimeoutError(result["remark"])
                 return result
-        except (HTTPError, URLError, TimeoutError, ValueError) as error:
+        except (OSError, ValueError) as error:
             if timeout == 55 or (
                 isinstance(error, HTTPError) and error.code not in (429, 502, 503, 504)
             ):
@@ -398,6 +404,75 @@ def route_events(annotation, overpass):
     return merged
 
 
+def way_limit(tags, direction):
+    """Read a numeric limit applicable to the travel direction and vehicle."""
+    keys = (
+        f"maxspeed:motorcycle:{direction}",
+        "maxspeed:motorcycle",
+        f"maxspeed:{direction}",
+        "maxspeed",
+    )
+    if any(f"{key}:conditional" in tags for key in keys):
+        return None
+    for key in keys:
+        if key not in tags:
+            continue
+        match = fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(km/h|kph|mph)?\s*", tags[key].lower())
+        if not match:
+            return None
+        value = float(match[1]) * (0.44704 if match[2] == "mph" else 1 / 3.6)
+        return value if 0 < value <= 500 else None
+    return None
+
+
+def mapped_speed_limits(annotation, overpass):
+    """Match consecutive OSRM nodes to oriented edges of OSM ways."""
+    nodes, lengths = annotation.get("nodes") or [], annotation["distance"]
+    if len(nodes) != len(lengths) + 1:
+        return [{"distance_m": 0.0}]
+    pairs = list(zip(nodes, nodes[1:]))
+    needed = set(pairs) | {(right, left) for left, right in pairs}
+    limits = {}
+    for way in overpass.get("elements", ()):
+        tags = way.get("tags", {})
+        if way["type"] != "way" or "highway" not in tags:
+            continue
+        line = way.get("nodes", ())
+        one_way = tags.get(
+            "oneway", "yes" if tags.get("junction") == "roundabout" else "no"
+        )
+        directions = []
+        if one_way != "-1":
+            directions.append((False, way_limit(tags, "forward")))
+        if one_way not in ("yes", "1", "true"):
+            directions.append((True, way_limit(tags, "backward")))
+        for a, b in zip(line, line[1:]):
+            for reverse, value in directions:
+                pair = (b, a) if reverse else (a, b)
+                if pair in needed:
+                    limits.setdefault(pair, set()).add(value)
+
+    def resolved(pair):
+        values = limits.get(pair)
+        return next(iter(values)) if values and len(values) == 1 else None
+
+    result, distance = [], 0.0
+    for (a, b), length in zip(pairs, lengths, strict=True):
+        if length <= 0:
+            continue
+        values = {
+            "max_speed_mps": resolved((a, b)),
+            "reverse_max_speed_mps": resolved((b, a)),
+        }
+        if not result or any(result[-1][key] != value for key, value in values.items()):
+            result.append({"distance_m": distance, **values})
+        distance += length
+    # The accepted route length is stored to centimetre precision.
+    return [point for point in result if point["distance_m"] < round(distance, 2)] or [
+        {"distance_m": 0.0}
+    ]
+
+
 @lru_cache(maxsize=12)
 def requested_path(start, end):
     return osrm_route(start, end, fetch_json)
@@ -462,6 +537,7 @@ def import_route(
     segment_speeds = np.asarray(annotation["speed"], dtype=float)
     segment_times = np.r_[0.0, np.cumsum(annotation["duration"])]
     events = []
+    speed_limits = [{"distance_m": 0.0}]
     node_ids = annotation.get("nodes") or []
     if node_ids and len(node_ids) == len(annotation["distance"]) + 1:
         try:
@@ -480,11 +556,12 @@ def import_route(
             }
             raw["overpass"] = overpass
             events = route_events(annotation, overpass)
+            speed_limits = mapped_speed_limits(annotation, overpass)
         except (ImportFailed, KeyError, TypeError, ValueError) as error:
             raw["event_import_warning"] = str(error)
     else:
         raw["event_import_warning"] = (
-            "OSRM did not provide node IDs, so route events were not imported."
+            "OSRM did not provide enough node IDs to import route events or speed limits."
         )
 
     track = route_track(path, round(float(segment_ends[-1]), 2))
@@ -518,12 +595,7 @@ def import_route(
 
     bands = speed_bands(segment_ends, segment_speeds)
     for begin, average in bands:
-        key = float(distances[np.argmin(abs(distances - begin))])
-        fields[key].update(
-            min_speed_mps=round(0.5 * average, 4),
-            reference_speed_mps=round(average, 4),
-            max_speed_mps=round(1.25 * average, 4),
-        )
+        fields.setdefault(begin, {})["reference_speed_mps"] = average
 
     if departure is not None:
         weather_points = np.unique(np.r_[np.arange(0, total, WEATHER_SPACING_M), total])
@@ -574,9 +646,12 @@ def import_route(
                 ),
             )
 
+    rounded_fields = {}
+    for distance, values in sorted(fields.items()):
+        rounded_fields.setdefault(round(distance, 2), {}).update(values)
     points = [
-        {"distance_m": round(distance, 2), **values}
-        for distance, values in sorted(fields.items())
+        {"distance_m": distance, **values}
+        for distance, values in rounded_fields.items()
         if values
     ]
     first, last = points[0], points[-1]
@@ -591,6 +666,7 @@ def import_route(
             "defaults": {},
             "points": points,
             "events": events,
+            "speed_limits": speed_limits,
         }
     )
     raw["request"] = {

@@ -277,6 +277,12 @@ class RouteEvent(Input):
     source: str = Field(default="", max_length=100)
 
 
+class MappedSpeedLimit(Input):
+    distance_m: Annotated[float, Field(ge=0)]
+    max_speed_mps: Annotated[float, Field(gt=0, le=500)] | None = None
+    reverse_max_speed_mps: Annotated[float, Field(gt=0, le=500)] | None = None
+
+
 class Route(Input):
     schema_version: Literal[1]
     name: Name | None = None
@@ -290,9 +296,19 @@ class Route(Input):
         default_factory=list, max_length=20000
     )  # (distance_m, latitude_deg, longitude_deg)
     events: list[RouteEvent] = Field(default_factory=list, max_length=20000)
+    speed_limits: list[MappedSpeedLimit] = Field(default_factory=list, max_length=20000)
 
     @model_validator(mode="after")
     def check_path(self):
+        limits = [entry.distance_m for entry in self.speed_limits]
+        if limits and (
+            limits[0] != 0
+            or limits[-1] >= self.length_m
+            or any(left >= right for left, right in zip(limits, limits[1:]))
+        ):
+            raise ValueError(
+                "Mapped speed limits must start at zero and increase within the route"
+            )
         distances = [p.distance_m for p in self.points]
         if any(a >= b for a, b in zip(distances, distances[1:])) or (
             distances and distances[-1] > self.length_m
@@ -363,6 +379,11 @@ class RouteLookup:
         self.length = route.length_m
         self.series = {}
         self.knots = []
+        self.mapped_limits = (
+            Series({item.distance_m: item.max_speed_mps for item in route.speed_limits})
+            if route.speed_limits
+            else None
+        )
         defaults = {"elevation_m": 0.0, "temperature_k": 293.15, "headwind_mps": 0.0}
         authored = route.defaults.model_dump(exclude_none=True)
         values = {field: {} for field in ENV_FIELDS + SPEED_FIELDS}
@@ -399,12 +420,12 @@ class RouteLookup:
                     f"Elevation change must be smaller than road distance at {x0:g} m"
                 )
         speed_fields = [field for field in SPEED_FIELDS if field in self.series]
-        if speed_fields and len(speed_fields) != 3:
+        if self.mapped_limits is None and speed_fields and len(speed_fields) != 3:
             raise ValueError(
                 "The optional speed profile needs minimum, average, and maximum"
             )
-        self.has_speed = bool(speed_fields)
-        if self.has_speed:
+        self.has_speed = "reference_speed_mps" in speed_fields
+        if self.has_speed and self.mapped_limits is None:
             for distance in sorted(
                 {x for field in SPEED_FIELDS for x in self.series[field].x}
             ):
@@ -415,8 +436,11 @@ class RouteLookup:
                     )
         self.events = route.events
         self.speed_knots = {x for field in speed_fields for x in self.series[field].x}
+        if self.mapped_limits is not None:
+            self.speed_knots.update(self.mapped_limits.x)
         self.knots = sorted(
             {x for series in self.series.values() for x in series.x if x > 0}
+            | {x for x in self.speed_knots if x > 0}
             | {
                 event.distance_m
                 for event in self.events
@@ -431,6 +455,14 @@ class RouteLookup:
         )
 
     def authored_band_at(self, distance: float):
+        if self.mapped_limits is not None:
+            maximum = self.mapped_limits.at(distance, linear=False)[0]
+            reference = self.series.get("reference_speed_mps")
+            return (
+                None if maximum is None else maximum / 2,
+                reference.at(distance, linear=False)[0] if reference else None,
+                maximum,
+            )
         return tuple(
             self.series[field].at(distance, linear=False)[0] for field in SPEED_FIELDS
         )
@@ -438,13 +470,17 @@ class RouteLookup:
     def band_at(self, distance: float):
         """Effective (min, average, max) speeds at a distance.
 
-        Traffic sets the pace: an average outside the authored limits, such as
-        a jam below the minimum or flow above the limit, stretches the band to
-        include it, so riding with traffic carries no band penalty.
+        Manually authored bands stretch to include the traffic pace. Mapped
+        limits stay fixed, and the tracking target uses the nearest bound if
+        the recorded pace falls outside them.
         """
         if not self.has_speed:
             return None
         minimum, average, maximum = self.authored_band_at(distance)
+        if self.mapped_limits is not None:
+            if maximum is None:
+                return 0.0, average, float("inf")
+            return minimum, max(minimum, min(average, maximum)), maximum
         return min(minimum, average), average, max(maximum, average)
 
     def at(self, distance_m: float) -> LocalRoad:

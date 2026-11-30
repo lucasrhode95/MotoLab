@@ -32,7 +32,7 @@ from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
 MODEL_VERSION = "spatial-physics-v5"
-OPTIMIZER_VERSION = "spatial-path-v6"
+OPTIMIZER_VERSION = "spatial-path-v7"
 SHIFT_COST_S = 0.25
 STOP_SPEED = 0.35
 MAX_TRANSITIONS = 8_000_000
@@ -483,8 +483,8 @@ class RouteModel:
                 )
             )
             band = (
-                self.route.authored_band_at(event.distance_m)
-                if self.route.has_speed
+                self.route.authored_band_at(np.nextafter(event.distance_m, 0.0))
+                if self.route.has_speed or self.route.mapped_limits is not None
                 else None
             )
             timed.append(
@@ -541,6 +541,10 @@ class RouteModel:
         if not band:
             return np.zeros(np.broadcast(v0, v1).shape)
         lower, target, upper = band
+        # An unknown mapped limit contributes no upper penalty. Substitute
+        # the edge's highest speed to keep the penalty arithmetic finite.
+        if not np.all(np.isfinite(upper)):
+            upper = np.where(np.isfinite(upper), upper, np.maximum(v0, v1))
         below, below_sq = positive_moments(lower - v0, lower - v1)
         above, above_sq = positive_moments(v0 - upper, v1 - upper)
         start, end = v0 - target, v1 - target
@@ -1523,7 +1527,11 @@ class RouteModel:
         else:
             cause = "No reachable speed and gear can complete this interval under the vehicle and grid limits."
         band = (
-            "/".join(f"{speed * 3.6:g}" for speed in road.band) + " km/h"
+            "/".join(
+                f"{speed * 3.6:g}" if np.isfinite(speed) else "unknown"
+                for speed in road.band
+            )
+            + " km/h"
             if road.band and self.targets
             else "disabled"
         )
