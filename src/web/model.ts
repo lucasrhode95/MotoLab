@@ -31,6 +31,7 @@ export type Route = {
   events: RouteEvent[];
   source?: string;
   track?: Track;
+  min_speed_fraction: number;
   speed_limits?: MappedSpeedLimit[];
 };
 export type Settings = {
@@ -66,7 +67,6 @@ export type Settings = {
   payload_kg: number;
   initial_fuel_l: number | null;
   use_speed_targets: boolean;
-  min_speed_fraction: number;
   fuel_weight: number;
   below_weight: number;
   above_weight: number;
@@ -207,8 +207,6 @@ export type Result = {
   signal_spread?: { draws: number; mean: SignalStatistics; p10: SignalStatistics; p90: SignalStatistics };
 };
 export const objectiveLabel: Record<Objective, string> = { economy: "Economy", performance: "Performance", balanced: "Balanced" };
-// Runs saved before the share was configurable carry no value; they used 50%.
-export const defaultMinSpeedFraction = 0.5;
 export const isPending = (stage: Stage) => stage === "queued" || stage === "running";
 export const projectPath = (id: string) => `/projects/${id}`;
 export const runPath = (id: string, run: string) => `${projectPath(id)}/runs/${run}`;
