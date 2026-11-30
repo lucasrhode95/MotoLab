@@ -32,7 +32,7 @@ from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
 MODEL_VERSION = "spatial-physics-v7"
-OPTIMIZER_VERSION = "spatial-path-v13"
+OPTIMIZER_VERSION = "spatial-path-v14"
 SHIFT_COST_S = 0.25
 BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}
 BRAKE_PENALTY_WEIGHT = 20.0
@@ -1172,10 +1172,12 @@ class RouteModel:
         engine = self.vehicle.engine
         demand = force / (ratio * efficiency)
         locked_demand = demand + self.crank_inertia * ratio * acceleration
-        rising = (v1 > v0) & (demand >= 0)
+        # Uphill launches may need to hold a moving speed through a short
+        # interval before the next discrete speed becomes reachable.
+        moving = (v1 >= v0) & (demand >= 0)
         base = (
             allowed
-            & rising
+            & moving
             & (front >= 0)
             & (force <= traction)
             & (demand <= self.clutch_torque_limit)
@@ -1200,7 +1202,12 @@ class RouteModel:
                 continue
             start, end = v0[rows, cols], v1[rows, cols]
             travel = duration[rows, cols]
-            slip = travel * np.minimum(1, (lock - start) / (end - start))
+            slip = travel * np.divide(
+                lock - start,
+                end - start,
+                out=np.ones_like(travel),
+                where=end > lock,
+            )
             _, load, flow = self.engine.operate(rpm, demand[rows, cols], density)
             _, _, locked_flow = self.engine.operate(
                 locked_rpm[rows, cols], locked_demand[rows, cols], density
@@ -1888,7 +1895,12 @@ def plan_result(model, rows):
         motion_time = duration - delay if launch else duration
         acceleration = (v1 - v0) / motion_time
         if launch:
-            lock_time = delay + (launch_rpm / factor - v0) / acceleration
+            lock_speed = launch_rpm / factor
+            lock_time = (
+                delay + (lock_speed - v0) / acceleration
+                if v1 >= lock_speed
+                else float("inf")
+            )
             launch_slip = max(0, min(duration, lock_time) - delay)
             launch_torque = drive / (
                 model.wheel_torque_ratios[0] * vehicle.drivetrain.efficiency

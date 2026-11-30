@@ -686,6 +686,38 @@ def test_close_environment_sample_does_not_break_signal_relaunch(vehicle):
     assert result["summary"]["event_wait_s"] == 28
 
 
+def test_coarse_grid_relaunch_can_hold_speed_with_clutch_slip(vehicle):
+    # Reduced from the uphill stop on the imported commute. At 3.33 m/s,
+    # neither 1.36 m interval can reach the next 5 m/s speed on this grid.
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 300,
+            "defaults": {"pressure_pa": 90500},
+            "points": [
+                {"distance_m": 0, "elevation_m": 800},
+                {"distance_m": 90, "curvature_per_m": 0.1179},
+                {"distance_m": 99.45, "curvature_per_m": 0.0259},
+                {"distance_m": 104.36, "curvature_per_m": 0.01668},
+                {"distance_m": 105.72, "curvature_per_m": 0.01317},
+                {"distance_m": 109.45, "curvature_per_m": 0},
+                {"distance_m": 300, "elevation_m": 810.5},
+            ],
+            "events": [{"distance_m": 100, "kind": "stop_sign"}],
+        }
+    )
+    settings = Settings(
+        start_speed_mps=5, speed_step_mps=5 / 3, continuous_speeds="off"
+    )
+    result = solve(route, vehicle, settings)
+    assert result["feasible"], result.get("reason")
+    held = next(row for row in result["plan"] if row["end_distance_m"] == 104.36)
+    assert held["start_speed_mps"] == held["end_speed_mps"] == pytest.approx(10 / 3)
+    assert held["clutch_slip_s"] == pytest.approx(held["motion_duration_s"])
+    assert held["clutch_slip_j"] > 0
+    assert abs(result["summary"]["energy_residual_j"]) < 1e-6
+
+
 def test_open_signal_has_no_route_model_effect(vehicle):
     base = Route.model_validate({"schema_version": 1, "length_m": 500})
     opened = Route.model_validate(
