@@ -8,8 +8,12 @@ from ortools.linear_solver import pywraplp
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
+from .progress import StageProgress
+
 MIP_TIME_LIMIT_MS = 15_000
 MAX_MIP_TRANSITIONS = 60_000
+# Fixed upper bound on the time and fuel pricing passes, so the bar can close.
+PRICE_PASSES = 128
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,7 +199,7 @@ def _pool_path(problem, paths):
     return np.asarray(selected[::-1]), float(cost)
 
 
-def _price_time(problem, shortest_path, selected, objective):
+def _price_time(problem, shortest_path, selected, objective, progress=None):
     """Price travel time until shortest paths bracket the time budget.
 
     For any price λ ≥ 0, the priced shortest-path cost minus λ times the
@@ -206,11 +210,20 @@ def _price_time(problem, shortest_path, selected, objective):
     fast = shortest_path.solve(problem.time_s)
     if fast is None or fast[1] > budget:
         return PathSolution("SciPy shortest path", "infeasible")
+    stage = StageProgress(progress, "pricing", PRICE_PASSES)
+    passes = 0
+
+    def tick():
+        nonlocal passes
+        passes += 1
+        stage.advance(passes)
+
     incumbent, best, bound = None, float("inf"), -float("inf")
     pool = [selected, fast[0]]
 
     def evaluate(price):
         nonlocal incumbent, best, bound
+        tick()
         path, priced = shortest_path.solve(problem.costs + price * problem.time_s)
         pool.append(path)
         bound = max(bound, priced - price * budget)
@@ -242,6 +255,7 @@ def _price_time(problem, shortest_path, selected, objective):
             first, second = low / spread, high * spread
             feasible, infeasible = 0, top
             while infeasible - feasible > 1:
+                tick()
                 split = (feasible + infeasible) // 2
                 price = np.where(problem.stages < split, first, second)
                 path, _ = shortest_path.solve(problem.costs + price * problem.time_s)
@@ -259,6 +273,7 @@ def _price_time(problem, shortest_path, selected, objective):
         pooled = _pool_path(problem, pool)
         if pooled is not None and pooled[1] < best:
             incumbent, best = pooled
+    stage.finish()
     proved = converged()
     return PathSolution(
         "SciPy shortest path",
@@ -347,7 +362,7 @@ def _constrained_path(problem, initial):
     )
 
 
-def solve_path(problem: PathProblem) -> PathSolution:
+def solve_path(problem: PathProblem, progress=None) -> PathSolution:
     """Solve the neutral model, keeping proof status distinct from feasibility."""
     shortest_path = _ShortestPath(problem)
     shortest = shortest_path.solve(problem.costs)
@@ -359,7 +374,7 @@ def solve_path(problem: PathProblem) -> PathSolution:
     elif _fits_budget(problem, path):
         return PathSolution("SciPy shortest path", "optimal", path, cost, cost)
     else:
-        incumbent = _price_time(problem, shortest_path, path, cost)
+        incumbent = _price_time(problem, shortest_path, path, cost, progress)
         if incumbent.status == "infeasible":
             return incumbent
     if incumbent.status == "optimal":

@@ -143,6 +143,10 @@ class CyclePolicy:
                 )
                 self.clock_maxima[cycle] = max(limit, self.clock_maxima.get(cycle, 0))
 
+    @property
+    def count(self):
+        return self.graph.count
+
     @staticmethod
     def _wait_totals(light, state):
         waits = light.waits(state)
@@ -420,11 +424,13 @@ class CyclePolicy:
             served[key] = values
         return served
 
-    def backward(self, time_price=0.0, fuel_price=0.0):
+    def backward(self, time_price=0.0, fuel_price=0.0, progress=None):
         graph, edges = self.graph, self.edges
         price = edges.costs + time_price * edges.time_s + fuel_price * edges.fuel_kg
         pending, packed, decisions = {}, {}, [None] * graph.count
         for stage in range(graph.count - 1, -1, -1):
+            if progress is not None:
+                progress(graph.count - stage)
             layer = graph.layers[stage]
             active, stop = self.active[stage], self.stops.get(stage)
             local, actions = {}, {}

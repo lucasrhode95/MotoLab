@@ -5,6 +5,10 @@ from itertools import product
 
 import numpy as np
 
+from .progress import StageProgress
+
+PRICE_PASSES = 256
+
 
 @dataclass(frozen=True, slots=True)
 class Signal:
@@ -137,7 +141,7 @@ class SignalPolicy:
         chosen[origin] = ids[selected]
         return origin, ids[selected]
 
-    def backward(self, time_price=0.0, fuel_price=0.0):
+    def backward(self, time_price=0.0, fuel_price=0.0, progress=None):
         """Return priced cost, expected time and fuel, and a policy per layer."""
         edges = self.edges
         price = edges.costs + time_price * edges.time_s + fuel_price * edges.fuel_kg
@@ -149,6 +153,8 @@ class SignalPolicy:
             default=1,
         )
         for stage in range(self.count - 1, -1, -1):
+            if progress is not None:
+                progress(self.count - stage)
             layer = self.layers[stage]
             local_values, actions = {}, {}
             stop = self.stops.get(stage)
@@ -227,13 +233,18 @@ class SignalPolicy:
         return np.asarray(path, dtype=np.int32)
 
 
-def price_policy(policy, limit, fuel_budget, goal):
+def price_policy(policy, limit, fuel_budget, goal, progress=None):
     """Bracket the expected-time constraint and the marginal lateness cost."""
     best = None
+    stage = StageProgress(progress, "pricing", PRICE_PASSES)
+    stations = StageProgress(progress, "policy", policy.count)
+    passes = 0
 
     def evaluate(time_price, fuel_price=0.0):
-        nonlocal best
-        totals, decisions = policy.backward(time_price, fuel_price)
+        nonlocal best, passes
+        passes += 1
+        stage.advance(passes)
+        totals, decisions = policy.backward(time_price, fuel_price, stations.advance)
         priced, elapsed, fuel, worst_fuel = totals
         if not np.isfinite(priced):
             return None
@@ -272,4 +283,6 @@ def price_policy(policy, limit, fuel_budget, goal):
             price_time(price)
             if best is not None:
                 break
+    stage.finish()
+    stations.finish()
     return best, first

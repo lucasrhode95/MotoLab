@@ -26,6 +26,7 @@ from .physics import (
     road_loads,
     rpm_per_mps,
 )
+from .progress import StageProgress
 from .signal_cycle import Cycle, amber_seconds
 from .signal_policy import Signal, SignalPolicy, price_policy
 from .solver_adapter import PathProblem, solve_path
@@ -827,7 +828,7 @@ class RouteModel:
             result = np.where(engaged, np.where(converged, speed, np.nan), result)
         return np.where(result > 1e-6, result - 1e-7, np.nan)
 
-    def all_glides(self):
+    def all_glides(self, progress=None):
         """Unpowered edges spanning 2 to ``GLIDE_SEGMENTS`` intervals.
 
         Speed follows the exact natural deceleration and is rounded to the
@@ -836,6 +837,8 @@ class RouteModel:
         """
         engine = self.vehicle.engine
         count, size = len(self.segments), self.layer_size
+        spans = max(1, min(GLIDE_SEGMENTS, count))
+        stage = StageProgress(progress, "glides", spans)
 
         def rpm_ok(speed, mode):
             rpm = speed * self.mode_factor[mode]
@@ -859,6 +862,7 @@ class RouteModel:
         for k in range(min(GLIDE_SEGMENTS, count)):
             if not len(start):
                 break
+            stage.advance(k)
             index = start + k
             natural = self.natural(index, speed, mode)
             if k:
@@ -956,6 +960,8 @@ class RouteModel:
             start, mode, column = start[keep], mode[keep], column[keep]
             totals = (totals + np.array([duration, fuel, cost]))[:, keep]
             speed = natural[keep]
+            stage.advance(k + 1)
+        stage.finish()
         if not blocks:
             return None
         glides = join_edges(blocks)
@@ -1546,7 +1552,7 @@ class RouteModel:
         )
         return row, float(edges.costs[k])
 
-    def build(self):
+    def build(self, progress=None):
         size = self.layer_size
         blocks = []
         transition_count = 0
@@ -1575,16 +1581,20 @@ class RouteModel:
                 )
             )
         template = lru_cache(maxsize=12)(self.segment)
-        glides = self.all_glides()
+        glides = self.all_glides(progress)
         glide_layers = None if glides is None else glides.tails // size
+        # The size projection runs before the rest of each interval, so the
+        # graph stage starts only once it has passed.
+        projected = max(20, len(self.segments) // 20)
+        graph = StageProgress(progress, "graph", len(self.segments))
         for index, segment in enumerate(self.segments):
-            # Project the final size early so an oversized grid fails fast.
-            if index >= max(20, len(self.segments) // 20) and (
-                transition_count / index * len(self.segments) > MAX_TRANSITIONS
-            ):
-                raise GridTooLarge(
-                    "The optimization grid is too large. Increase the distance or speed step, or shorten the route."
-                )
+            if index >= projected:
+                # Project the final size early so an oversized grid fails fast.
+                if transition_count / index * len(self.segments) > MAX_TRANSITIONS:
+                    raise GridTooLarge(
+                        "The optimization grid is too large. Increase the distance or speed step, or shorten the route."
+                    )
+                graph.advance(index)
             active_nodes = np.flatnonzero(reachable[index, : self.physical_nodes])
             if (
                 not len(active_nodes)
@@ -1682,6 +1692,7 @@ class RouteModel:
                 reachable[layers, local] = True
                 blocks.append(kept)
         final = len(self.stations) - 1
+        graph.finish()
         if not reachable[final].any():
             last = int(np.flatnonzero(reachable.any(axis=1))[-1])
             self.unreachable_reason = self.describe_gap(last)
@@ -2188,7 +2199,7 @@ def refinement_detail(info, gain, coarsened_to):
     )
 
 
-def build_graph(effective, vehicle, settings, curve, signals=()):
+def build_graph(effective, vehicle, settings, curve, signals=(), progress=None):
     # Long routes coarsen the speed grid until the graph fits in memory, and
     # then recover precision with continuous speeds (see speed_lp).
     step, coarsened_to = settings.speed_step_mps, None
@@ -2199,7 +2210,7 @@ def build_graph(effective, vehicle, settings, curve, signals=()):
             effective, vehicle, grid_settings, curve, grid_scale, signals
         )
         try:
-            edges = model.build()
+            edges = model.build(progress)
             break
         except GridTooLarge:
             if model.interval_budget > model.minimum_intervals:
@@ -2220,9 +2231,9 @@ def build_graph(effective, vehicle, settings, curve, signals=()):
     return model, edges, metadata, coarsened_to
 
 
-def _solve_single(effective, vehicle, settings, curve):
+def _solve_single(effective, vehicle, settings, curve, progress=None):
     model, edges, metadata, coarsened_to = build_graph(
-        effective, vehicle, settings, curve
+        effective, vehicle, settings, curve, progress=progress
     )
     if edges is None:
         return {
@@ -2237,6 +2248,8 @@ def _solve_single(effective, vehicle, settings, curve):
         ]
         slopes = 10 * ratios / model.goal
         time_penalty = slopes, -5 * ratios**2 - slopes * model.goal
+    path_stage = StageProgress(progress, "path", 1)
+    path_stage.advance(0)
     solution = solve_path(
         PathProblem(
             model.source,
@@ -2251,7 +2264,9 @@ def _solve_single(effective, vehicle, settings, curve):
             time_penalty,
             edges.tails // model.layer_size,
         ),
+        progress=progress,
     )
+    path_stage.finish()
     solver = {
         **metadata,
         "name": solution.method,
@@ -2281,7 +2296,10 @@ def _solve_single(effective, vehicle, settings, curve):
         for event in effective.events
     )
     if not has_events and (mode == "on" or mode == "auto" and coarsened_to is not None):
+        refine_stage = StageProgress(progress, "refine", 1)
+        refine_stage.advance(0)
         refinement, info = refine(model, rows, solution.objective, time_penalty)
+        refine_stage.finish()
         solver["refinement"] = info
         if refinement is not None:
             rows = refinement.rows
@@ -2334,13 +2352,13 @@ def signal_events(route):
     return signals
 
 
-def solve(route, vehicle, settings, *, effective=None, curve=None):
+def solve(route, vehicle, settings, *, effective=None, curve=None, progress=None):
     effective = effective if effective is not None else route
     curve = curve if curve is not None else estimate_curve(vehicle.engine)
     signals = signal_events(effective)
     if not signals:
-        return _solve_single(effective, vehicle, settings, curve)
-    return solve_signals(effective, vehicle, settings, curve, signals)
+        return _solve_single(effective, vehicle, settings, curve, progress)
+    return solve_signals(effective, vehicle, settings, curve, signals, progress)
 
 
 def expected_goal(model, time):
@@ -2350,9 +2368,9 @@ def expected_goal(model, time):
     return {"goal": {"target_s": model.goal, "difference_s": time - model.goal}}
 
 
-def solve_signals(route, vehicle, settings, curve, signals):
+def solve_signals(route, vehicle, settings, curve, signals, progress=None):
     model, edges, metadata, coarsened = build_graph(
-        route, vehicle, settings, curve, signals
+        route, vehicle, settings, curve, signals, progress=progress
     )
     solver = {
         **metadata,
@@ -2415,6 +2433,7 @@ def solve_signals(route, vehicle, settings, curve, signals):
         model.time_limit_s,
         model.initial_fuel,
         model.goal,
+        progress=progress,
     )
     if selected is None:
         if diagnostic is None:
@@ -2449,7 +2468,9 @@ def solve_signals(route, vehicle, settings, curve, signals):
             " The arrival target, safety time bound and fuel limit use priced policy candidates."
         )
     if cycle_model:
-        return cycle_result(model, edges, policy, decisions, solver, score, time, fuel)
+        return cycle_result(
+            model, edges, policy, decisions, solver, score, time, fuel, progress
+        )
 
     probabilities = [signal.probability for signal in model.signals]
     likely = sum(
@@ -2583,13 +2604,17 @@ def solve_signals(route, vehicle, settings, curve, signals):
     return result
 
 
-def cycle_result(model, edges, policy, decisions, solver, score, time, fuel):
+def cycle_result(
+    model, edges, policy, decisions, solver, score, time, fuel, progress=None
+):
     settings = model.settings
     density = model.vehicle.fuel.density_kg_l
     totals = np.empty((settings.signal_draws, 3))
     saved, opened, worst = [], None, None
     worst_score = -float("inf")
+    draws = StageProgress(progress, "draws", settings.signal_draws)
     for i in range(settings.signal_draws):
+        draws.advance(i)
         seed = (settings.signal_seed + i) % 2**32
         path, waits, signals = policy.follow(decisions, np.random.default_rng(seed))
         wait_time = sum(row[1] for row in waits)
@@ -2612,6 +2637,8 @@ def cycle_result(model, edges, policy, decisions, solver, score, time, fuel):
             opened = sample
         if base_score > worst_score:
             worst, worst_score = sample, base_score
+        draws.advance(i + 1)
+    draws.finish()
 
     if opened is None:
         seed = (settings.signal_seed + settings.signal_draws) % 2**32
