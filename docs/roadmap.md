@@ -25,8 +25,8 @@
 - [ ] **OPT-05** Produce route-level Pareto analyses and assess sensitivity
   to grid resolution, clutch slip estimates and fuel-map calibration.
   Depends on OPT-04 and OPT-03.
-- [ ] **IMP-02** Add speed limits and live traffic from a traffic provider
-  (TomTom or HERE free tier) as the maximum and average speeds.
+- [ ] **IMP-02** Use measured or predicted traffic speeds for the average when
+  available. Map imports already read numeric speed limits from OpenStreetMap.
 
 ## Parallel research and calibration
 

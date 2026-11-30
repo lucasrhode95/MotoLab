@@ -127,6 +127,8 @@ export function MapImport({ open, track, close, imported }: {
 
   const near = start ?? end ?? (track?.[0] ? { lat: track[0][1], lng: track[0][2] } : center);
   const eventCount = (kind: RouteEvent["kind"]) => built?.route.events.filter(event => event.kind === kind).length ?? 0;
+  const knownLimitDistance = built?.route.speed_limits?.reduce((total, entry, index, entries) =>
+    total + (entry.max_speed_mps == null ? 0 : (entries[index + 1]?.distance_m ?? built.route.length_m) - entry.distance_m), 0) ?? 0;
   return <dialog ref={dialog} className="map-dialog" onClose={close}>
     <div className="heading"><h2>Route from the map</h2>
       <button type="button" className="icon-button" aria-label="Close" onClick={() => dialog.current?.close()}>×</button></div>
@@ -152,9 +154,10 @@ export function MapImport({ open, track, close, imported }: {
     {built && <div className="route-event-summary" role="status">
       <strong>{eventCount("traffic_light")} traffic lights, {eventCount("stop_sign")} stop signs from OpenStreetMap</strong>
       {eventCount("give_way") > 0 && <small>{eventCount("give_way")} give-way signs recorded for reference.</small>}
+      <small>{Math.round(100 * knownLimitDistance / built.route.length_m)}% of the route has a mapped speed limit.</small>
       {built.warning && <small>{built.warning}</small>}
     </div>}
-      <Field label="Departure" help="Selects the forecast hour at each point along the route, from the routing travel times. Forecasts reach about 16 days ahead.">
+      <Field label="Departure for weather" help="Selects the weather forecast along the route. OSRM uses a static driving profile to choose the path, regardless of departure time.">
         <input type="datetime-local" value={departure} disabled={!weather} onChange={e => setDeparture(e.target.value)} /></Field>
     <Check label="Include weather forecast" help="Temperature, air pressure and wind along the route. Without it, the route uses standard air and no wind."
       checked={weather} change={setWeather} />

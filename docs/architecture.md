@@ -295,7 +295,7 @@ distance.
 | --- | --- |
 | Elevation, temperature, humidity, longitudinal wind | Linear interpolation between resolved values |
 | Explicit pressure | Linear if a valid series is supplied. Otherwise use the atmosphere model where pressure is absent, following a documented normalization rule |
-| Optional minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. An authored profile defines a preferred band and cruising target for the whole route. Validate `0 ≤ min < max` for the resolved profile. The average is the expected traffic speed and may lie outside the limits, as in a jam or where traffic exceeds the posted limit. Traffic sets the pace: the effective band stretches to include the average. |
+| Optional minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. Manual profiles define a preferred band (`0 ≤ min < max`) that stretches to include the average. Imported profiles keep their mapped maximum and half-limit minimum fixed. The chart preserves the imported average and the solver tracks the closest in-band speed. Where a mapped limit is unknown, only average tracking applies. |
 | Surface | Piecewise constant. Supply as an optional field when the model supports it. |
 | Elevation-derived grade | Use the current elevation segment and the terminal segment at the endpoint. Expose any percent-grade convention explicitly |
 | Coordinates, curvature, other geometry | Optional when relevant. Establish semantics alongside geographic ingestion |
@@ -348,12 +348,19 @@ and its grade capped at 15%, because terrain models spike at bridges and
 cuttings. Weather is sampled every 3 km at the hour the motorcycle reaches
 each point, from the router's travel times. Wind is projected onto the travel
 bearing and scaled by 0.6 from 10 m to rider height, using a logarithmic
-profile over open terrain. Typical speeds, averaged over 400 m and rounded to
-5 km/h, become the average speed, with half of it as the minimum and 1.25
-times it as the maximum. The route records its sources and the sampled
-track, and the raw responses are stored locally. A traffic provider such as
-TomTom can later supply speed limits and live speeds through the same route
-fields. Choose further providers based on geometry, elevation quality,
+profile over open terrain. The average speed is the distance-weighted OSRM
+routing estimate over roughly 400 m, without quantizing speed. Departure time
+selects the weather forecast and does not affect routing. The route records
+its sources and track, and the raw responses are stored locally.
+
+Each consecutive pair of OSRM nodes is matched to an OSM road way from Overpass.
+The numeric speed limit for the travel direction sets the maximum at the exact
+segment boundary. The minimum is half that maximum. Missing, conditional,
+and conflicting values are unknown and apply no minimum or maximum penalty.
+A routing estimate outside the mapped band is preserved for display. The
+optimizer clips its pace target to the band while keeping both bounds fixed.
+A traffic provider can later supply measured or predicted average speeds.
+Choose further providers based on geometry, elevation quality,
 conditions coverage, licensing, and limits. Handle bridges, tunnels, elevation noise, and
 bad gradients during preprocessing. Imported routes are also simulated offline.
 

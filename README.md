@@ -54,9 +54,12 @@ OSM coverage varies, especially for stop signs, and you can edit imported events
 in the route editor. If Overpass is unavailable, the route still imports and
 the map dialog shows a warning. Mapillary detection is not enabled.
 
-Speed limits and live traffic speeds are not imported yet: the speed band is
-estimated from typical road speeds (average), with half of it as the minimum
-and 1.25 times it as the maximum. Edit it in the route editor if needed.
+The maximum comes from OpenStreetMap's mapped speed limit for that road and
+direction. The minimum is half that limit. Both are blank where the limit is
+missing or ambiguous. The editable average uses OSRM's routing estimates over
+roughly 400 m, without rounding to fixed speed increments. The importer has no
+live or historical traffic feed. Departure time selects the weather forecast
+and does not change OSRM's path.
 Open-Meteo's free tier is limited per IP address and for non-commercial use.
 
 ## Run from PyCharm

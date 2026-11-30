@@ -55,6 +55,7 @@ export function chartRange(series: Series[], padding: number): [number, number] 
   let low = Infinity;
   let high = -Infinity;
   for (const line of series) for (const [, value] of line.values) {
+    if (!Number.isFinite(value)) continue;
     low = Math.min(low, value);
     high = Math.max(high, value);
   }
@@ -79,8 +80,10 @@ function valueAt(series: Series, position: number) {
     else high = middle;
   }
   const [start, value] = values[low - 1];
+  if (!Number.isFinite(value)) return undefined;
   if (series.step || low === values.length) return value;
   const [end, next] = values[low];
+  if (!Number.isFinite(next)) return undefined;
   return value + (next - value) * (position - start) / (end - start);
 }
 
@@ -175,11 +178,16 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
           {[0, 250, 500, 750, 1000].map(x => <line key={x} className="gridline" x1={x} x2={x} y1="0" y2="100" />)}
           {labels.map(value => <line key={value} className="gridline" x1="0" x2="1000" y1={svgY(value)} y2={svgY(value)} />)}
           {series.map(line => {
-            let prior = 0;
-            const path = line.values.map(([position, value], index) => {
+            let prior: number | undefined;
+            const path = line.values.map(([position, value]) => {
               const x = 1000 * (position - view[0]) / span;
+              if (!Number.isFinite(value)) {
+                const gap = line.step && prior !== undefined ? `L ${x} ${prior}` : "";
+                prior = undefined;
+                return gap;
+              }
               const y = svgY(value);
-              const command = index === 0 ? `M ${x} ${y}` : line.step ? `L ${x} ${prior} L ${x} ${y}` : `L ${x} ${y}`;
+              const command = prior === undefined ? `M ${x} ${y}` : line.step ? `L ${x} ${prior} L ${x} ${y}` : `L ${x} ${y}`;
               prior = y;
               return command;
             }).join(" ");

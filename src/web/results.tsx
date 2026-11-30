@@ -3,7 +3,7 @@ import { Balloon } from "./inputs";
 import { RouteMap } from "./routemap";
 import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Detail, Series, View } from "./chart";
-import { api, isPending, number, objectiveLabel, runPath } from "./model";
+import { api, isPending, mappedLimitValues, number, objectiveLabel, runPath } from "./model";
 import type { Project, Result, Run, Sample, ScenarioTrace } from "./model";
 
 function elapsed(value: number) {
@@ -38,6 +38,7 @@ function fitTicks(series: Series[], [start, end]: View, fallback: number[]) {
   let low = Infinity;
   let high = -Infinity;
   for (const line of series) line.values.forEach(([x, y], i, values) => {
+    if (!Number.isFinite(y)) return;
     // Include the neighbours just outside the view so edge segments stay inside the plot.
     if (x >= start && x <= end || values[i + 1]?.[0] > start && x < start || values[i - 1]?.[0] < end && x > end) {
       low = Math.min(low, y);
@@ -190,18 +191,21 @@ export function Results({ project, run, result, edit }: { project: Project; run?
   const guidelineFields = ["min_speed_mps", "reference_speed_mps", "max_speed_mps"] as const;
   const guidelineNames = ["Minimum", "Average", "Maximum"];
   const speedGuidelines: Series[] = guidelineFields.flatMap((field, index) => {
-    const values = new Map<number, number>();
+    const mapped = !!route.speed_limits?.length && field !== "reference_speed_mps";
+    const values = new Map<number, number>(mapped ? mappedLimitValues(route, index === 0 ? 0.5 : 1) : []);
     const baseline = route.defaults[field];
-    if (baseline != null) values.set(0, baseline * 3.6);
-    for (const point of route.points) {
-      const value = point[field];
-      if (value != null) values.set(point.distance_m, value * 3.6);
+    if (!mapped) {
+      if (baseline != null) values.set(0, baseline * 3.6);
+      for (const point of route.points) {
+        const value = point[field];
+        if (value != null) values.set(point.distance_m, value * 3.6);
+      }
     }
     if (!values.size) return [];
     const last = [...values.values()].at(-1)!;
     if (!values.has(route.length_m)) values.set(route.length_m, last);
     return [{
-      key: `target-${field}`, label: `${guidelineNames[index]} target`,
+      key: `target-${field}`, label: mapped ? index === 0 ? "Minimum (half the limit)" : "Mapped speed limit" : `${guidelineNames[index]} target`,
       color: chartColors[index === 1 ? 0 : index === 0 ? 1 : 2], opacity: 0.38,
       dash: index !== 1, step: true,
       values: [...values].map(([distance, speed]) => [byTime ? convert(telemetry, distance, true) : distance, speed] as [number, number]),

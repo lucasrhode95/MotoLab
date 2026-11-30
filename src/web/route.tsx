@@ -5,7 +5,7 @@ import type { Series } from "./chart";
 import { Balloon, Check, Field as InputField, Numeric } from "./inputs";
 import { MapImport } from "./mapimport";
 import { RouteMap } from "./routemap";
-import { api, bounds, downloadRoute, number } from "./model";
+import { api, bounds, downloadRoute, mappedLimitValues, number } from "./model";
 import type { Conditions, Draft, Field, Point, Route, RouteEvent, Settings } from "./model";
 
 const speedFields = ["min_speed_mps", "reference_speed_mps", "max_speed_mps"] as const;
@@ -19,6 +19,9 @@ const groups: Group[] = [
   { title: "Temperature", unit: "°C", fields: ["temperature_k"], padding: 2 },
   { title: "Headwind", unit: "km/h", fields: ["headwind_mps"], padding: 5 },
 ];
+const mappedSpeedGroup: Group = {
+  ...groups[0], fields: ["reference_speed_mps"], names: ["Average (routing estimate)"],
+};
 const fieldBounds: Record<Field, [number, number]> = {
   min_speed_mps: [0, 300], reference_speed_mps: [0.00001, 300], max_speed_mps: [0.00001, 500],
   elevation_m: [-500, 5000], temperature_k: [233.15, 333.15], headwind_mps: [-60, 60],
@@ -79,14 +82,30 @@ function editedRoute(route: Route, fields: readonly Field[], original: number | 
 
 function reversedRoute(route: Route): Route {
   const reverseWind = (value: number | null | undefined) => value == null ? value : -value;
+  const mapped = !!route.speed_limits?.length;
+  const points = new Map<number, Point>(route.points.map(point => {
+    const distance = route.length_m - point.distance_m;
+    const reversed = { ...point, distance_m: distance };
+    if (mapped) delete reversed.reference_speed_mps;
+    if (point.headwind_mps != null) reversed.headwind_mps = -point.headwind_mps;
+    return [distance, reversed];
+  }));
+  if (mapped) {
+    const pace = fieldSamples(route, "reference_speed_mps");
+    for (let i = 0; i + 1 < pace.length; i++) {
+      const distance = route.length_m - pace[i + 1][0];
+      points.set(distance, { ...points.get(distance), distance_m: distance, reference_speed_mps: pace[i][1] });
+    }
+  }
   return {
     ...route,
     defaults: { ...route.defaults, headwind_mps: reverseWind(route.defaults.headwind_mps) },
-    points: route.points.map(point => ({
-      ...point,
-      distance_m: route.length_m - point.distance_m,
-      ...(point.headwind_mps == null ? {} : { headwind_mps: -point.headwind_mps }),
-    })).sort((left, right) => left.distance_m - right.distance_m),
+    points: [...points.values()].sort((left, right) => left.distance_m - right.distance_m),
+    speed_limits: route.speed_limits?.map((entry, index, entries) => ({
+      distance_m: route.length_m - (entries[index + 1]?.distance_m ?? route.length_m),
+      max_speed_mps: entry.reverse_max_speed_mps,
+      reverse_max_speed_mps: entry.max_speed_mps,
+    })).reverse(),
     track: route.track?.map(([distance, latitude, longitude]) => [
       route.length_m - distance, latitude, longitude,
     ] as [number, number, number]).reverse(),
@@ -101,7 +120,7 @@ function routeError(route: Route) {
     }
   }
   const speed = speedFields.map(field => fieldSamples(route, field));
-  if (speed.some(series => series.length)) {
+  if (!route.speed_limits?.length && speed.some(series => series.length)) {
     if (speed.some(series => series[0]?.[0] !== 0)) return "The speed profile needs all three values at the start.";
     const positions = new Set(speed.flatMap(series => series.map(([x]) => x)));
     for (const x of positions) {
@@ -274,8 +293,10 @@ export function RouteEditor({ draft, readonly, change }: {
   routeRef.current = route;
   const speedPresent = fieldSamples(route, speedFields[1]).length > 0;
   const speedEnabled = settings.use_speed_targets && speedPresent;
-  const visibleGroups = groups;
-  const editableGroups = visibleGroups.filter(group => group !== groups[0] || speedEnabled);
+  const hasMappedLimits = !!route.speed_limits?.length;
+  const speedGroup = hasMappedLimits ? mappedSpeedGroup : groups[0];
+  const visibleGroups = [speedGroup, ...groups.slice(1)];
+  const editableGroups = visibleGroups.filter(group => group !== speedGroup || speedEnabled);
   const mapped = !!route.track?.length;
   const pointOpen = selection !== null;
   const adding = selection?.original === null;
@@ -381,7 +402,8 @@ export function RouteEditor({ draft, readonly, change }: {
 
   function toggleSpeed() {
     const next = speedPresent ? route : { ...route, defaults: {
-      ...route.defaults, min_speed_mps: 6 / 3.6, reference_speed_mps: 50 / 3.6, max_speed_mps: 80 / 3.6,
+      ...route.defaults, reference_speed_mps: 50 / 3.6,
+      ...(hasMappedLimits ? {} : { min_speed_mps: 6 / 3.6, max_speed_mps: 80 / 3.6 }),
     } };
     change({ ...draft, route: next, settings: { ...settings, use_speed_targets: !speedEnabled } });
     closePoint();
@@ -501,17 +523,23 @@ export function RouteEditor({ draft, readonly, change }: {
       {error && !selection && <p role="alert" className="error">{error}</p>}
       <div className="graph-stack">
         {visibleGroups.map(group => {
-          const isSpeed = group === groups[0];
+          const isSpeed = group === speedGroup;
           const disabled = isSpeed && !speedEnabled;
           const editable = !readonly && editableGroups.includes(group);
           const series: Series[] = group.fields.map((field, i) => ({
             key: field, label: group.names?.[i] ?? group.title,
-            color: isSpeed ? chartColors[i === 1 ? 0 : i === 0 ? 1 : 2] : chartColors[0], dash: isSpeed && i !== 1,
+            color: isSpeed && !hasMappedLimits ? chartColors[i === 1 ? 0 : i === 0 ? 1 : 2] : chartColors[0], dash: isSpeed && !hasMappedLimits && i !== 1,
             step: isSpeed, values: fieldSamples(route, field).map(([x, y]) => [x, ui(field, y)]),
           }));
+          if (isSpeed && hasMappedLimits) series.push(
+            { key: "mapped-min", label: "Minimum (half the limit)", color: chartColors[1], step: true, dash: true, values: mappedLimitValues(route, 0.5) },
+            { key: "mapped-max", label: "Mapped speed limit", color: chartColors[2], step: true, dash: true, values: mappedLimitValues(route, 1) },
+          );
           const range = chartRange(series, group.padding);
           return <Chart key={group.title} title={group.title} unit={group.unit} series={series} range={range} length={route.length_m}
-            help={isSpeed ? speedHelp : undefined} disabled={disabled}
+            help={isSpeed ? hasMappedLimits
+              ? "Dashed lines show the mapped speed limit and half of it. Gaps indicate unknown limits. The solid average is an editable OSRM routing estimate."
+              : speedHelp : undefined} disabled={disabled}
             headingAction={isSpeed ? <button type="button" role="switch" aria-label="Use speed targets"
               aria-checked={speedEnabled} disabled={readonly} className="speed-switch" onClick={toggleSpeed} /> : undefined}
             cursor={cursor} move={setCursor} clear={() => { if (!gesture.current) setCursor(null); }}

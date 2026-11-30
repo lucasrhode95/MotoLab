@@ -7,6 +7,7 @@ export type Conditions = Partial<Record<Field, number | null>> & {
 };
 export type Point = Conditions & { distance_m: number };
 export type Track = [number, number, number][];
+export type MappedSpeedLimit = { distance_m: number; max_speed_mps?: number | null; reverse_max_speed_mps?: number | null };
 export type RouteEvent = {
   distance_m: number; kind: "traffic_light" | "stop_sign" | "give_way" | "level_crossing";
   mode?: "probabilistic" | "open" | "closed" | null;
@@ -24,6 +25,7 @@ export type Route = {
   events: RouteEvent[];
   source?: string;
   track?: Track;
+  speed_limits?: MappedSpeedLimit[];
 };
 export type Settings = {
   objective: Objective;
@@ -57,6 +59,15 @@ export type Settings = {
   above_weight: number;
   reference_weight: number;
 };
+
+export function mappedLimitValues(route: Route, ratio: number): [number, number][] {
+  const entries = route.speed_limits ?? [];
+  if (!entries.length) return [];
+  const values: [number, number][] = entries.map(entry =>
+    [entry.distance_m, entry.max_speed_mps == null ? NaN : entry.max_speed_mps * 3.6 * ratio]);
+  values.push([route.length_m, values.at(-1)![1]]);
+  return values;
+}
 export type Draft = { route: Route; vehicle_id: string; settings: Settings };
 export type Project = { id: string; name: string; created_at: string; vehicle_name: string | null };
 export type Run = {
