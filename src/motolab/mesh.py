@@ -65,11 +65,12 @@ def distance_mesh(
                 and min(point - knots[index - 1], knots[index] - point) >= low
             ):
                 anchors.append(point)
-    # Provide a decision station at the default sighting distance without
-    # changing the physics grid when a different visibility is selected.
+    # Enter the finer approach mesh before a coarse step can reach the line.
+    # Signals retain a station at the default sighting distance regardless of
+    # the selected visibility.
     base = sorted(set(knots) | set(anchors))
-    for stop in sorted(signal_stops):
-        for offset in (100, 8):
+    for stop in stops:
+        for offset in (100, 8 if stop in signal_stops else 20):
             point = stop - offset
             index = bisect_left(base, point)
             if (

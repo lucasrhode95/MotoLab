@@ -325,7 +325,19 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
         resist = float(model.road["resist"][k]) + drag * (
             mean_u + 2 * wind * mean_speed + wind**2
         )
-        brake = solver.NumVar(0.0, float(model.road["brake_capacity"][k]), f"B{k}")
+        brake_capacity = float(model.road["brake_capacity"][k])
+        brake = solver.NumVar(0.0, brake_capacity, f"B{k}")
+        brake_penalty = solver.NumVar(0.0, infinity, f"bp{k}")
+        force_knots = np.r_[
+            0.0, np.linspace(model.brake_threshold * brake_capacity, brake_capacity, 9)
+        ]
+        # GLOP uses the graph interval's duration. Replay evaluates the cost
+        # with the actual refined duration before accepting a new plan.
+        for slope, intercept in convex_chords(
+            lambda force: model.brake_cost(force, brake_capacity, row[5]), force_knots
+        ):
+            solver.Add(brake_penalty >= slope * brake + intercept)
+        objective.SetCoefficient(brake_penalty, 1.0)
         idle = float(idle_mg[k])
         current = mode(row)
         if current is None:

@@ -232,6 +232,19 @@ model assumptions.
 
 ## Objective and route targets
 
+Friction braking has a soft threshold of 25% of available force in Economy,
+30% in Balanced, and 50% in Performance. Each motion interval adds 20 times
+its duration in seconds times the squared fraction above the threshold, using
+the same time normalization as the speed-tracking cost. The physical brake
+capacity and signal crossing rules still govern feasibility. The thresholds
+and weight are provisional. The cost applies to all braking, including when
+a changing light requires a hard stop. Approaching a stop sign, a fixed red
+light, or a stopped finish, the minimum and reference speeds taper toward the
+stop at the nominal deceleration corresponding to the threshold. The upper
+speed bound is unchanged. Variable signals retain their shared route targets
+across signal outcomes. Continuous-speed refinement approximates the brake
+cost at the original interval duration and checks the exact cost on replay.
+
 Time is normalized by a 14 m/s reference trip and fuel by 2.5 L/100 km.
 Economy minimizes normalized fuel and penalizes lateness when an active
 time goal is set. Performance minimizes normalized travel time. Balanced

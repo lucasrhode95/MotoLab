@@ -32,8 +32,10 @@ from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
 MODEL_VERSION = "spatial-physics-v5"
-OPTIMIZER_VERSION = "spatial-path-v7"
+OPTIMIZER_VERSION = "spatial-path-v8"
 SHIFT_COST_S = 0.25
+BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}
+BRAKE_PENALTY_WEIGHT = 20.0
 STOP_SPEED = 0.35
 MAX_TRANSITIONS = 8_000_000
 MAX_SPEED_STEP = 2.0  # m/s. Coarsest grid tried automatically for long routes.
@@ -285,6 +287,7 @@ class RouteModel:
             "balanced": (self.settings.fuel_weight, 1 - self.settings.fuel_weight),
         }
         self.fuel_weight, self.time_weight = weights[self.settings.objective]
+        self.brake_threshold = BRAKE_THRESHOLDS[settings.objective]
         self.clutch_penalty = (
             settings.clutch_penalty_ml / 1000 * vehicle.fuel.density_kg_l
         )
@@ -376,12 +379,33 @@ class RouteModel:
         )
         self.segments = []
         events_at = {float(event.distance_m): event for event in self.route.events}
+        known_stops = sorted(
+            event.distance_m
+            for event in self.route.events
+            if event.kind == "stop_sign"
+            or (event.kind == "traffic_light" and event.mode == "closed")
+        )
+        if self.settings.finish == "stop":
+            known_stops.append(self.route.length)
         self.stop_at = []
         self.wait_at = []
         self.wait_fuel_at = []
         self.wait_engine_off = []
         for index, (left, right) in enumerate(zip(self.stations, self.stations[1:])):
             road = self.interval_road(left, right)
+            band = road.band if self.targets else None
+            midpoint = (left + right) / 2
+            next_stop = bisect_right(known_stops, midpoint)
+            if band and next_stop < len(known_stops):
+                remaining = known_stops[next_stop] - midpoint
+                deceleration = self.brake_threshold * vehicle.chassis.brake_limit_mps2
+                approach_speed = sqrt(STOP_SPEED**2 + 2 * deceleration * remaining)
+                minimum, target, maximum = band
+                band = (
+                    min(minimum, approach_speed),
+                    min(target, approach_speed),
+                    maximum,
+                )
             event = events_at.get(float(right))
             stops = bool(
                 event
@@ -424,7 +448,7 @@ class RouteModel:
                     right - left,
                     loads,
                     road.headwind_mps,
-                    road.band if self.targets else None,
+                    band,
                     index + 2 == len(self.stations),
                     stops,
                     wait_s,
@@ -536,6 +560,10 @@ class RouteModel:
         idle_seconds = start_stop.restart_fuel_idle_s if off else seconds
         return float(self.engine.idle_fuel(density)) * idle_seconds, off
 
+    def brake_cost(self, force, capacity, duration):
+        excess = np.maximum(0.0, force / capacity - self.brake_threshold)
+        return BRAKE_PENALTY_WEIGHT * excess**2 * duration / self.time_scale
+
     def tracking_cost(self, v0, v1, duration, band):
         """Speed-band penalty integrated over a linear speed change."""
         if not band:
@@ -617,6 +645,7 @@ class RouteModel:
         cost = (
             tracking + self.time_weight * duration
         ) / self.time_scale + self.fuel_weight * fuel / self.fuel_scale
+        cost += self.brake_cost(brake, road["brake_capacity"], duration)
         return duration, fuel, load, brake, drive, cost
 
     def glide_drive_allowed(self, index, v0, v1, mode, drive):
@@ -1154,7 +1183,11 @@ class RouteModel:
         valid_open = allowed & (force <= 0)
         coast_rows, coast_cols = np.nonzero(valid_open)
         coast_fuel = idle_flow * duration
-        coast_costs = base_cost + self.fuel_weight * coast_fuel / self.fuel_scale
+        coast_costs = (
+            base_cost
+            + self.fuel_weight * coast_fuel / self.fuel_scale
+            + self.brake_cost(-force, brake_capacity, duration)
+        )
         for gear in range(1, self.gear_count + 1):
             for prior in range(1, self.gear_count + 1):
                 clicks = abs(gear - prior)
@@ -1257,7 +1290,9 @@ class RouteModel:
                     duration_rc, delay_rc
                 )
                 costs = (
-                    base_cost[rows, cols] + self.fuel_weight * fuel / self.fuel_scale
+                    base_cost[rows, cols]
+                    + self.fuel_weight * fuel / self.fuel_scale
+                    + self.brake_cost(brakes, brake_capacity, duration_rc)
                 )
                 if shifting:
                     costs = costs + SHIFT_COST_S / self.time_scale

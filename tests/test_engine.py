@@ -480,6 +480,43 @@ def test_solver_reaches_stopped_finish(vehicle):
     assert any(step["brake"] > 0 for step in stop["plan"])
 
 
+@pytest.mark.parametrize(
+    "objective,threshold",
+    [("economy", 0.25), ("balanced", 0.30), ("performance", 0.50)],
+)
+def test_braking_cost_and_known_stop_approach(vehicle, objective, threshold):
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 1000,
+            "defaults": {
+                "min_speed_mps": 10,
+                "reference_speed_mps": 12,
+                "max_speed_mps": 15,
+            },
+            "events": [{"distance_m": 500, "kind": "stop_sign"}],
+        }
+    )
+    model = RouteModel(
+        route, vehicle, Settings(objective=objective), estimate_curve(vehicle.engine)
+    )
+    capacity = 1000
+    assert model.brake_cost(threshold * capacity, capacity, 2) == 0
+    excess = model.brake_cost((threshold + 0.1) * capacity, capacity, 2)
+    assert excess > 0
+    assert model.brake_cost((threshold + 0.2) * capacity, capacity, 2) == pytest.approx(
+        4 * excess
+    )
+    index = model.stations.index(500)
+    lower, target, upper = model.segments[index - 1][3]
+    assert 0 < lower == target < 10
+    assert upper == 15
+    assert model.segments[index][3] == (10, 12, 15)
+    assert model.road["brake_capacity"][index - 1] == pytest.approx(
+        vehicle.chassis.brake_limit_mps2 * model.mass
+    )
+
+
 def test_stop_sign_requires_a_stop_and_charges_wait(vehicle):
     route = Route.model_validate(
         {
