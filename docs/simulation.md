@@ -100,7 +100,7 @@ cold that narrowed when warm.
   (0.006 kg·m²) adds `J · (G/r) · a` to the required engine torque. The
   energy balance includes aerodynamic, rolling, grade, drive and braking work
   and the kinetic energy of the wheels. The model omits rollback, cold start,
-  lateral and pitch dynamics, and thermal effects.
+  transient roll and pitch dynamics, and thermal effects.
 - Drive force uses the rear tire's available grip. The normal load transfers
   rearward by `(m·a + F_grade)·h/L`, where `h` is combined rider and bike
   center-of-gravity height and `L` is wheelbase. The model rejects positive
@@ -231,6 +231,22 @@ model assumptions.
 - [Route-aware spatial optimization research](https://doi.org/10.1016/j.automatica.2023.111483)
 
 ## Objective and route targets
+
+Map imports estimate horizontal curvature from circles through three points
+over a 20 m window. The route stores curvature in inverse metres and the route
+editor accepts radius in metres, with zero representing straight road. Map
+centerlines approximate the rider's path, particularly at intersections.
+Reimport an existing map route to populate the profile, or set radius points
+in the editor. The first model assumes no banking.
+
+The optimizer estimates lateral acceleration as squared speed times curvature.
+It uses the highest speed and sharpest curvature in the interval. On curves,
+the combined longitudinal and lateral tire-force estimate must stay within
+80% of the configured grip. Lateral usage also receives a time-weighted
+quadratic penalty starting at 25% in Economy, 30% in Balanced, or 45% in
+Performance. These are calibration defaults. Continuous refinement holds
+the graph's speeds on curved intervals. Results show interval estimates for
+lateral acceleration, lateral grip use, and combined grip use.
 
 Friction braking has a soft threshold of 25% of available force in Economy,
 30% in Balanced, and 50% in Performance. Each motion interval adds 20 times

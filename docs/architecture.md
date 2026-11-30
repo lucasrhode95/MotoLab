@@ -161,8 +161,10 @@ equivalent mass is `J × k² / r²`. Remove or change coupling during slip and s
 
 Enforce idle or minimum sustainable RPM, maximum RPM, gear operating ranges,
 available torque, tire traction, and braking limits. Define stall behavior or
-its approximation and distinguish a stopped engine from idle. Detailed wheel
-slip, tire behavior, wheelies, cornering, and lateral dynamics are future work.
+its approximation and distinguish a stopped engine from idle. The route's
+curvature profile supplies lateral demand and a shared tire grip budget for
+cornering and longitudinal force. Detailed tire slip and roll dynamics are
+outside this approximation.
 
 ## Engine and fuel systems
 

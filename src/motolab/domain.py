@@ -17,6 +17,7 @@ ENV_FIELDS = (
     "headwind_mps",
     "pressure_pa",
     "sea_level_pressure_pa",
+    "curvature_per_m",
 )
 Positive = Annotated[float, Field(gt=0)]
 Fraction = Annotated[float, Field(ge=0, le=1)]
@@ -250,6 +251,7 @@ class Vehicle(Input):
 
 
 class Conditions(Input):
+    curvature_per_m: Annotated[float, Field(ge=0, le=1)] | None = None
     elevation_m: Annotated[float, Field(ge=-500, le=5000)] | None = None
     temperature_k: Annotated[float, Field(ge=233.15, le=333.15)] | None = None
     headwind_mps: Annotated[float, Field(ge=-60, le=60)] | None = None
@@ -356,6 +358,7 @@ class LocalRoad:
     pressure_pa: float | None
     grade_sin: float
     band: tuple[float, float, float] | None
+    curvature_per_m: float = 0.0
 
 
 class Series:
@@ -384,7 +387,12 @@ class RouteLookup:
             if route.speed_limits
             else None
         )
-        defaults = {"elevation_m": 0.0, "temperature_k": 293.15, "headwind_mps": 0.0}
+        defaults = {
+            "elevation_m": 0.0,
+            "temperature_k": 293.15,
+            "headwind_mps": 0.0,
+            "curvature_per_m": 0.0,
+        }
         authored = route.defaults.model_dump(exclude_none=True)
         values = {field: {} for field in ENV_FIELDS + SPEED_FIELDS}
         for point in route.points:
@@ -502,6 +510,7 @@ class RouteLookup:
             pressure,
             slope,
             self.band_at(distance_m),
+            self.series["curvature_per_m"].at(distance_m)[0],
         )
 
 

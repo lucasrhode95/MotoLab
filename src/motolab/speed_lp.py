@@ -294,6 +294,7 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
         fuels.append(fuel)
         if (
             min(row[1], row[2]) < FREEZE_SPEED
+            or model.road["curvature"][k] > 0
             or model.launch_option(row[3]) is not None
             or len(row) > 10
         ):

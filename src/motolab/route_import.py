@@ -499,6 +499,32 @@ def route_track(path, total):
     ]
 
 
+def estimate_curvature(track):
+    """Fit local circles over a 20 m window, rather than using vertex angles."""
+    distance, latitude, longitude = np.asarray(track).T
+    step = max(10.0, distance[-1] / 10000)
+    sample = np.r_[np.arange(0, distance[-1], step), distance[-1]]
+    x = EARTH_RADIUS_M * np.unwrap(np.radians(longitude)) * cos(radians(latitude[0]))
+    y = EARTH_RADIUS_M * np.radians(latitude)
+    before, after = np.maximum(0, sample - 10), np.minimum(distance[-1], sample + 10)
+    ax = np.interp(sample, distance, x) - np.interp(before, distance, x)
+    ay = np.interp(sample, distance, y) - np.interp(before, distance, y)
+    bx = np.interp(after, distance, x) - np.interp(sample, distance, x)
+    by = np.interp(after, distance, y) - np.interp(sample, distance, y)
+    denominator = np.hypot(ax, ay) * np.hypot(bx, by) * np.hypot(ax + bx, ay + by)
+    curvature = np.divide(
+        2 * abs(ax * by - ay * bx),
+        denominator,
+        out=np.zeros_like(sample),
+        where=denominator > 1e-6,
+    )
+    curvature = np.where(curvature >= 0.001, np.minimum(curvature, 1), 0)
+    # Retain the adjacent zeroes so isolated turns don't bleed into straight roads.
+    active = curvature > 0
+    keep = active | np.r_[False, active[:-1]] | np.r_[active[1:], False]
+    return zip(sample[keep].tolist(), curvature[keep].tolist(), strict=True)
+
+
 def preview_route(start, end):
     route = requested_path(start, end)["routes"][0]
     path = [(lat, lon) for lon, lat in route["geometry"]["coordinates"]]
@@ -592,6 +618,9 @@ def import_route(
     fields = {float(d): {} for d in distances}
     for d, h in zip(distances, heights, strict=True):
         fields[float(d)]["elevation_m"] = round(float(h), 2)
+
+    for d, curvature in estimate_curvature(track):
+        fields.setdefault(d, {})["curvature_per_m"] = curvature
 
     bands = speed_bands(segment_ends, segment_speeds)
     for begin, average in bands:

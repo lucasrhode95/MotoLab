@@ -13,7 +13,13 @@ from motolab.domain import (
     Settings,
     Vehicle,
 )
-from motolab.optimizer import SHIFT_COST_S, RouteModel, Tracking, solve
+from motolab.optimizer import (
+    CORNER_GRIP_LIMIT,
+    SHIFT_COST_S,
+    RouteModel,
+    Tracking,
+    solve,
+)
 from motolab.physics import (
     AIR_REFERENCE,
     EngineModel,
@@ -478,6 +484,34 @@ def test_solver_reaches_stopped_finish(vehicle):
     assert stop["feasible"]
     assert stop["summary"]["finish_speed_mps"] <= 0.8
     assert any(step["brake"] > 0 for step in stop["plan"])
+
+
+def test_curve_reduces_longitudinal_grip_in_the_solved_plan(vehicle):
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 1000,
+            "points": [
+                {"distance_m": 450, "curvature_per_m": 0},
+                {"distance_m": 480, "curvature_per_m": 0.08},
+                {"distance_m": 530, "curvature_per_m": 0.08},
+                {"distance_m": 560, "curvature_per_m": 0},
+            ],
+        }
+    )
+    settings = Settings(
+        objective="performance", finish="rolling", continuous_speeds="on"
+    )
+    result = solve(route, vehicle, settings)
+    assert result["feasible"]
+    corners = [row for row in result["plan"] if row["lateral_accel_mps2"] > 0]
+    assert (
+        corners
+        and max(row["combined_grip_fraction"] for row in corners)
+        <= CORNER_GRIP_LIMIT + 1e-8
+    )
+    assert any(row["brake_force_n"] > 0 for row in corners)
+    assert abs(result["summary"]["energy_residual_j"]) < 1e-6
 
 
 @pytest.mark.parametrize(

@@ -31,11 +31,14 @@ from .signal_policy import Signal, SignalPolicy, price_policy
 from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
-MODEL_VERSION = "spatial-physics-v5"
-OPTIMIZER_VERSION = "spatial-path-v8"
+MODEL_VERSION = "spatial-physics-v6"
+OPTIMIZER_VERSION = "spatial-path-v9"
 SHIFT_COST_S = 0.25
 BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}
 BRAKE_PENALTY_WEIGHT = 20.0
+CORNER_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.45}
+CORNER_GRIP_LIMIT = 0.80
+CORNER_PENALTY_WEIGHT = 20.0
 STOP_SPEED = 0.35
 MAX_TRANSITIONS = 8_000_000
 MAX_SPEED_STEP = 2.0  # m/s. Coarsest grid tried automatically for long routes.
@@ -288,6 +291,7 @@ class RouteModel:
         }
         self.fuel_weight, self.time_weight = weights[self.settings.objective]
         self.brake_threshold = BRAKE_THRESHOLDS[settings.objective]
+        self.corner_threshold = CORNER_THRESHOLDS[settings.objective]
         self.clutch_penalty = (
             settings.clutch_penalty_ml / 1000 * vehicle.fuel.density_kg_l
         )
@@ -452,6 +456,7 @@ class RouteModel:
                     index + 2 == len(self.stations),
                     stops,
                     wait_s,
+                    road.curvature_per_m,
                 )
             )
         chassis = self.vehicle.chassis
@@ -481,6 +486,7 @@ class RouteModel:
             "stops": np.array(self.stop_at),
             "banded": np.array([seg[3] is not None for seg in self.segments]),
             "normal": np.array([seg[1].normal_n for seg in self.segments]),
+            "curvature": np.array([seg[7] for seg in self.segments]),
         }
         for position, key in enumerate(("lower", "target", "upper")):
             self.road[key] = np.array(
@@ -564,6 +570,23 @@ class RouteModel:
         excess = np.maximum(0.0, force / capacity - self.brake_threshold)
         return BRAKE_PENALTY_WEIGHT * excess**2 * duration / self.time_scale
 
+    def corner_load(self, v0, v1, curvature, normal):
+        lateral_acceleration = np.maximum(v0, v1) ** 2 * curvature
+        grip = self.vehicle.chassis.grip_coefficient * normal
+        return lateral_acceleration, self.mass * lateral_acceleration / grip
+
+    def corner_cost(self, grip_fraction, duration):
+        excess = np.maximum(0.0, grip_fraction - self.corner_threshold)
+        return CORNER_PENALTY_WEIGHT * excess**2 * duration / self.time_scale
+
+    def corner_force_limit(self, grip_fraction, curvature, normal):
+        grip = self.vehicle.chassis.grip_coefficient * normal
+        remaining = CORNER_GRIP_LIMIT**2 - grip_fraction**2
+        capacity = np.where(
+            remaining >= 0, grip * np.sqrt(np.maximum(0, remaining)), -1
+        )
+        return np.where(curvature > 0, capacity, np.inf)
+
     def tracking_cost(self, v0, v1, duration, band):
         """Speed-band penalty integrated over a linear speed change."""
         if not band:
@@ -646,9 +669,12 @@ class RouteModel:
             tracking + self.time_weight * duration
         ) / self.time_scale + self.fuel_weight * fuel / self.fuel_scale
         cost += self.brake_cost(brake, road["brake_capacity"], duration)
+        if np.any(road["curvature"]):
+            _, fraction = self.corner_load(v0, v1, road["curvature"], road["normal"])
+            cost += self.corner_cost(fraction, duration)
         return duration, fuel, load, brake, drive, cost
 
-    def glide_drive_allowed(self, index, v0, v1, mode, drive):
+    def glide_drive_allowed(self, index, v0, v1, mode, drive, brake):
         road = self.road_arrays(index)
         traction, front = drive_limits(
             self.vehicle.chassis,
@@ -663,9 +689,16 @@ class RouteModel:
             * np.where(drive >= 0, 1 / efficiency, efficiency)
             / self.mode_ratio[mode]
         )
-        return ((drive <= 0) | ((drive <= traction) & (front >= 0))) & (
+        allowed = ((drive <= 0) | ((drive <= traction) & (front >= 0))) & (
             abs(torque) <= self.clutch_torque_limit
         )
+        if np.any(road["curvature"]):
+            _, fraction = self.corner_load(v0, v1, road["curvature"], road["normal"])
+            capacity = self.corner_force_limit(
+                fraction, road["curvature"], road["normal"]
+            )
+            allowed &= abs(drive - brake) <= capacity
+        return allowed
 
     def natural(self, index, v0, mode):
         """End speed of unbraked declutched or closed-throttle intervals.
@@ -772,7 +805,9 @@ class RouteModel:
                         & (brake >= -1e-7)
                         & (brake <= road["brake_capacity"] + 1e-9)
                         & (totals[0] + duration <= self.edge_time_limit_s)
-                        & self.glide_drive_allowed(index, speed, landing, mode, drive)
+                        & self.glide_drive_allowed(
+                            index, speed, landing, mode, drive, brake
+                        )
                     )
                     if raised:
                         # Only an engine can lift the end speed.
@@ -830,10 +865,10 @@ class RouteModel:
             start, mode, column = start[alive], mode[alive], column[alive]
             index, speed, natural = index[alive], speed[alive], natural[alive]
             totals = totals[:, alive]
-            duration, fuel, _, _, drive, cost = self.unpowered(
+            duration, fuel, _, brake, drive, cost = self.unpowered(
                 index, speed, natural, mode, closed=True
             )
-            keep = self.glide_drive_allowed(index, speed, natural, mode, drive)
+            keep = self.glide_drive_allowed(index, speed, natural, mode, drive, brake)
             start, mode, column = start[keep], mode[keep], column[keep]
             totals = (totals + np.array([duration, fuel, cost]))[:, keep]
             speed = natural[keep]
@@ -1122,6 +1157,7 @@ class RouteModel:
         ends_route,
         stop_at_end=False,
         wait_s=0.0,
+        curvature=0.0,
         pair=None,
         *,
         starting=False,
@@ -1179,6 +1215,12 @@ class RouteModel:
             allowed &= v1 > 0
         tracking = self.tracking_cost(v0, v1, duration, band)
         base_cost = (tracking + self.time_weight * duration) / self.time_scale
+        if curvature:
+            _, fraction = self.corner_load(v0, v1, curvature, loads.normal_n)
+            capacity = self.corner_force_limit(fraction, curvature, loads.normal_n)
+            allowed &= abs(force) <= capacity
+            traction = np.minimum(traction, capacity)
+            base_cost += self.corner_cost(fraction, duration)
         blocks = []
         valid_open = allowed & (force <= 0)
         coast_rows, coast_cols = np.nonzero(valid_open)
@@ -1278,6 +1320,8 @@ class RouteModel:
                 keep = (brakes <= brake_capacity + 1e-9) & (
                     drive <= traction[rows, cols] + 1e-9
                 )
+                if curvature:
+                    keep &= abs(drive) <= capacity[rows, cols] + 1e-9
                 keep &= np.abs(wheel) <= self.clutch_torque_limit + 1e-9
                 keep &= (drive <= 0) | (front[rows, cols] >= 0)
                 if prior < 0:
@@ -1579,6 +1623,14 @@ class RouteModel:
 
     def interval_road(self, left, right):
         road = self.route.at((left + right) / 2)
+        curvature = self.route.series["curvature_per_m"]
+        first, last = bisect_right(curvature.x, left), bisect_left(curvature.x, right)
+        road = replace(
+            road,
+            curvature_per_m=max(
+                curvature.at(left)[0], curvature.at(right)[0], *curvature.y[first:last]
+            ),
+        )
         elevations = self.route.series["elevation_m"]
         if elevations.x[bisect_right(elevations.x, left)] >= right:
             return road
@@ -1852,6 +1904,20 @@ def plan_result(model, rows):
             "brake": brake_fraction,
             "fuel_kg_s": max(0.0, mass - wait_fuel) / max(duration, 1e-9),
         }
+        lateral, lateral_fraction = model.corner_load(
+            v0, v1, road.curvature_per_m, loads.normal_n
+        )
+        controls.update(
+            lateral_accel_mps2=lateral,
+            lateral_grip_fraction=lateral_fraction,
+            combined_grip_fraction=float(
+                np.hypot(
+                    lateral_fraction,
+                    (drive - brake)
+                    / (vehicle.chassis.grip_coefficient * loads.normal_n),
+                )
+            ),
+        )
         if wait_s:
             idle_rpm = 0.0 if engine_off_wait else engine.idle_rpm
             telemetry.append(
@@ -1865,6 +1931,9 @@ def plan_result(model, rows):
                     "rpm": idle_rpm,
                     "load": 0.0,
                     "brake": 0.0,
+                    "lateral_accel_mps2": 0.0,
+                    "lateral_grip_fraction": 0.0,
+                    "combined_grip_fraction": 0.0,
                     "fuel_kg_s": 0.0 if engine_off_wait else wait_fuel / wait_s,
                 }
             )

@@ -15,15 +15,27 @@ from motolab.route_import import (
     ImportFailed,
     Place,
     bearing,
+    estimate_curvature,
     haversine,
     headwind,
     import_route,
     resample,
+    route_track,
     smooth_elevation,
 )
 from motolab.storage import BUILTIN, Store
 
 START, END = Place(-23.5000, -46.6000), Place(-23.5000, -46.5800)  # ~2 km east
+
+
+def test_curvature_smooths_a_map_corner_and_preserves_straights():
+    turn = route_track([(0, 0), (0, 0.001), (0.001, 0.001)], 220)
+    curve = dict(estimate_curvature(turn))
+    peak = max(curve, key=curve.get)
+    assert peak == pytest.approx(110)
+    assert curve[peak] == pytest.approx(0.14, abs=0.01)
+    assert curve[min(curve)] == curve[max(curve)] == 0
+    assert not dict(estimate_curvature(route_track([(0, 0), (0, 0.002)], 220)))
 
 
 def test_address_search_maps_full_label_and_coordinates(tmp_path, monkeypatch):
