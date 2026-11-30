@@ -1742,8 +1742,10 @@ class RouteModel:
             else "disabled"
         )
         events = ", ".join(nearby) or "none"
+        # A sliver interval would round both endpoints to the same text.
+        digits = ".2f" if right - left >= 0.1 else ".4f"
         return (
-            f"Station {right:.2f} m is unreachable from {left:.2f} m "
+            f"Station {right:{digits}} m is unreachable from {left:{digits}} m "
             f"({right - left:.3f} m interval, grade {road.grade_sin:+.1%}, "
             f"speed band {band}, nearby events: {events}). {cause}"
         )
