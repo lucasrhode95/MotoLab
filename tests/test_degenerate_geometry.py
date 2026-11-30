@@ -68,14 +68,24 @@ def probe(vehicle, built, settings=None, window=None):
     )
 
 
-@pytest.mark.parametrize("offset", OFFSETS)
-@pytest.mark.parametrize("kind", ["traffic_light", "stop_sign", "give_way"])
+@pytest.mark.parametrize(
+    "kind,offset",
+    [
+        # A give-way adds no mesh knot of its own, so two placements cover it.
+        *(("traffic_light", offset) for offset in OFFSETS),
+        *(("stop_sign", offset) for offset in OFFSETS),
+        *(("give_way", offset) for offset in (0.0, 1e-3)),
+    ],
+)
 def test_an_event_beside_a_limit_change(vehicle, kind, offset):
     probe(
         vehicle,
         route(
             events=[event(kind, 100.0)],
-            limits=[{"distance_m": 0, "max_speed_mps": 16.0}, {"distance_m": 100.0 + offset, "max_speed_mps": 11.0}],
+            limits=[
+                {"distance_m": 0, "max_speed_mps": 16.0},
+                {"distance_m": 100.0 + offset, "max_speed_mps": 11.0},
+            ],
         ),
         window=(70.0, 110.0),
     )
@@ -160,7 +170,13 @@ def test_the_closest_two_events_still_have_a_plan(vehicle):
 def test_a_short_blocking_interval_is_named_exactly(vehicle):
     # A light a millimetre from the start cannot be launched to, and the
     # reason has to tell the blocked station apart from the one before it.
-    result = solve(route(events=[event("traffic_light", 0.001)]), vehicle, Settings(event_visibility_m=20.0))
+    result = solve(
+        route(events=[event("traffic_light", 0.001)]),
+        vehicle,
+        Settings(event_visibility_m=20.0),
+    )
     assert not result["feasible"]
-    match = re.search(r"Station ([0-9.]+) m is unreachable from ([0-9.]+) m", result["reason"])
+    match = re.search(
+        r"Station ([0-9.]+) m is unreachable from ([0-9.]+) m", result["reason"]
+    )
     assert match and match.group(1) != match.group(2), result["reason"]
