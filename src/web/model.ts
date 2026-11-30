@@ -4,7 +4,10 @@ export type SpeedField = "min_speed_mps" | "reference_speed_mps" | "max_speed_mp
 export type Field = SpeedField | "elevation_m" | "temperature_k" | "headwind_mps" | "curvature_per_m";
 export type Conditions = Partial<Record<Field, number | null>> & {
   pressure_pa?: number | null; sea_level_pressure_pa?: number | null;
+  rain_age_hours?: number | null;
 };
+export type RoadCondition = "forecast" | "dry" | "wet";
+export type RoadConditionOverride = { start_m: number; end_m: number; condition: "dry" | "wet" };
 export type Point = Conditions & { distance_m: number };
 export type Track = [number, number, number][];
 export type MappedSpeedLimit = { distance_m: number; max_speed_mps?: number | null; reverse_max_speed_mps?: number | null };
@@ -16,6 +19,8 @@ export type RouteEvent = {
   wait_s?: number | null; source: string;
 };
 export type Route = {
+  road_condition?: RoadCondition;
+  road_condition_overrides?: RoadConditionOverride[];
   schema_version: 1;
   name?: string | null;
   length_m: number;
@@ -39,6 +44,10 @@ export type Settings = {
   max_time_s: number | null;
   speed_step_mps: number;
   clutch_penalty_ml: number;
+  brake_threshold: number | null;
+  corner_threshold: number | null;
+  wet_grip_multiplier: number;
+  rain_lookback_hours: number;
   continuous_speeds: "auto" | "on" | "off";
   event_visibility_m: number;
   signal_bucket_s: number;
@@ -115,6 +124,7 @@ export type Sample = {
   distance_m: number; time_s: number; speed_mps: number; gear: number; fuel_kg: number;
   rpm?: number; load?: number; throttle?: number; brake?: number; fuel_kg_s?: number; clutch?: boolean;
   lateral_accel_mps2?: number; lateral_grip_fraction?: number; combined_grip_fraction?: number;
+  wet_road?: boolean; effective_grip_coefficient?: number;
 };
 export type SignalColour = "green" | "amber" | "red";
 export type SignalTimeline = {
@@ -123,6 +133,7 @@ export type SignalTimeline = {
 };
 type SignalStatistics = { travel_time_s: number; fuel_l: number; score: number };
 export type ScenarioTrace = {
+  signal_spread?: Result["signal_spread"];
   feasible: boolean; reason?: string | null; expected_weight?: number;
   signal_seed?: number; signal_timeline?: SignalTimeline[];
   summary?: {

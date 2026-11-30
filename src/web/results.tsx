@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Balloon } from "./inputs";
+import { Balloon, Numeric } from "./inputs";
+import { customized, simulationGroups } from "./advanced";
 import { RouteMap } from "./routemap";
 import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Detail, Series, View } from "./chart";
 import { api, isPending, mappedLimitValues, number, objectiveLabel, runPath } from "./model";
-import type { Project, Result, Run, Sample, ScenarioTrace } from "./model";
+import type { Project, Result, Run, Sample, ScenarioTrace, Settings } from "./model";
 
 function elapsed(value: number) {
   const seconds = Math.round(value);
@@ -88,15 +89,17 @@ function yTicks(max: number) {
   return [0, step, step * 2];
 }
 
-export function Results({ project, run, result, edit }: { project: Project; run?: Run; result?: Result; edit: () => void }) {
+export function Results({ project, run, result, defaults, edit }: { project: Project; run?: Run; result?: Result; defaults: Settings; edit: () => void }) {
   const [cursor, setCursor] = useState<number | null>(null);
   const [byTime, setByTime] = useState(false);
   const [scenario, setScenario] = useState<"most_likely" | "all_open" | "all_closed">("most_likely");
   const [draw, setDraw] = useState<{ runId: string; index: number; trace: ScenarioTrace }>();
   const [drawing, setDrawing] = useState(false);
   const [drawError, setDrawError] = useState("");
+  const [sampleCount, setSampleCount] = useState<number>();
+  const [sampleSeed, setSampleSeed] = useState<number>();
   const cycleRun = Boolean(result?.signal_spread);
-  useEffect(() => { setScenario("most_likely"); setDraw(undefined); setDrawError(""); }, [run?.id]);
+  useEffect(() => { setScenario("most_likely"); setDraw(undefined); setDrawError(""); setSampleCount(undefined); setSampleSeed(undefined); }, [run?.id]);
   useEffect(() => { if (cycleRun) setByTime(true); }, [cycleRun, run?.id]);
   const activeDraw = draw && draw.runId === run?.id ? draw : undefined;
   const selected = (scenario === "most_likely" ? activeDraw?.trace : undefined)
@@ -120,21 +123,30 @@ export function Results({ project, run, result, edit }: { project: Project; run?
   </div></div>;
   if (!result) return <div className="workspace empty-state"><div className="panel" role="status"><h2>Loading saved result</h2></div></div>;
   const scenarioResult = selected ?? result;
-  const redraw = async () => {
-    const count = result.signal_spread?.draws ?? 0;
-    if (count < 2) return;
-    const index = ((activeDraw?.index ?? 0) + 1 + Math.floor(Math.random() * (count - 1))) % count;
+  const bankSize = result.signal_spread?.draws ?? 0;
+  const firstSeed = result.request.draft.settings.signal_seed;
+  const selectedSeed = sampleSeed ?? activeDraw?.trace.signal_seed ?? firstSeed;
+  const selectedIndex = (selectedSeed - firstSeed + 2 ** 32) % (2 ** 32);
+  const draws = sampleCount ?? bankSize;
+  const spread = activeDraw?.trace.signal_spread ?? result.signal_spread;
+  const openSample = async (index: number) => {
+    if (index < 0 || index >= bankSize) return;
     setDrawing(true);
     setDrawError("");
     try {
-      const trace = await api<ScenarioTrace>(`${runPath(project.id, run.id)}/signal-draw/${index}`);
+      const trace = await api<ScenarioTrace>(`${runPath(project.id, run.id)}/signal-draw/${index}?draws=${draws}`);
       setDraw({ runId: run.id, index, trace });
+      setSampleSeed(undefined);
       setCursor(null);
     } catch (error) {
       setDrawError(error instanceof Error ? error.message : "The sampled trip could not be opened.");
     } finally {
       setDrawing(false);
     }
+  };
+  const redraw = () => {
+    if (bankSize < 2) return;
+    return openSample(((activeDraw?.index ?? 0) + 1 + Math.floor(Math.random() * (bankSize - 1))) % bankSize);
   };
   const signalLabel = (key: typeof scenario) => cycleRun
     ? key === "all_open" ? "All green on arrival" : key === "all_closed" ? "Worst sampled" : "Sampled trip"
@@ -186,6 +198,17 @@ export function Results({ project, run, result, edit }: { project: Project; run?
   const fit = (series: Series[], fallback: number[]) => zoom.zoomed ? fitTicks(series, zoom.view, fallback) : fallback;
   const rpmTrace = scenarioResult.rpm_trace ?? [];
   const route = result.request.effective_route;
+  const savedSettings = result.request.draft.settings;
+  const roadCondition = route.road_condition === "wet" ? "wet" : route.road_condition === "forecast"
+    ? telemetry.some(sample => sample.wet_road) ? "wet from forecast"
+      : route.points.some(point => point.rain_age_hours != null) || route.defaults.rain_age_hours != null ? "dry from forecast" : "dry assumption (forecast unavailable)"
+    : "dry";
+  const runConfiguration = [
+    objectiveLabel[savedSettings.objective],
+    `rider: ${customized(savedSettings, defaults, simulationGroups.Rider) ? "custom" : "default"}`,
+    route.road_condition_overrides?.length ? `${roadCondition} · section overrides` : roadCondition,
+    `solver: ${customized(savedSettings, defaults, simulationGroups.Solver) ? "custom" : "defaults"}`,
+  ].join(" · ");
   const speedSeries: Series[] = [{ key: "v", label: "Speed", color: chartColors[0],
     values: rpmTrace.map(sample => [x(sample), sample.speed_mps * 3.6]) }];
   const guidelineFields = ["min_speed_mps", "reference_speed_mps", "max_speed_mps"] as const;
@@ -238,6 +261,10 @@ export function Results({ project, run, result, edit }: { project: Project; run?
       ]],
     );
   }
+  if (telemetry.some(sample => sample.wet_road)) {
+    const grip = [data("grip-coefficient", "Effective grip coefficient", 2, s => s.effective_grip_coefficient, true)];
+    charts.push(["Available grip", "", fit(grip, [0, 0.5, 1]), grip]);
+  }
   if (byTime && timeline?.length) charts.splice(1, 0, ["Signal colours", "", [0, timeline.length], []]);
   const track = route.track;
   const mapDistance = cursor === null ? null : byTime ? convert(rpmTrace.length ? rpmTrace : telemetry, cursor, false) : cursor;
@@ -289,10 +316,11 @@ export function Results({ project, run, result, edit }: { project: Project; run?
               <div><dt>Fuel</dt><dd>{result.expected.fuel_l === null ? "Unavailable" : `${number(result.expected.fuel_l * 1000)} mL`}</dd></div>
               <div><dt>Score</dt><dd>{result.expected.score === null ? "Unavailable" : number(result.expected.score, 4)}</dd></div>
             </dl>
-            {result.signal_spread && <dl className="stats">
-              <div><dt>Time P10–P90</dt><dd>{elapsed(result.signal_spread.p10.travel_time_s)} – {elapsed(result.signal_spread.p90.travel_time_s)}</dd></div>
-              <div><dt>Fuel P10–P90</dt><dd>{number(result.signal_spread.p10.fuel_l * 1000)} – {number(result.signal_spread.p90.fuel_l * 1000)} mL</dd></div>
-              <div><dt>Score P10–P90</dt><dd>{number(result.signal_spread.p10.score, 3)} – {number(result.signal_spread.p90.score, 3)}</dd></div>
+            {spread && <dl className="stats">
+              <div><dt>Sampled trips</dt><dd>{spread.draws}</dd></div>
+              <div><dt>Time P10–P90</dt><dd>{elapsed(spread.p10.travel_time_s)} – {elapsed(spread.p90.travel_time_s)}</dd></div>
+              <div><dt>Fuel P10–P90</dt><dd>{number(spread.p10.fuel_l * 1000)} – {number(spread.p90.fuel_l * 1000)} mL</dd></div>
+              <div><dt>Score P10–P90</dt><dd>{number(spread.p10.score, 3)} – {number(spread.p90.score, 3)}</dd></div>
             </dl>}
             <small>{result.expected.evaluation}</small>
           </section>}
@@ -325,11 +353,23 @@ export function Results({ project, run, result, edit }: { project: Project; run?
       </details>
     </aside>
     <div className="panel charts-panel">
+      <p className="muted run-configuration">{runConfiguration}</p>
       <div className="chart-toolbar"><h2>Simulation traces</h2>
         {result.scenarios && <label>Signal outcome<select value={scenario} onChange={event => { setScenario(event.target.value as typeof scenario); setCursor(null); }}>
           {(["most_likely", "all_open", "all_closed"] as const).map(key => <option key={key} value={key}>{signalLabel(key)}</option>)}
         </select></label>}
         {cycleRun && "signal_seed" in scenarioResult && <small>Seed {scenarioResult.signal_seed}</small>}
+        {cycleRun && scenario === "most_likely" && <Balloon label="Sampling settings" trigger="Sampling settings">
+          <form className="controls" onSubmit={event => { event.preventDefault(); void openSample(selectedIndex); }}>
+            <Numeric label="Seed" value={selectedSeed} min={0} max={4294967295} step={1} disabled={drawing}
+              change={value => { if (value !== null) setSampleSeed(value); }} />
+            <Numeric label="Sampled trips" value={draws} min={1} max={bankSize} step={1} disabled={drawing}
+              change={value => { if (value !== null) setSampleCount(value); }} />
+            <small>This run saved {bankSize} consecutive seeds starting at {firstSeed}.</small>
+            {selectedIndex >= bankSize && <small className="error">That seed is outside this run's saved bank.</small>}
+            <button type="submit" disabled={drawing || selectedIndex >= bankSize}>Apply sampling</button>
+          </form>
+        </Balloon>}
         {cycleRun && scenario === "most_likely" && <button type="button" disabled={drawing} onClick={() => void redraw()}>
           {drawing ? "Opening trip…" : "Draw again"}
         </button>}

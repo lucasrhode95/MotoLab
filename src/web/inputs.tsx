@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import type { RoadCondition } from "./model";
 
 export function Balloon({ label, trigger, className, children, dismissOnAction = false }: {
   label: string; trigger: ReactNode; className?: string; children: ReactNode; dismissOnAction?: boolean;
@@ -77,4 +78,14 @@ export function Check({ label, help, checked, change, disabled }: {
 }) {
   return <Field label={label} help={help} check><input type="checkbox" checked={checked} disabled={disabled}
     onChange={event => change(event.target.checked)} /></Field>;
+}
+
+export function RoadConditionInput({ value, change, forecast, disabled }: {
+  value: RoadCondition; change: (condition: RoadCondition) => void; forecast: boolean; disabled?: boolean;
+}) {
+  return <Field label="Road condition" help={forecast ? "The forecast estimates wet stretches from rain. Dry or Wet applies to the whole route." : "No rain forecast is available. Choose Dry or Wet for the whole route."}>
+    <select value={value} disabled={disabled} onChange={e => change(e.target.value as RoadCondition)}>
+      <option value="forecast" disabled={!forecast}>From forecast</option><option value="dry">Dry</option><option value="wet">Wet</option>
+    </select>
+  </Field>;
 }

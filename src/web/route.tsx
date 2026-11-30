@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, PointerEvent } from "react";
 import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Series } from "./chart";
-import { Balloon, Check, Field as InputField, Numeric } from "./inputs";
+import { Balloon, Check, Field as InputField, Numeric, RoadConditionInput } from "./inputs";
 import { MapImport } from "./mapimport";
 import { RouteMap } from "./routemap";
 import { api, bounds, downloadRoute, mappedLimitValues, number } from "./model";
-import type { Conditions, Draft, Field, Point, Route, RouteEvent, Settings } from "./model";
+import type { Conditions, Draft, Field, Point, RoadConditionOverride, Route, RouteEvent, Settings } from "./model";
 
 const speedFields = ["min_speed_mps", "reference_speed_mps", "max_speed_mps"] as const;
 const defaultValues: Conditions = {
@@ -89,10 +89,22 @@ function reversedRoute(route: Route): Route {
   const points = new Map<number, Point>(route.points.map(point => {
     const distance = route.length_m - point.distance_m;
     const reversed = { ...point, distance_m: distance };
+    delete reversed.rain_age_hours;
     if (mapped) delete reversed.reference_speed_mps;
     if (point.headwind_mps != null) reversed.headwind_mps = -point.headwind_mps;
     return [distance, reversed];
   }));
+  const rainSamples = route.points.flatMap(point => point.rain_age_hours == null ? [] : [[point.distance_m, point.rain_age_hours] as const]);
+  if (rainSamples.length) {
+    const rain = new Map<number, number>([[0, route.defaults.rain_age_hours ?? 168], ...rainSamples]);
+    const ages = [...rain];
+    for (const [i, [start, age]] of ages.entries()) {
+      const end = ages[i + 1]?.[0] ?? route.length_m;
+      if (start === end) continue;
+      const distance = route.length_m - end;
+      points.set(distance, { ...points.get(distance), distance_m: distance, rain_age_hours: age });
+    }
+  }
   if (mapped) {
     const pace = fieldSamples(route, "reference_speed_mps");
     for (let i = 0; i + 1 < pace.length; i++) {
@@ -104,6 +116,9 @@ function reversedRoute(route: Route): Route {
     ...route,
     defaults: { ...route.defaults, headwind_mps: reverseWind(route.defaults.headwind_mps) },
     points: [...points.values()].sort((left, right) => left.distance_m - right.distance_m),
+    road_condition_overrides: route.road_condition_overrides?.map(section => ({
+      ...section, start_m: route.length_m - section.end_m, end_m: route.length_m - section.start_m,
+    })).reverse(),
     speed_limits: route.speed_limits?.map((entry, index, entries) => ({
       distance_m: route.length_m - (entries[index + 1]?.distance_m ?? route.length_m),
       max_speed_mps: entry.reverse_max_speed_mps,
@@ -116,6 +131,12 @@ function reversedRoute(route: Route): Route {
 }
 
 function routeError(route: Route) {
+  let previousEnd = 0;
+  for (const section of route.road_condition_overrides ?? []) {
+    if (section.start_m < previousEnd || section.end_m <= section.start_m || section.end_m > route.length_m)
+      return "Road condition overrides must fit within the route and cannot overlap.";
+    previousEnd = section.end_m;
+  }
   const elevation = fieldSamples(route, "elevation_m");
   for (let i = 1; i < elevation.length; i++) {
     if (Math.abs(elevation[i][1] - elevation[i - 1][1]) >= elevation[i][0] - elevation[i - 1][0]) {
@@ -132,6 +153,65 @@ function routeError(route: Route) {
     }
   }
   return "";
+}
+
+function wetRoadSeries(route: Route, settings: Settings): Series[] {
+  const overrides = route.road_condition_overrides ?? [];
+  const rain = new Map([[0, route.defaults.rain_age_hours ?? 168]]);
+  for (const point of route.points) if (point.rain_age_hours != null) rain.set(point.distance_m, point.rain_age_hours);
+  const distance = [...new Set([0, route.length_m, ...rain.keys(), ...overrides.flatMap(section => [section.start_m, section.end_m])])].sort((a, b) => a - b);
+  let rainAge = 168;
+  let overrideIndex = 0;
+  const values: [number, number][] = [];
+  for (const x of distance.slice(0, -1)) {
+    rainAge = rain.get(x) ?? rainAge;
+    while ((overrides[overrideIndex]?.end_m ?? Infinity) <= x) overrideIndex++;
+    const section = overrides[overrideIndex];
+    const wet = section && section.start_m <= x ? section.condition === "wet"
+      : route.road_condition === "wet" || route.road_condition === "forecast" && rainAge <= settings.rain_lookback_hours;
+    if (values.at(-1)?.[1] !== Number(wet)) values.push([x, Number(wet)]);
+  }
+  values.push([route.length_m, values.at(-1)?.[1] ?? 0]);
+  return [{ key: "wet", label: "Wet (1) / Dry (0)", color: chartColors[1], values, step: true }];
+}
+
+function RoadOverrides({ route, readonly, apply }: { route: Route; readonly: boolean; apply: (route: Route) => boolean }) {
+  const sections = route.road_condition_overrides ?? [];
+  const [editing, edit] = useState<number>();
+  const [section, setSection] = useState<RoadConditionOverride>({ start_m: 0, end_m: 0, condition: "wet" });
+  const start = (index: number) => {
+    edit(index);
+    setSection(sections[index] ?? { start_m: 0, end_m: 0, condition: "wet" });
+  };
+  return <details className="road-overrides">
+    <summary>Road condition overrides {sections.length ? `(${sections.length})` : ""}</summary>
+    <div className="controls">
+      {sections.map((item, index) => <div className="heading" key={item.start_m}>
+        <span>{number(item.start_m)}–{number(item.end_m)} m · {item.condition === "wet" ? "Wet" : "Dry"}</span>
+        {!readonly && <button type="button" onClick={() => start(index)}>Edit</button>}
+      </div>)}
+      {!readonly && editing === undefined && <button type="button" disabled={sections.length >= 200} onClick={() => start(sections.length)}>Add section</button>}
+      {!readonly && editing !== undefined && <form className="controls" onSubmit={event => {
+        event.preventDefault();
+        const next = sections.filter((_, index) => index !== editing);
+        next.push(section);
+        next.sort((a, b) => a.start_m - b.start_m);
+        if (apply({ ...route, road_condition_overrides: next })) edit(undefined);
+      }}>
+        <Numeric label="Section start (m)" min={0} max={route.length_m} value={section.start_m} change={value => { if (value !== null) setSection({ ...section, start_m: value }); }} />
+        <Numeric label="Section end (m)" min={0} max={route.length_m} value={section.end_m} change={value => { if (value !== null) setSection({ ...section, end_m: value }); }} />
+        <InputField label="Section condition"><select value={section.condition} onChange={e => setSection({ ...section, condition: e.target.value as RoadConditionOverride["condition"] })}>
+          <option value="wet">Wet</option><option value="dry">Dry</option>
+        </select></InputField>
+        <div className="actions">
+          {editing < sections.length && <button type="button" className="danger" onClick={() => {
+            if (apply({ ...route, road_condition_overrides: sections.filter((_, index) => index !== editing) })) edit(undefined);
+          }}>Remove</button>}
+          <button type="button" onClick={() => edit(undefined)}>Cancel</button><button type="submit">Apply section</button>
+        </div>
+      </form>}
+    </div>
+  </details>;
 }
 
 function eventLabel(event: RouteEvent) {
@@ -495,6 +575,10 @@ export function RouteEditor({ draft, readonly, change }: {
           help="Optional for Economy. Arriving later adds a penalty."
           value={route.time_goal_s == null ? null : route.time_goal_s / 60} min={0.001} max={1440} disabled={readonly}
           dismiss change={value => change({ ...draft, route: { ...route, time_goal_s: value === null ? null : value * 60 } })} />
+        <RoadConditionInput value={route.road_condition ?? "dry"} disabled={readonly}
+          forecast={route.points.some(point => point.rain_age_hours != null) || route.defaults.rain_age_hours != null}
+          change={road_condition => change({ ...draft, route: { ...route, road_condition } })} />
+        <RoadOverrides route={route} readonly={readonly} apply={applyRoute} />
         {!readonly && <button onClick={() => setMapOpen(true)}>Route from map</button>}
         <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={e => {
           const file = e.target.files?.[0]; e.target.value = ""; if (file) importRoute(file);
@@ -559,6 +643,9 @@ export function RouteEditor({ draft, readonly, change }: {
             }))}
           </Chart>;
         })}
+        {(route.road_condition !== undefined && route.road_condition !== "dry" || !!route.road_condition_overrides?.length) &&
+          <Chart title="Road wetness" unit="" series={wetRoadSeries(route, settings)} range={[-0.1, 1.1]} ticks={[0, 1]}
+            length={route.length_m} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom} />}
         <EventsChart route={route} settings={settings} readonly={readonly} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
           change={next => change({ ...draft, route: next })} />
       </div>

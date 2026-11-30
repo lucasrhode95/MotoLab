@@ -39,7 +39,7 @@ const parameterHelp = {
   reference_mass_kg: "Motorcycle mass from a specification or measurement. Choose the matching mass basis and account for any included fuel.",
   tank_l: "Maximum volume of fuel the tank can hold.",
   reference_fuel_l: "Volume of fuel already included in the reference mass. MotoLab subtracts it before adding the starting fuel for the run.",
-  operating_fluids_kg: "Mass of oil, coolant, and other operating fluids to add to the dry motorcycle mass. Enter starting fuel in Simulation (advanced).",
+  operating_fluids_kg: "Mass of oil, coolant, and other operating fluids to add to the dry motorcycle mass. Enter starting fuel in Simulation → Trip.",
   wheel_radius_m: "Effective rolling radius of the driven wheel. It converts wheel rotation to road speed and wheel torque to driving force.",
   drag_area_m2: "Frontal area multiplied by the drag coefficient. Higher values increase aerodynamic resistance at the same speed.",
   rolling_coefficient: "Fraction of the normal load that resists tire rolling. A larger value increases the force needed to maintain speed.",

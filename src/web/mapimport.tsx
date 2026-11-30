@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { AddressSearch } from "./addresssearch";
 import type { Endpoint } from "./addresssearch";
-import { Check, Field } from "./inputs";
+import { Check, Field, RoadConditionInput } from "./inputs";
 import { api } from "./model";
-import type { Route, RouteEvent, Track } from "./model";
+import type { RoadCondition, Route, RouteEvent, Track } from "./model";
 import { RouteMap } from "./routemap";
 import type { MapView, Spot } from "./routemap";
 
@@ -37,6 +37,8 @@ export function MapImport({ open, track, close, imported }: {
   const [locationStatus, setLocationStatus] = useState("");
   const [departure, setDeparture] = useState(localNow);
   const [weather, setWeather] = useState(true);
+  const [roadCondition, setRoadCondition] = useState<RoadCondition>("forecast");
+  const condition = !weather && roadCondition === "forecast" ? "dry" : roadCondition;
   const [preview, setPreview] = useState<Track>();
   const [built, setBuilt] = useState<{ route: Route; warning?: string | null }>();
   const [previewError, setPreviewError] = useState("");
@@ -101,7 +103,7 @@ export function MapImport({ open, track, close, imported }: {
     setBusy(true); setError("");
     try {
       const reply = await api<{ route: Route; event_import_warning?: string | null }>("/routes/import", "POST", {
-        ...endpoints, departure: weather ? new Date(departure).toISOString() : null,
+        ...endpoints, departure: weather ? new Date(departure).toISOString() : null, road_condition: condition,
       }, request.signal);
       if (!request.signal.aborted) setBuilt({ route: reply.route, warning: reply.event_import_warning });
     } catch (problem) {
@@ -159,8 +161,12 @@ export function MapImport({ open, track, close, imported }: {
     </div>}
       <Field label="Departure for weather" help="Selects the weather forecast along the route. OSRM uses a static driving profile to choose the path, regardless of departure time.">
         <input type="datetime-local" value={departure} disabled={!weather} onChange={e => setDeparture(e.target.value)} /></Field>
-    <Check label="Include weather forecast" help="Temperature, air pressure and wind along the route. Without it, the route uses standard air and no wind."
+    <Check label="Include weather forecast" help="Temperature, air pressure, wind, and rain along the route. Without it, the route uses standard air and no wind."
       checked={weather} change={setWeather} />
+    <RoadConditionInput value={condition} forecast={weather} disabled={busy} change={value => {
+      setRoadCondition(value);
+      setBuilt(previous => previous && { ...previous, route: { ...previous.route, road_condition: value } });
+    }} />
     <small>Address search: <a href="https://github.com/komoot/photon" target="_blank" rel="noreferrer">Photon</a> with OpenStreetMap data.
       Road path and typical speeds: OpenStreetMap via OSRM. Elevation and weather: Open-Meteo (CC BY 4.0).
       Speed limits and live traffic are not included yet, so the speed band is estimated from typical road speeds.</small>

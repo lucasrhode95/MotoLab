@@ -232,6 +232,24 @@ model assumptions.
 
 ## Objective and route targets
 
+Map imports that include a forecast save the estimated age of recent rain at
+the projected arrival time for each weather sample. From forecast uses that
+profile with a configurable recent-rain window (one hour by default). Dry
+and Wet are route-wide overrides. Mark individual distance ranges dry or wet
+in the Route tab to correct the inferred condition on those stretches. Wet
+intervals multiply the vehicle's grip
+coefficient by a provisional 0.8 by default. This affects drive traction,
+braking capacity, and the shared grip budget in corners. The forecast
+estimates road wetness from hourly rainfall. Missing rain data uses the dry
+baseline. Surface materials and standing water are outside this estimate.
+
+Simulation settings are grouped into Trip, Rider, Road & weather, Traffic
+signals, and Solver. Rider braking and cornering thresholds use the objective
+defaults when the overrides are blank. For timed signals, Results can select
+a seed and recompute the Monte Carlo spread over a subset of the saved
+sampling bank. The saved bank size is configured in Solver. This keeps the
+optimized policy and saved run snapshot unchanged.
+
 Map imports estimate horizontal curvature from circles through three points
 over a 20 m window. The route stores curvature in inverse metres and the route
 editor accepts radius in metres, with zero representing straight road. Map

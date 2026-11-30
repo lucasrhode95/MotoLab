@@ -87,6 +87,16 @@ dialog.map-dialog[open] { width: min(60rem, 96vw); display: grid; gap: .7rem; }
 .tabs button[aria-current] { border-color: var(--divider); color: var(--text); background: var(--panel); }
 .tabs .results-tab { color: var(--accent); }
 .tabs .results-tab[aria-current] { border-color: var(--accent); background: var(--accent-muted); color: var(--accent); }
+.simulation-tabs { flex-wrap: wrap; margin-bottom: .75rem; }
+.simulation-configuration { padding: 1rem; }
+.simulation-configuration .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+.setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem; }
+.setting-change { display: flex; align-items: end; gap: .3rem; padding-bottom: .18rem; }
+.setting-change span, .custom-dot { color: var(--accent); font-size: .7rem; }
+.setting-change button { min-width: 2rem; padding-inline: .35rem; }
+.solver-reset { justify-self: start; }
+.run-configuration { margin: 0 0 .65rem; }
+.road-overrides > .controls { margin-top: .55rem; }
 .header-action { margin-left: auto; }
 .run-button { white-space: nowrap; }
 .project-bar { display: flex; align-items: center; justify-content: space-between; gap: .65rem; flex-wrap: wrap; padding: .78rem clamp(.75rem, 2vw, 1.6rem); border-bottom: 1px solid var(--divider); }

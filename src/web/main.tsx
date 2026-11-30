@@ -3,13 +3,13 @@ import type { FormEvent, MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { Advanced } from "./advanced";
 import { api, isPending, objectiveLabel, projectPath, runPath } from "./model";
-import type { Draft, Profile, Project, ProjectDetail, Result, Run, RunInfo } from "./model";
+import type { Draft, Profile, Project, ProjectDetail, Result, Run, RunInfo, Settings } from "./model";
 import { Results } from "./results";
 import { RouteEditor } from "./route";
 import { Vehicles } from "./vehicles";
 import "./style.css";
 
-const tabs = ["Results", "Route", "Vehicle", "Simulation (advanced)"] as const;
+const tabs = ["Results", "Route", "Vehicle", "Simulation"] as const;
 type Tab = typeof tabs[number];
 type Location = { project?: string; run?: string; draft: boolean; url: string };
 const readLocation = (): Location => {
@@ -152,6 +152,7 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef }: {
   const [detail, setDetail] = useState<ProjectDetail>();
   const [draft, setDraft] = useState<Draft>();
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [defaults, setDefaults] = useState<Settings>();
   const [runInfo, setRunInfo] = useState<RunInfo>();
   const [savedResult, setSavedResult] = useState<{ run: string; result: Result }>();
   const [error, setError] = useState("");
@@ -173,7 +174,8 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef }: {
     Promise.all([
       api<ProjectDetail>(projectPath(id), "GET", undefined, controller.signal),
       api<Profile[]>("/vehicles", "GET", undefined, controller.signal),
-    ]).then(([loaded, vehicles]) => { setDetail(loaded); setDraft(loaded.draft); setProfiles(vehicles); })
+      api<Settings>("/settings/defaults", "GET", undefined, controller.signal),
+    ]).then(([loaded, vehicles, settings]) => { setDetail(loaded); setDraft(loaded.draft); setProfiles(vehicles); setDefaults(settings); })
       .catch(problem => { if (!controller.signal.aborted) setError(problem.message); });
     return () => controller.abort();
   }, [id]);
@@ -304,12 +306,12 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef }: {
     {error && <p className="error top-error" role="alert">{error}</p>}
     {runId && runError && <p className="error top-error" role="alert">{runError}</p>}
     <main className="project-main" aria-busy={busy}>
-      {tab === "Results" && <Results project={detail.project} run={run} result={result} edit={() => selectTab("Route")} />}
+      {tab === "Results" && defaults && <Results project={detail.project} run={run} result={result} defaults={defaults} edit={() => selectTab("Route")} />}
       {tab === "Route" && displayed && <RouteEditor key={runId ?? "draft"} draft={displayed} readonly={!!runId} change={setDraft} />}
       {tab === "Vehicle" && displayed && <Vehicles key={runId ?? "draft"} profiles={profiles} selected={displayed.vehicle_id}
         snapshot={current?.request.vehicle} choose={vehicle_id => setDraft(previous => previous && { ...previous, vehicle_id })}
         saved={saveRecord} edit={setVehicleDirty} dirty={vehicleDirty} />}
-      {tab === "Simulation (advanced)" && displayed && <Advanced settings={displayed.settings} readonly={!!runId}
+      {tab === "Simulation" && displayed && defaults && <Advanced settings={displayed.settings} defaults={defaults} readonly={!!runId}
         tankCapacity={current?.request.vehicle.chassis.tank_l ?? (activeProfile && "vehicle" in activeProfile ? activeProfile.vehicle.chassis.tank_l : undefined)}
         update={settings => setDraft(previous => previous && { ...previous, settings })} />}
     </main>

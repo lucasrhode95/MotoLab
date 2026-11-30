@@ -262,7 +262,7 @@ that model requires separate evidence about the engine's response to them.
 Keep the reference blend and effective properties in the run snapshot.
 
 When blend comparison is supported, put reusable fuel profiles in
-**Simulation (advanced)**. Default to the fuel associated with the selected
+**Simulation**. Default to the fuel associated with the selected
 engine calibration. Provide versioned built-in profiles named by grade and
 blend, such as **Brazil regular E32**, and allow users to save custom YAML
 profiles. Capture the ethanol percentage by volume and source, along with
@@ -273,7 +273,7 @@ metadata until a knock or ignition response is modeled.
 
 Use documented defaults for modeling assumptions. Add a UI control when
 users have a reason to change the input and the engine can interpret the
-change. Keep reusable scenario inputs in **Simulation (advanced)** and show
+change. Keep reusable scenario inputs in **Simulation** and show
 the resolved values in saved results. See [fuel blend research](research.md#fuel-blend-research).
 
 ## Canonical routes
@@ -519,7 +519,7 @@ history of runs. Each run has its own ID, status, and immutable copy of the
 configuration used at submission.
 
 Open a project on the **Results** tab. Put it first and give it distinct
-visual emphasis next to Route, Vehicle, and Simulation (advanced). Select
+visual emphasis next to Route, Vehicle, and Simulation. Select
 the latest run by default, or open a specific run through its link. With no
 runs, show the empty state and leave the draft active.
 
@@ -540,7 +540,7 @@ on narrow screens and keep chart rows tall enough to read and edit.
 | --- | --- |
 | Vehicle | Select or edit a profile by part. Each profile can include a free-text description and sources. |
 | Route | Set a manual distance or preview a road path, edit conditions and stop/signal events, toggle speed targets, set an optional time goal, and transfer route JSON through the actions menu. |
-| Simulation (advanced) | Set the adaptive mesh, starting state, optional fuel and launch limits, objective, and penalties. |
+| Simulation | Configure Trip, Rider, Road & weather, Traffic signals, and Solver settings. |
 | Results | Show the saved plan, let the chart cursor locate it on the map, and export its route or result. |
 
 ### Route workspace
@@ -576,7 +576,7 @@ using the saved plan. Manual routes can omit the track.
   samples at their entered distances and move the terminal endpoint with
   the total length. If shortening would discard custom samples, preserve
   the draft and ask the user to resolve the conflict.
-- In Simulation (advanced), validate the distance range and interval budget.
+- In Simulation → Solver, validate the distance range and interval budget.
   Persist the requested settings, applied mesh and exact route with the
   saved run. Configure the objective
   here, where the optimization settings are grouped. Offer field help
