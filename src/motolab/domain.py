@@ -270,6 +270,8 @@ class RouteEvent(Input):
     mode: Literal["probabilistic", "open", "closed"] | None = None
     closed_s: Annotated[float, Field(gt=0, le=600)] | None = None
     open_s: Annotated[float, Field(gt=0, le=600)] | None = None
+    amber_s: Annotated[float, Field(ge=0.1, le=60)] | None = None
+    countdown: bool = False
     probability_closed: Fraction | None = None
     wait_s: Annotated[float, Field(ge=0, le=3600)] | None = None
     source: str = Field(default="", max_length=100)
@@ -491,6 +493,11 @@ class Settings(Input):
     above_weight: Annotated[float, Field(ge=0, le=10000)] = 55
     reference_weight: Annotated[float, Field(ge=0, le=10000)] = 5
     event_visibility_m: Annotated[float, Field(ge=20, le=1000)] = 100
+    signal_bucket_s: Annotated[float, Field(ge=0.25, le=5)] = 1
+    stop_deceleration_mps2: Annotated[float, Field(gt=0, le=10)] = 3
+    signal_state_limit: Annotated[int, Field(ge=16, le=8192)] = 512
+    signal_draws: Annotated[int, Field(ge=100, le=5000)] = 1000
+    signal_seed: Annotated[int, Field(ge=0, le=2**32 - 1)] = 0
     traffic_light_closed_s: Annotated[float, Field(gt=0, le=600)] = 50
     traffic_light_open_s: Annotated[float, Field(gt=0, le=600)] = 40
     traffic_light_probability_closed: Fraction = 0.56
