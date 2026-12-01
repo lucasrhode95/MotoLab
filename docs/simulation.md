@@ -132,7 +132,10 @@ cold that narrowed when warm.
   Extra caps resolve standing starts, stopped finishes and the 120 m around
   speed-band and grade changes. Regular step lengths are rounded down to a
   small set to reuse calculations. Authored points and zone boundaries can
-  create shorter remainders.
+  create shorter remainders. Knots closer than a millimetre — an event
+  distance rounded to six decimals beside an unrounded limit change from the
+  same OSM node — collapse into one station so no sliver interval is built; an
+  event keeps its exact position and the neighbouring knot is dropped.
 - The speed lattice is normally 0.5 m/s. At the first half meter, the model
   adds speeds that split the initial constant-acceleration 1 m command.
   Short cells at high speed would hide gentle speed changes on a discrete
@@ -441,7 +444,10 @@ Overlapping observations are evaluated jointly, including colour changes
 during another light's wait. When the configurable joint state budget is
 exceeded, farther lights use the binary observation and fixed-wait model.
 The result identifies those lights. Pooled-label search, SCIP, and the
-continuous speed refinement are skipped for probabilistic routes.
+continuous speed refinement are skipped for probabilistic routes. When no
+policy can handle every outcome, the failure reports the deepest dead
+visibility station; every reveal in front of it is dead only because
+infeasibility propagates backward.
 
 Expected fuel, time, and score come from the backward pass. Expected time
 is used for the safety bound and the arrival target. Penalizing the

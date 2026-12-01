@@ -428,6 +428,7 @@ class CyclePolicy:
         graph, edges = self.graph, self.edges
         price = edges.costs + time_price * edges.time_s + fuel_price * edges.fuel_kg
         pending, packed, decisions = {}, {}, [None] * graph.count
+        dead = None
         for stage in range(graph.count - 1, -1, -1):
             if progress is not None:
                 progress(graph.count - stage)
@@ -507,9 +508,14 @@ class CyclePolicy:
             if self.reveals[stage] and not any(
                 np.isfinite(v[0]).any() for v in pending[stage].values()
             ):
-                self.dead_reveal = stage
+                # Stages descend, so the first dead reveal is the deepest one.
+                # Later ones are dead only because infeasibility propagates.
+                if dead is None:
+                    dead = stage
             pending.pop(stage + self.max_span, None)
             packed.pop(stage + self.max_span, None)
+        if dead is not None:
+            self.dead_reveal = dead
         return pending[0][()][:, graph.source], decisions
 
     def follow(self, decisions, rng, *, green_only=False):

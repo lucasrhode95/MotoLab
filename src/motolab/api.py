@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, Field, StringConstraints, ValidationError
 
-from .domain import Draft, Input, Name, Route, Settings, Vehicle
+from .domain import Draft, Fraction, Input, Name, Route, Settings, Vehicle
 from .optimizer import replay_cycle_draw
 from .route_import import Place, import_route, preview_route, search_places
 from .storage import Store, Worker, read_json, resolved_inputs, route_data
@@ -48,6 +48,7 @@ class RouteImport(RouteEndpoints):
     departure: AwareDatetime | None = None
     name: Name | None = None
     road_condition: Literal["forecast", "dry", "wet"] | None = None
+    min_speed_fraction: Fraction = 0.5
 
 
 IMPORT_STEPS = ("route", "map", "elevation", "weather", "assemble")
@@ -136,6 +137,7 @@ class ImportJobs:
                 departure=request.departure,
                 name=request.name,
                 road_condition=request.road_condition,
+                min_speed_fraction=request.min_speed_fraction,
                 cached_overpass=self.store.cached_overpass,
                 progress=self._report(key),
             )

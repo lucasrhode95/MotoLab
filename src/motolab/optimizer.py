@@ -81,7 +81,7 @@ def validate_first_stop(route, vehicle, settings):
     if not stops:
         return
     chassis, drivetrain = vehicle.chassis, vehicle.drivetrain
-    lookup = RouteLookup(route, settings.min_speed_fraction)
+    lookup = RouteLookup(route)
     fuel = (settings.fuel_in_tank_l(vehicle) or 0) * vehicle.fuel.density_kg_l
     mass = vehicle.mass_kg(fuel, settings.payload_kg)
     # Upper bounds on braking help from grade, tire rolling loss, drag and
@@ -235,7 +235,7 @@ class RouteModel:
         grid_scale: float = 1.0,
         signals=(),
     ):
-        self.route = RouteLookup(route, settings.min_speed_fraction)
+        self.route = RouteLookup(route)
         self.vehicle = vehicle
         self.settings = settings
         self.grid_scale = grid_scale
@@ -1742,8 +1742,10 @@ class RouteModel:
             else "disabled"
         )
         events = ", ".join(nearby) or "none"
+        # A sliver interval would round both endpoints to the same text.
+        digits = ".2f" if right - left >= 0.1 else ".4f"
         return (
-            f"Station {right:.2f} m is unreachable from {left:.2f} m "
+            f"Station {right:{digits}} m is unreachable from {left:{digits}} m "
             f"({right - left:.3f} m interval, grade {road.grade_sin:+.1%}, "
             f"speed band {band}, nearby events: {events}). {cause}"
         )
