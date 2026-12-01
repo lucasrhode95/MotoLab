@@ -442,7 +442,9 @@ class RouteLookup:
         self.length = route.length_m
         self.min_speed_fraction = route.min_speed_fraction
         self.min_speed_overrides = route.min_speed_overrides
-        self.min_speed_starts = [section.start_m for section in self.min_speed_overrides]
+        self.min_speed_starts = [
+            section.start_m for section in self.min_speed_overrides
+        ]
         self.series = {}
         self.knots = []
         self.mapped_limits = (
