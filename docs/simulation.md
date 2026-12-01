@@ -363,7 +363,11 @@ limits, for example in a jam or where traffic exceeds the posted limit.
 Traffic sets the pace: the effective band then stretches to include the
 average, so riding with traffic carries no band penalty.
 The provisional weights are 22 for below, 55 for above, and 5 for average
-deviation. A rolling finish must meet the minimum of the final traversed
+deviation. A minimum-speed section replaces the band's minimum inside
+`[start_m, end_m)`, capped at the local maximum, so a stretch where traffic
+expects more can be held above the default. A section above the maximum gives
+a minimum equal to the maximum. A rolling finish must meet the minimum of the
+final traversed
 section when targets are enabled. The speed chart switch ignores its saved speed targets, penalties, diagnostics,
 and rolling finish minimum when off. The optional arrival target is
 independent of that switch.

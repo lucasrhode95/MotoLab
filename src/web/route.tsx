@@ -5,8 +5,8 @@ import type { Series } from "./chart";
 import { Balloon, Check, Field as InputField, Numeric, RoadConditionInput } from "./inputs";
 import { MapImport } from "./mapimport";
 import { RouteMap } from "./routemap";
-import { api, bounds, downloadRoute, mappedLimitValues, number } from "./model";
-import type { Conditions, Draft, Field, Point, RoadConditionOverride, Route, RouteEvent, Settings } from "./model";
+import { api, bounds, downloadRoute, effectiveMinimumValues, mappedLimitValues, number, sectionsFromLimits } from "./model";
+import type { Conditions, Draft, Field, MinSpeedOverride, Point, RoadConditionOverride, Route, RouteEvent, Settings } from "./model";
 
 const speedFields = ["min_speed_mps", "reference_speed_mps", "max_speed_mps"] as const;
 const defaultValues: Conditions = {
@@ -119,6 +119,9 @@ function reversedRoute(route: Route): Route {
     road_condition_overrides: route.road_condition_overrides?.map(section => ({
       ...section, start_m: route.length_m - section.end_m, end_m: route.length_m - section.start_m,
     })).reverse(),
+    min_speed_overrides: route.min_speed_overrides?.map(section => ({
+      ...section, start_m: route.length_m - section.end_m, end_m: route.length_m - section.start_m,
+    })).reverse(),
     speed_limits: route.speed_limits?.map((entry, index, entries) => ({
       distance_m: route.length_m - (entries[index + 1]?.distance_m ?? route.length_m),
       max_speed_mps: entry.reverse_max_speed_mps,
@@ -135,6 +138,12 @@ function routeError(route: Route) {
   for (const section of route.road_condition_overrides ?? []) {
     if (section.start_m < previousEnd || section.end_m <= section.start_m || section.end_m > route.length_m)
       return "Road condition overrides must fit within the route and cannot overlap.";
+    previousEnd = section.end_m;
+  }
+  previousEnd = 0;
+  for (const section of route.min_speed_overrides ?? []) {
+    if (section.start_m < previousEnd || section.end_m <= section.start_m || section.end_m > route.length_m)
+      return "Minimum-speed sections must fit within the route and cannot overlap.";
     previousEnd = section.end_m;
   }
   const elevation = fieldSamples(route, "elevation_m");
@@ -210,6 +219,58 @@ function RoadOverrides({ route, readonly, apply }: { route: Route; readonly: boo
           <button type="button" onClick={() => edit(undefined)}>Cancel</button><button type="submit">Apply section</button>
         </div>
       </form>}
+    </div>
+  </details>;
+}
+
+function MinimumSpeedSections({ route, readonly, apply }: { route: Route; readonly: boolean; apply: (route: Route) => boolean }) {
+  const sections = route.min_speed_overrides ?? [];
+  const [editing, edit] = useState<number>();
+  const [section, setSection] = useState<MinSpeedOverride>({ start_m: 0, end_m: 0, min_speed_mps: 60 / 3.6 });
+  const [limitKmh, setLimitKmh] = useState(80);
+  const [minimumKmh, setMinimumKmh] = useState(60);
+  const mapped = !!route.speed_limits?.length;
+  const start = (index: number) => {
+    edit(index);
+    setSection(sections[index] ?? { start_m: 0, end_m: 0, min_speed_mps: minimumKmh / 3.6 });
+  };
+  return <details className="road-overrides">
+    <summary>Minimum speed sections {sections.length ? `(${sections.length})` : ""}</summary>
+    <div className="controls">
+      <small>Raise the minimum speed on stretches where traffic expects more, for example a highway.
+        The plan is penalized for riding below it. It cannot exceed the speed limit.</small>
+      {sections.map((item, index) => <div className="heading" key={item.start_m}>
+        <span>{number(item.start_m)}–{number(item.end_m)} m · {number(item.min_speed_mps * 3.6, 0)} km/h</span>
+        {!readonly && <button type="button" onClick={() => start(index)}>Edit</button>}
+      </div>)}
+      {!readonly && editing === undefined && <button type="button" disabled={sections.length >= 200} onClick={() => start(sections.length)}>Add section</button>}
+      {!readonly && editing !== undefined && <form className="controls" onSubmit={event => {
+        event.preventDefault();
+        const next = sections.filter((_, index) => index !== editing);
+        next.push(section);
+        next.sort((a, b) => a.start_m - b.start_m);
+        if (apply({ ...route, min_speed_overrides: next })) edit(undefined);
+      }}>
+        <Numeric label="Section start (m)" min={0} max={route.length_m} value={section.start_m} change={value => { if (value !== null) setSection({ ...section, start_m: value }); }} />
+        <Numeric label="Section end (m)" min={0} max={route.length_m} value={section.end_m} change={value => { if (value !== null) setSection({ ...section, end_m: value }); }} />
+        <Numeric label="Minimum speed (km/h)" min={0} max={1080} value={Math.round(section.min_speed_mps * 3.6 * 100) / 100}
+          change={value => { if (value !== null) setSection({ ...section, min_speed_mps: value / 3.6 }); }} />
+        <div className="actions">
+          {editing < sections.length && <button type="button" className="danger" onClick={() => {
+            if (apply({ ...route, min_speed_overrides: sections.filter((_, index) => index !== editing) })) edit(undefined);
+          }}>Remove</button>}
+          <button type="button" onClick={() => edit(undefined)}>Cancel</button><button type="submit">Apply section</button>
+        </div>
+      </form>}
+      {!readonly && mapped && <div className="form-grid">
+        <Numeric label="Roads with a limit of at least (km/h)" min={0} max={300} value={limitKmh}
+          change={value => { if (value !== null) setLimitKmh(value); }} />
+        <Numeric label="get a minimum of (km/h)" min={0} max={300} value={minimumKmh}
+          change={value => { if (value !== null) setMinimumKmh(value); }} />
+        <button type="button" disabled={editing !== undefined} onClick={() => {
+          if (apply({ ...route, min_speed_overrides: sectionsFromLimits(route, limitKmh, minimumKmh) })) edit(undefined);
+        }}>Fill from speed limits</button>
+      </div>}
     </div>
   </details>;
 }
@@ -582,6 +643,7 @@ export function RouteEditor({ draft, readonly, change }: {
           forecast={route.points.some(point => point.rain_age_hours != null) || route.defaults.rain_age_hours != null}
           change={road_condition => change({ ...draft, route: { ...route, road_condition } })} />
         <RoadOverrides route={route} readonly={readonly} apply={applyRoute} />
+        <MinimumSpeedSections route={route} readonly={readonly} apply={applyRoute} />
         {route.osm_data_status === "unavailable" && <small className="error">OpenStreetMap traffic controls and speed limits were unavailable at import.</small>}
         {route.osm_data_status === "cached" && <small>Traffic controls and speed limits came from a previous lookup for this route.</small>}
         {!readonly && <button onClick={() => setMapOpen(true)}>Route from map</button>}
@@ -621,16 +683,17 @@ export function RouteEditor({ draft, readonly, change }: {
           const series: Series[] = group.fields.map((field, i) => ({
             key: field, label: group.names?.[i] ?? group.title,
             color: isSpeed && !hasMappedLimits ? chartColors[i === 1 ? 0 : i === 0 ? 1 : 2] : chartColors[0], dash: isSpeed && !hasMappedLimits && i !== 1,
-            step: isSpeed, values: fieldSamples(route, field).map(([x, y]) => [x, ui(field, y)]),
+            step: isSpeed, values: isSpeed && !hasMappedLimits && field === "min_speed_mps" && route.min_speed_overrides?.length
+              ? effectiveMinimumValues(route) : fieldSamples(route, field).map(([x, y]) => [x, ui(field, y)]),
           }));
           if (isSpeed && hasMappedLimits) series.push(
-            { key: "mapped-min", label: `Minimum (${Math.round(100 * route.min_speed_fraction)}% of the limit)`, color: chartColors[1], step: true, dash: true, values: mappedLimitValues(route, route.min_speed_fraction) },
+            { key: "mapped-min", label: `Minimum (${Math.round(100 * route.min_speed_fraction)}% of the limit${route.min_speed_overrides?.length ? ", or your section" : ""})`, color: chartColors[1], step: true, dash: true, values: effectiveMinimumValues(route) },
             { key: "mapped-max", label: "Mapped speed limit", color: chartColors[2], step: true, dash: true, values: mappedLimitValues(route, 1) },
           );
           const range = chartRange(series, group.padding);
           return <Chart key={group.title} title={group.title} unit={group.unit} series={series} range={range} length={route.length_m}
             help={group.fields[0] === "curvature_per_m" ? "Curvature is estimated from the map at import. Click a point to set its radius in metres." : isSpeed ? hasMappedLimits
-              ? "Dashed lines show the mapped speed limit and the configured share of it. Gaps indicate unknown limits. The solid average is an editable OSRM routing estimate."
+              ? "Dashed lines show the mapped speed limit and the minimum: the configured share of the limit, or the minimum-speed sections you added. Gaps indicate unknown limits. The solid average is an editable OSRM routing estimate."
               : speedHelp : undefined} disabled={disabled}
             headingAction={isSpeed ? <button type="button" role="switch" aria-label="Use speed targets"
               aria-checked={speedEnabled} disabled={readonly} className="speed-switch" onClick={toggleSpeed} /> : undefined}
