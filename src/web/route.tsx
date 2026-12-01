@@ -236,6 +236,7 @@ function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, cha
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [form, setForm] = useState<RouteEvent | null>(null);
   const [issue, setIssue] = useState("");
+  const [anchorY, setAnchorY] = useState(8);
   const [drag, setDrag] = useState<{ index: number; distance: number } | null>(null);
   const dragMoved = useRef(false);
   const defaultLight = (distance: number): RouteEvent => ({
@@ -244,11 +245,12 @@ function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, cha
     probability_closed: settings.traffic_light_probability_closed,
     wait_s: settings.traffic_light_wait_s, source: "",
   });
-  const addEvent = () => {
+  const addEvent = (anchor: number) => {
     const distance = rounded(bounds(cursor ?? (zoom.view[0] + zoom.view[1]) / 2, 0, route.length_m));
     setEditingIndex(null);
     setForm({ distance_m: distance, kind: "stop_sign", wait_s: settings.stop_sign_wait_s, source: "" });
     setIssue("");
+    setAnchorY(anchor);
   };
   const save = (event: FormEvent) => {
     event.preventDefault();
@@ -283,7 +285,7 @@ function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, cha
   return <div className="route-events-editor">
     <Chart title="Events" unit="" series={[]} range={[0, 1]} ticks={[0, 0.5, 1]} length={route.length_m}
       cursor={cursor} move={move} clear={() => { if (!drag) clear(); }} zoom={zoom}
-      headingAction={!readonly ? <button type="button" onClick={addEvent}>Add event</button> : undefined}>
+      headingAction={!readonly ? <button type="button" onClick={event => addEvent(event.currentTarget.getBoundingClientRect().bottom)}>Add event</button> : undefined}>
       {route.events.map((item, index) => {
         const distance = drag?.index === index ? drag.distance : item.distance_m;
         if (!visibleIn(distance, zoom.view)) return null;
@@ -306,15 +308,16 @@ function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, cha
             setDrag({ index, distance: next }); move(next);
           }} onPointerUp={() => {
             if (drag?.index === index) { moveEvent(index, drag.distance); setDrag(null); }
-          }} onPointerCancel={() => setDrag(null)} onClick={() => {
+          }} onPointerCancel={() => setDrag(null)} onClick={click => {
             if (readonly || dragMoved.current) { dragMoved.current = false; return; }
-            setEditingIndex(index); setForm({ ...item }); setIssue("");
+            setEditingIndex(index); setForm({ ...item }); setIssue(""); setAnchorY(click.clientY);
           }}>
           {eventSymbol(item)}
         </button>;
       })}
     </Chart>
-    {form && <form className="panel controls event-editor" onSubmit={save}>
+    {form && <form className="panel controls event-editor" onSubmit={save}
+      style={{ "--event-top": `${Math.max(8, Math.min(anchorY + 10, window.innerHeight - 480))}px` } as CSSProperties}>
       <div className="heading"><h3>{editingIndex === null ? "Add route event" : eventLabel(form)}</h3>
         <button type="button" className="icon-button" aria-label="Close event editor" onClick={() => { setForm(null); setIssue(""); }}>×</button></div>
       <Numeric label="Distance (m)" value={form.distance_m} min={0} max={route.length_m} change={value => {
