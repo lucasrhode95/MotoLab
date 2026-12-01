@@ -297,7 +297,7 @@ distance.
 | --- | --- |
 | Elevation, temperature, humidity, longitudinal wind | Linear interpolation between resolved values |
 | Explicit pressure | Linear if a valid series is supplied. Otherwise use the atmosphere model where pressure is absent, following a documented normalization rule |
-| Optional minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. Manual profiles define a preferred band (`0 ≤ min < max`) that stretches to include the average. Imported profiles keep their mapped maximum and use the route's `min_speed_fraction` of it as the minimum. The chart preserves the imported average and the solver tracks the closest in-band speed. Where a mapped limit is unknown, only average tracking applies. |
+| Optional minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. Manual profiles define a preferred band (`0 ≤ min < max`) that stretches to include the average. Imported profiles keep their mapped maximum and use the route's `min_speed_fraction` of it as the minimum. Minimum-speed sections (`min_speed_overrides`) replace the minimum on `[start_m, end_m)`, capped at the local maximum. The chart preserves the imported average and the solver tracks the closest in-band speed. Where a mapped limit is unknown, only average tracking applies. |
 | Surface | Piecewise constant. Supply as an optional field when the model supports it. |
 | Elevation-derived grade | Use the current elevation segment and the terminal segment at the endpoint. Expose any percent-grade convention explicitly |
 | Coordinates, curvature, other geometry | Optional when relevant. Establish semantics alongside geographic ingestion |
@@ -555,7 +555,7 @@ on narrow screens and keep chart rows tall enough to read and edit.
 | Area | Controls and data |
 | --- | --- |
 | Vehicle | Select or edit a profile by part. Each profile can include a free-text description and sources. |
-| Route | Set a manual distance or preview a road path, edit conditions and stop/signal events, toggle speed targets, set an optional arrival target, and transfer route JSON through the actions menu. |
+| Route | Set a manual distance or preview a road path, edit conditions, minimum-speed and road-condition sections and stop/signal events, toggle speed targets, set an optional arrival target, and transfer route JSON through the actions menu. |
 | Simulation | Configure Trip, Rider, Road & weather, Traffic signals, and Solver settings. |
 | Results | Show the saved plan, let the chart cursor locate it on the map, and export its route or result. |
 
