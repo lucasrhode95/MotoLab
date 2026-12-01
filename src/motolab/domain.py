@@ -312,6 +312,12 @@ class RoadConditionOverride(Input):
     condition: Literal["dry", "wet"]
 
 
+class MinSpeedOverride(Input):
+    start_m: Annotated[float, Field(ge=0)]
+    end_m: Annotated[float, Field(gt=0)]
+    min_speed_mps: Annotated[float, Field(ge=0, le=300)]
+
+
 class Route(Input):
     schema_version: Literal[1]
     osm_data_status: Literal["live", "cached", "unavailable"] | None = None
@@ -320,6 +326,10 @@ class Route(Input):
     time_goal_s: Annotated[float, Field(ge=0.06, le=86400)] | None = None
     road_condition: Literal["forecast", "dry", "wet"] = "dry"
     road_condition_overrides: list[RoadConditionOverride] = Field(
+        default_factory=list, max_length=200
+    )
+    # Manual minimum speed on a stretch, in the same style as the wet sections.
+    min_speed_overrides: list[MinSpeedOverride] = Field(
         default_factory=list, max_length=200
     )
     defaults: Conditions = Field(default_factory=Conditions)
@@ -342,6 +352,14 @@ class Route(Input):
             if not previous_end <= section.start_m < section.end_m <= self.length_m:
                 raise ValueError(
                     "Road condition sections must be within the route and cannot overlap"
+                )
+            previous_end = section.end_m
+        self.min_speed_overrides.sort(key=lambda section: section.start_m)
+        previous_end = 0.0
+        for section in self.min_speed_overrides:
+            if not previous_end <= section.start_m < section.end_m <= self.length_m:
+                raise ValueError(
+                    "Minimum-speed sections must be within the route and cannot overlap"
                 )
             previous_end = section.end_m
         limits = [entry.distance_m for entry in self.speed_limits]
@@ -423,6 +441,8 @@ class RouteLookup:
     def __init__(self, route: Route):
         self.length = route.length_m
         self.min_speed_fraction = route.min_speed_fraction
+        self.min_speed_overrides = route.min_speed_overrides
+        self.min_speed_starts = [section.start_m for section in self.min_speed_overrides]
         self.series = {}
         self.knots = []
         self.mapped_limits = (
@@ -506,6 +526,11 @@ class RouteLookup:
         self.speed_knots = {x for field in speed_fields for x in self.series[field].x}
         if self.mapped_limits is not None:
             self.speed_knots.update(self.mapped_limits.x)
+        self.speed_knots.update(
+            x
+            for section in self.min_speed_overrides
+            for x in (section.start_m, section.end_m)
+        )
         # An event distance is rounded to 6 decimals but a limit change is not,
         # so one OSM node can leave two knots 2e-7 m apart. A sliver interval
         # that short admits no speed transition, so knots closer than
@@ -566,21 +591,44 @@ class RouteLookup:
             self.series[field].at(distance, linear=False)[0] for field in SPEED_FIELDS
         )
 
+    def min_speed_at(self, distance: float):
+        """The manual minimum-speed section covering a distance, if any."""
+        index = bisect_right(self.min_speed_starts, distance) - 1
+        if index >= 0 and distance < self.min_speed_overrides[index].end_m:
+            return self.min_speed_overrides[index].min_speed_mps
+        return None
+
     def band_at(self, distance: float):
         """Effective (min, average, max) speeds at a distance.
 
         Manually authored bands stretch to include the traffic pace. Mapped
         limits stay fixed, and the tracking target uses the nearest bound if
-        the recorded pace falls outside them.
+        the recorded pace falls outside them. A minimum-speed section replaces
+        the minimum, capped at the band's maximum.
         """
         if not self.has_speed:
             return None
         minimum, average, maximum = self.authored_band_at(distance)
         if self.mapped_limits is not None:
             if maximum is None:
-                return 0.0, average, float("inf")
-            return minimum, max(minimum, min(average, maximum)), maximum
-        return min(minimum, average), average, max(maximum, average)
+                minimum, average, maximum = 0.0, average, float("inf")
+            else:
+                minimum, average, maximum = (
+                    minimum,
+                    max(minimum, min(average, maximum)),
+                    maximum,
+                )
+        else:
+            minimum, average, maximum = (
+                min(minimum, average),
+                average,
+                max(maximum, average),
+            )
+        section = self.min_speed_at(distance)
+        if section is not None:
+            minimum = min(section, maximum)
+            average = max(minimum, average)
+        return minimum, average, maximum
 
     def at(self, distance_m: float) -> LocalRoad:
         if not 0 <= distance_m <= self.length:
