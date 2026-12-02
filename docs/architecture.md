@@ -704,6 +704,13 @@ configurations. Add sensitivity analysis, uncertainty propagation, Monte Carlo
 experiments, confidence intervals, and comparison of model assumptions as the
 datasets justify them.
 
+The [Chopper Road 150 telemetry study](research/chopper-road-150-calibration.md)
+uses an offline forward replay with the production force and torque kernels.
+It keeps fitted road load in a local comparison profile. Coastdowns measure
+aggregate unloaded road losses, while engaged pulls constrain crank output
+and loaded transmission efficiency together. Fitting those terms separately
+requires independent observations.
+
 | Validation layer | Required evidence |
 | --- | --- |
 | Configuration and contracts | Valid and invalid inputs, unit conversion, derived values and overrides, uneven route spacing, interpolation, boundaries, defaults, and missing-data handling |

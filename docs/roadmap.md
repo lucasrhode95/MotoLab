@@ -61,6 +61,9 @@
   acceleration behavior as datasets allow. Depends on CAL-01 and relevant
   forward models. Compare fitted parameters with held-out observations where
   possible and report uncertainty, parameter correlations, and overfit risk.
+  The [Chopper Road 150 study](research/chopper-road-150-calibration.md) provides
+  a first road-load fit and held-out replay. Repeat controlled coastdowns and
+  measure loaded rollout and rpm before adopting parameters.
 - [ ] **CAL-03** Add assisted calibration screens after CAL-02 and UI-02.
   Guide observations, import raw data, show fit quality and uncertainty, and
   let users accept or reject candidate configuration updates.
