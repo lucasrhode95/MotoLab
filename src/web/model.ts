@@ -177,7 +177,8 @@ export type FuelSystem = Drivability & ({
   full_load_equivalence: number; fuel_cut_rpm: number | null;
 });
 export type Vehicle = {
-  schema_version: 2;
+  schema_version: 3;
+  kind: "motorcycle" | "car";
   name: string;
   description: string;
   engine: {
@@ -196,6 +197,7 @@ export type Vehicle = {
     operating_fluids_kg: number; tank_l: number; wheel_inertia_kg_m2: number; wheel_radius_m: number; drag_area_m2: number;
     rolling_coefficient: number; grip_coefficient: number; brake_limit_mps2: number;
     rear_share: number; cg_height_m: number; wheelbase_m: number;
+    drive_axle?: "front" | "rear" | "all";
   };
   fuel: { name: string; density_kg_l: number; lower_heating_value_mj_kg: number };
   start_stop: { enabled: boolean; minimum_stop_s: number; restart_fuel_idle_s: number };

@@ -8,10 +8,10 @@ from motolab.domain import (
     Draft,
     FuelInjection,
     LocalRoad,
+    Motorcycle,
     Route,
     RouteLookup,
     Settings,
-    Vehicle,
 )
 from motolab.optimizer import (
     CORNER_GRIP_LIMIT,
@@ -152,7 +152,7 @@ def test_engine_anchors_samples_and_bookkeeping(vehicle):
     )
     assert estimate_curve(sample_only).at(5650) == 6
     assert vehicle.mass_kg(8.1 * vehicle.fuel.density_kg_l, 80) == 208
-    dry = Vehicle.model_validate(
+    dry = Motorcycle.model_validate(
         {
             **vehicle.model_dump(),
             "chassis": {
@@ -225,19 +225,6 @@ def test_engine_core_and_fuel_systems(vehicle):
         assert high_torque < 0.9 * sea_torque
         per_torque = (high / high_torque) / (sea / sea_torque)
         assert bool(per_torque > 1.05) == richer
-
-
-def test_vehicle_schema_one_migrates(vehicle):
-    legacy = vehicle.model_dump(mode="json")
-    legacy["schema_version"] = 1
-    engine = legacy["engine"]
-    for key in ("displacement_cc", "fuel_system", "friction"):
-        engine.pop(key)
-    engine.update(idle_fuel_gps=0.045, base_bsfc_g_kwh=355, overrun_torque_nm=1.8)
-    upgraded = Vehicle.model_validate(legacy)
-    assert upgraded.schema_version == 2
-    assert upgraded.engine.fuel_system.kind == "carburetor"
-    assert upgraded.engine.displacement_cc == pytest.approx(150.5, abs=1)
 
 
 def test_clutch_engagement_energy(vehicle):
@@ -633,7 +620,7 @@ def test_stop_sign_requires_a_stop_and_charges_wait(vehicle):
     assert any(
         sample["speed_mps"] == 0 and sample["fuel_kg_s"] > 0 for sample in wait_trace
     )
-    stopped_vehicle = Vehicle.model_validate(
+    stopped_vehicle = Motorcycle.model_validate(
         {
             **vehicle.model_dump(),
             "start_stop": {
@@ -1347,7 +1334,7 @@ def test_tip_in_hesitates_longer_at_low_rpm_and_for_carburetors(vehicle):
     assert model.tip_in(2000.0, 0.0, 1e-3, 10.0)[0] == 0
     # Full opening at 2000 RPM: 0.1 s + 10 cycles / (2000 / 120) = 0.7 s.
     assert low_fuel == pytest.approx(0.2 * 1e-3 * 0.7)
-    injected = Vehicle.model_validate(
+    injected = Motorcycle.model_validate(
         {
             **vehicle.model_dump(),
             "engine": {

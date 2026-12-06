@@ -52,8 +52,12 @@ const carburetor: FuelSystem = { kind: "carburetor", part_load_equivalence: 1.08
 const injection: FuelSystem = { kind: "injection", part_load_equivalence: 1, idle_equivalence: 1,
   full_load_equivalence: 1.1, fuel_cut_rpm: 2000,
   lug_ceiling_fraction: 0.125, tip_in_cycles: 3, tip_in_lag_s: 0.05, tip_in_enrichment: 0.05 };
+const chassisLimits = {
+  motorcycle: { mass: [20, 1000], tank: 80, fluids: 20, cg: [0.1, 2.5], wheelbase: [0.5, 3], radius: [0.12, 0.6], drag: [0.1, 2] },
+  car: { mass: [500, 4500], tank: 200, fluids: 100, cg: [0.3, 1.2], wheelbase: [1.8, 4], radius: [0.25, 0.5], drag: [0.4, 3] },
+} as const;
 const blank: Vehicle = {
-  schema_version: 2, name: "", description: "",
+  schema_version: 3, kind: "motorcycle", name: "", description: "",
   engine: { displacement_cc: 150, idle_rpm: 1800, redline_rpm: 9500, peak_power: null, peak_torque: null, samples: [],
     fuel_system: carburetor, indicated_efficiency: 0.32, closed_pumping_mep_bar: 0.8, crank_inertia_kg_m2: 0.006, accessory_power_w: 100,
     friction: { constant_bar: 0.6, per_krpm_bar: 0.1, per_krpm2_bar: 0.012 } },
@@ -78,6 +82,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const vehicle = form ?? source;
+  const limits = chassisLimits[vehicle?.kind ?? "motorcycle"];
   const readOnly = Boolean(snapshot || profile?.builtin && !creating);
   const savedGears = (vehicle: Vehicle | undefined) => vehicle?.drivetrain.gears.join(", ") ?? "";
   useEffect(() => {
@@ -234,12 +239,15 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
             e.target.value === "dry" ? { mass_basis: "dry", reference_fuel_l: 0 } : { mass_basis: "running_order", operating_fluids_kg: 0 })}>
             <option value="running_order">Running order</option><option value="dry">Dry mass</option>
           </select></Field>
+          {vehicle.kind === "car" && <Field label="Driven axle" help="Which wheels the engine drives. Acceleration moves load to the rear, so a front-drive car loses traction as it accelerates."><select value={vehicle.chassis.drive_axle} disabled={readOnly} onChange={e => patch("chassis", { drive_axle: e.target.value as "front" | "rear" | "all" })}>
+            <option value="front">Front</option><option value="rear">Rear</option><option value="all">All wheels</option>
+          </select></Field>}
           <div className="form-grid">{([
-            ["reference_mass_kg", "Reference mass (kg)", 20, 1000], ["tank_l", "Tank capacity (L)", 0.001, 80],
-            ["wheel_inertia_kg_m2", "Wheel inertia, both wheels (kg·m²)", 0, 10],
-            ["reference_fuel_l", "Fuel included in reference mass (L)", 0, 80], ["operating_fluids_kg", "Operating fluids (kg)", 0, 20],
-            ["rear_share", "Rear weight share", 0.1, 0.9], ["cg_height_m", "Center of gravity height (m)", 0.1, 2.5],
-            ["wheelbase_m", "Wheelbase (m)", 0.5, 3], ["wheel_radius_m", "Effective wheel radius (m)", 0.12, 0.6], ["drag_area_m2", "Drag area (m²)", 0.1, 2],
+            ["reference_mass_kg", "Reference mass (kg)", ...limits.mass], ["tank_l", "Tank capacity (L)", 0.001, limits.tank],
+            ["wheel_inertia_kg_m2", "Wheel inertia, all wheels (kg·m²)", 0, 10],
+            ["reference_fuel_l", "Fuel included in reference mass (L)", 0, limits.tank], ["operating_fluids_kg", "Operating fluids (kg)", 0, limits.fluids],
+            ["rear_share", "Rear weight share", 0.1, 0.9], ["cg_height_m", "Center of gravity height (m)", ...limits.cg],
+            ["wheelbase_m", "Wheelbase (m)", ...limits.wheelbase], ["wheel_radius_m", "Effective wheel radius (m)", ...limits.radius], ["drag_area_m2", "Drag area (m²)", ...limits.drag],
             ["rolling_coefficient", "Rolling resistance coefficient", 0.003, 0.2], ["grip_coefficient", "Grip coefficient", 0.1, 1.5],
             ["brake_limit_mps2", "Maximum braking (m/s²)", 0.001, 15],
           ] as const).map(([key, label, min, max]) => {

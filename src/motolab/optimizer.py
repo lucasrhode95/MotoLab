@@ -32,7 +32,7 @@ from .signal_policy import Signal, SignalPolicy, price_policy
 from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
-MODEL_VERSION = "spatial-physics-v7"
+MODEL_VERSION = "spatial-physics-v8"
 OPTIMIZER_VERSION = "spatial-path-v15"
 SHIFT_COST_S = 0.25
 BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}

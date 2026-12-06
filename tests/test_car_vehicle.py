@@ -1,0 +1,173 @@
+"""Cars are their own vehicle type that shares the motorcycle solver."""
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from motolab.api import create_app
+from motolab.domain import Car, Motorcycle, Route, Settings, parse_vehicle
+from motolab.optimizer import RouteModel, solve
+from motolab.physics import G, drive_limits, estimate_curve
+from motolab.storage import BUILTIN, BUILTIN_VEHICLES, Store
+
+HB20 = "hyundai-hb20-1-6-at-2018"
+
+
+@pytest.fixture(scope="module")
+def store(tmp_path_factory):
+    return Store(tmp_path_factory.mktemp("cars"))
+
+
+@pytest.fixture(scope="module")
+def hb20(store):
+    return store.vehicle(HB20)
+
+
+@pytest.fixture(scope="module")
+def bike(store):
+    return store.vehicle(BUILTIN)
+
+
+def flat(length_m, limit_mps, minimum=0.5):
+    return Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": length_m,
+            "defaults": {"reference_speed_mps": limit_mps},
+            "speed_limits": [{"distance_m": 0, "max_speed_mps": limit_mps}],
+            "min_speed_fraction": minimum,
+        }
+    )
+
+
+def chassis_with(vehicle, **changes):
+    return {**vehicle.chassis.model_dump(mode="json"), **changes}
+
+
+def test_the_catalog_lists_both_vehicle_types(store, hb20, bike):
+    assert BUILTIN_VEHICLES == (BUILTIN, HB20)
+    listed = {record["id"]: record for record in store.vehicles()}
+    assert listed[BUILTIN]["builtin"] and listed[HB20]["builtin"]
+    assert isinstance(bike, Motorcycle) and bike.kind == "motorcycle"
+    assert isinstance(hb20, Car) and hb20.kind == "car"
+
+
+def test_the_kind_selects_the_vehicle_model(hb20, bike):
+    for vehicle in (hb20, bike):
+        assert parse_vehicle(vehicle.model_dump(mode="json")) == vehicle
+    data = hb20.model_dump(mode="json")
+    del data["kind"]
+    with pytest.raises(ValidationError):
+        parse_vehicle(data)
+    with pytest.raises(ValidationError):
+        parse_vehicle({**data, "kind": "truck"})
+
+
+def test_each_type_keeps_its_own_chassis_limits(hb20, bike):
+    # A car is heavier than any motorcycle and a motorcycle lighter than any car.
+    assert hb20.chassis.reference_mass_kg > 1000
+    with pytest.raises(ValidationError):
+        Motorcycle.model_validate(
+            {**bike.model_dump(mode="json"), "chassis": chassis_with(hb20)}
+        )
+    with pytest.raises(ValidationError):
+        Car.model_validate(
+            {
+                **hb20.model_dump(mode="json"),
+                "chassis": chassis_with(hb20, reference_mass_kg=300),
+            }
+        )
+
+
+def test_a_car_must_say_which_axle_drives(hb20):
+    chassis = chassis_with(hb20)
+    del chassis["drive_axle"]
+    with pytest.raises(ValidationError):
+        Car.model_validate({**hb20.model_dump(mode="json"), "chassis": chassis})
+
+
+def test_the_hb20_mass_follows_the_reference_fuel(hb20):
+    # 1,071 kg with 45 L of fuel in it, so an empty tank is lighter by that fuel.
+    fuel_kg = 45 * hb20.fuel.density_kg_l
+    assert hb20.mass_kg(0, 0) == pytest.approx(1071 - fuel_kg)
+    assert hb20.mass_kg(fuel_kg, 0) == pytest.approx(1071)
+    assert hb20.mass_kg(fuel_kg, 80) == pytest.approx(1151)
+
+
+@pytest.mark.parametrize(
+    ("axle", "expected"),
+    [("front", 6000 - 500), ("rear", 4000 + 500), ("all", 10000)],
+)
+def test_the_driven_load_depends_on_the_axle(hb20, axle, expected):
+    chassis = hb20.chassis.model_copy(update={"drive_axle": axle, "rear_share": 0.4})
+    assert chassis.driven_load_n(10000, 500) == pytest.approx(expected)
+
+
+def test_acceleration_unloads_a_front_drive_axle_and_loads_a_rear_drive_one(hb20):
+    normal = hb20.mass_kg(0, 0) * G
+    mass = hb20.mass_kg(0, 0)
+    grip = {}
+    for axle in ("front", "rear", "all"):
+        chassis = hb20.chassis.model_copy(update={"drive_axle": axle})
+        grip[axle] = [
+            float(drive_limits(chassis, normal, 0.0, mass, a)[0]) for a in (0.0, 3.0)
+        ]
+    still_front, hard_front = grip["front"]
+    still_rear, hard_rear = grip["rear"]
+    assert hard_front < still_front
+    assert hard_rear > still_rear
+    assert grip["all"][0] == pytest.approx(grip["all"][1])
+    # A front-drive car pulls its weight on the front axle: more than the rear share.
+    assert still_front > still_rear
+
+
+def test_the_hb20_engine_curve_matches_the_catalog(hb20):
+    curve = estimate_curve(hb20.engine)
+    assert curve.at(4500) == pytest.approx(16.0 * 9.80665)
+    power_w = curve.at(6000) * 6000 * 2 * np.pi / 60
+    assert power_w == pytest.approx(122 * 735.49875, rel=1e-3)
+
+
+def test_the_hb20_has_a_plan_with_all_the_gears_in_use(hb20):
+    result = solve(flat(3000, 25.0), hb20, Settings())
+    assert result["feasible"], result.get("reason")
+    gears = {sample["gear"] for sample in result["telemetry"]}
+    assert {1, 2}.issubset(gears) and max(gears) >= 5
+    assert result["summary"]["finish_speed_mps"] < 1.0
+
+
+def test_the_hb20_burns_more_per_kilometre_when_it_cruises_faster(hb20):
+    litres = {}
+    for kph in (60, 80, 110):
+        speed = kph / 3.6
+        result = solve(
+            flat(4000, speed, minimum=1.0),
+            hb20,
+            Settings(finish="rolling", start_speed_mps=speed),
+        )
+        assert result["feasible"], result.get("reason")
+        litres[kph] = result["summary"]["fuel_l"] / 4.0
+    assert litres[60] < litres[80] < litres[110]
+    # Steady 80 km/h in a small hatchback: about 5 L/100 km, never 2 or 12.
+    assert 0.03 < litres[80] < 0.09
+
+
+def test_the_route_model_runs_the_car_physics(hb20):
+    model = RouteModel(flat(500, 20.0), hb20, Settings(), estimate_curve(hb20.engine))
+    assert model.mass == pytest.approx(
+        hb20.mass_kg(10 * hb20.fuel.density_kg_l, 80), rel=0.01
+    )
+
+
+def test_the_api_stores_and_lists_a_car(tmp_path, hb20):
+    copy = hb20.model_dump(mode="json")
+    copy["name"] = "My car"
+    with TestClient(create_app(tmp_path)) as api:
+        created = api.post("/api/vehicles", json=copy)
+        assert created.status_code == 201, created.text
+        listed = {record["id"]: record for record in api.get("/api/vehicles").json()}
+        assert listed[created.json()["id"]]["vehicle"]["kind"] == "car"
+        assert HB20 in listed
+        bad = {**copy, "chassis": {**copy["chassis"], "drive_axle": "middle"}}
+        assert api.post("/api/vehicles", json=bad).status_code == 422

@@ -417,7 +417,7 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
                 force - crank
                 <= chassis.grip_coefficient
                 * model.road["grip_scale"][k]
-                * (normal * chassis.rear_share + transfer)
+                * chassis.driven_load_n(normal, transfer)
             )
             solver.Add(
                 force - crank

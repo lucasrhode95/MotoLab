@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from math import pi
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 RPM_TO_RAD_S = 2 * pi / 60
 POWER_UNITS = {"cv": 735.49875, "kW": 1000.0, "hp": 745.699872}
@@ -120,7 +120,7 @@ class FrictionMep(Input):
 
 
 class Engine(Input):
-    displacement_cc: Annotated[float, Field(ge=20, le=3000)]
+    displacement_cc: Annotated[float, Field(ge=20, le=8500)]
     idle_rpm: Annotated[float, Field(ge=400, le=4000)]
     redline_rpm: Annotated[float, Field(gt=400, le=24000)]
     peak_power: CatalogPower | None = None
@@ -144,7 +144,7 @@ class Drivetrain(Input):
     efficiency: Annotated[float, Field(ge=0.5, le=1)] = 0.91
     shift_time_s: Annotated[float, Field(ge=0.1, le=2)] = 0.35
     click_time_s: Annotated[float, Field(ge=0.05, le=2)] = 0.25
-    clutch_capacity_nm: Annotated[float, Field(gt=0, le=500)] = 16
+    clutch_capacity_nm: Annotated[float, Field(gt=0, le=3000)] = 16
 
     @model_validator(mode="after")
     def descending_gears(self):
@@ -153,18 +153,12 @@ class Drivetrain(Input):
         return self
 
 
-class Chassis(Input):
-    reference_mass_kg: Annotated[float, Field(ge=20, le=1000)]
+class ChassisBase(Input):
+    """Fields and checks shared by every road vehicle."""
+
     mass_basis: Literal["running_order", "dry"] = "running_order"
-    reference_fuel_l: Annotated[float, Field(ge=0, le=80)] = 0
-    operating_fluids_kg: Annotated[float, Field(ge=0, le=20)] = 0
-    tank_l: Annotated[float, Field(gt=0, le=80)]
     wheel_inertia_kg_m2: Annotated[float, Field(ge=0, le=10)] = 0.7
-    wheel_radius_m: Annotated[float, Field(ge=0.12, le=0.6)]
     rear_share: Annotated[float, Field(ge=0.1, le=0.9)] = 0.55
-    cg_height_m: Annotated[float, Field(ge=0.1, le=2.5)] = 0.59
-    wheelbase_m: Annotated[float, Field(ge=0.5, le=3)] = 1.285
-    drag_area_m2: Annotated[float, Field(ge=0.1, le=2)]
     rolling_coefficient: Annotated[float, Field(ge=0.003, le=0.2)]
     grip_coefficient: Annotated[float, Field(ge=0.1, le=1.5)] = 0.75
     brake_limit_mps2: Annotated[float, Field(gt=0, le=15)] = 6
@@ -180,75 +174,56 @@ class Chassis(Input):
         return self
 
 
+class MotorcycleChassis(ChassisBase):
+    reference_mass_kg: Annotated[float, Field(ge=20, le=1000)]
+    reference_fuel_l: Annotated[float, Field(ge=0, le=80)] = 0
+    operating_fluids_kg: Annotated[float, Field(ge=0, le=20)] = 0
+    tank_l: Annotated[float, Field(gt=0, le=80)]
+    wheel_radius_m: Annotated[float, Field(ge=0.12, le=0.6)]
+    cg_height_m: Annotated[float, Field(ge=0.1, le=2.5)] = 0.59
+    wheelbase_m: Annotated[float, Field(ge=0.5, le=3)] = 1.285
+    drag_area_m2: Annotated[float, Field(ge=0.1, le=2)]
+
+    def driven_load_n(self, normal_n, transfer_n):
+        """Vertical load on the driven rear wheel, given the load moved rearward."""
+        return normal_n * self.rear_share + transfer_n
+
+
+class CarChassis(ChassisBase):
+    reference_mass_kg: Annotated[float, Field(ge=500, le=4500)]
+    reference_fuel_l: Annotated[float, Field(ge=0, le=200)] = 0
+    operating_fluids_kg: Annotated[float, Field(ge=0, le=100)] = 0
+    tank_l: Annotated[float, Field(gt=0, le=200)]
+    wheel_radius_m: Annotated[float, Field(ge=0.25, le=0.5)]
+    cg_height_m: Annotated[float, Field(ge=0.3, le=1.2)] = 0.5
+    wheelbase_m: Annotated[float, Field(ge=1.8, le=4)] = 2.6
+    drag_area_m2: Annotated[float, Field(ge=0.4, le=3)]
+    drive_axle: Literal["front", "rear", "all"]
+
+    def driven_load_n(self, normal_n, transfer_n):
+        """Vertical load on the driven wheels, given the load moved rearward."""
+        if self.drive_axle == "front":
+            return normal_n * (1 - self.rear_share) - transfer_n
+        if self.drive_axle == "rear":
+            return normal_n * self.rear_share + transfer_n
+        return normal_n
+
+
 class Fuel(Input):
     name: Name = "Reference gasoline blend (assumed)"
     density_kg_l: Annotated[float, Field(ge=0.65, le=0.9)] = 0.755
     lower_heating_value_mj_kg: Annotated[float, Field(ge=20, le=50)] = 38.4
 
 
-def migrate_vehicle(data):
-    """Upgrade a schema 1 profile, whose fuel map used three empirical constants."""
-    if not isinstance(data, dict) or data.get("schema_version") != 1:
-        return data
-    data = {**data, "schema_version": 2}
-    engine = {
-        key: value
-        for key, value in data.get("engine", {}).items()
-        if key not in ("idle_fuel_gps", "base_bsfc_g_kwh", "overrun_torque_nm")
-    }
-    if "displacement_cc" not in engine:
-        torque = engine.get("peak_torque")
-        peak = (
-            torque["value"] * TORQUE_UNITS[torque["unit"]]
-            if torque
-            else max(
-                (
-                    TorqueSample.model_validate(sample).torque
-                    for sample in engine.get("samples", [])
-                ),
-                default=10,
-            )
-        )
-        # A small two-valve engine reaches about 9.5 bar BMEP at peak torque.
-        engine["displacement_cc"] = round(4 * pi * peak / 9.5e5 * 1e6, 1)
-    data["engine"] = engine
-    return data
-
-
-class Vehicle(Input):
-    schema_version: Literal[2] = 2
+class VehicleBase(Input):
+    schema_version: Literal[3] = 3
     name: Name
     description: str = Field(default="", max_length=2000)
     engine: Engine
     drivetrain: Drivetrain
-    chassis: Chassis
     fuel: Fuel = Field(default_factory=Fuel)
     start_stop: StartStop = Field(default_factory=StartStop)
     sources: str = Field(default="", max_length=20000)
-
-    @model_validator(mode="before")
-    @classmethod
-    def upgrade(cls, data):
-        data = migrate_vehicle(data)
-        if not isinstance(data, dict):
-            return data
-        data = dict(data)
-        if "market" in data:
-            data.setdefault("description", data.pop("market"))
-        if "provenance" in data:
-            notes = data.pop("provenance")
-            data.setdefault(
-                "sources",
-                "\n\n".join(
-                    "\n".join(
-                        part
-                        for part in (entry.get("note"), entry.get("reference"))
-                        if part
-                    )
-                    for entry in notes.values()
-                ),
-            )
-        return data
 
     @model_validator(mode="after")
     def reference_mass(self):
@@ -266,8 +241,27 @@ class Vehicle(Input):
         )
 
     def wheel_mass_kg(self) -> float:
-        """Translational mass equivalent to both wheels' spin inertia."""
+        """Translational mass equivalent to all wheels' spin inertia."""
         return self.chassis.wheel_inertia_kg_m2 / self.chassis.wheel_radius_m**2
+
+
+class Motorcycle(VehicleBase):
+    kind: Literal["motorcycle"] = "motorcycle"
+    chassis: MotorcycleChassis
+
+
+class Car(VehicleBase):
+    kind: Literal["car"] = "car"
+    chassis: CarChassis
+
+
+Vehicle = Annotated[Motorcycle | Car, Field(discriminator="kind")]
+vehicle_adapter = TypeAdapter(Vehicle)
+
+
+def parse_vehicle(data) -> Motorcycle | Car:
+    """Validate a vehicle profile; its ``kind`` selects the model."""
+    return vehicle_adapter.validate_python(data)
 
 
 class Conditions(Input):
@@ -681,7 +675,7 @@ class Settings(Input):
     # Continuous speeds for the graph's gear sequence: automatic when a long
     # route needs a coarser speed grid, always, or never.
     continuous_speeds: Literal["auto", "on", "off"] = "auto"
-    payload_kg: Annotated[float, Field(ge=0, le=350)] = 80
+    payload_kg: Annotated[float, Field(ge=0, le=600)] = 80
     initial_fuel_l: Annotated[float, Field(gt=0, le=80)] | None = 10
     use_speed_targets: bool = True
     fuel_weight: Fraction = 0.5
