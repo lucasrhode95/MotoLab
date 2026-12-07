@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { Advanced } from "./advanced";
-import { SearchPicker } from "./inputs";
+import { Field, SearchPicker } from "./inputs";
 import { MapPage } from "./mapimport";
 import { api, isPending, objectiveLabel, projectPath, runPath } from "./model";
 import type { Draft, Profile, Project, ProjectDetail, Result, Run, RunInfo, Settings } from "./model";
@@ -149,7 +149,7 @@ function Landing({ navigate }: { navigate: Navigate }) {
       </ul>}
       <dialog ref={dialog}>
         <form className="controls" onSubmit={create}><h2>New project</h2>
-          <label>Project name<input autoFocus required value={name} maxLength={80} onChange={e => setName(e.target.value)} /></label>
+          <Field label="Project name" help="A name to find the project by. A project holds one route, motorcycle and settings, plus its saved runs."><input autoFocus required value={name} maxLength={80} onChange={e => setName(e.target.value)} /></Field>
           {error && <p role="alert" className="error">{error}</p>}
           <div className="actions"><button type="button" onClick={() => dialog.current?.close()}>Cancel</button>
             <button className="primary" type="submit" disabled={busy || !name.trim()}>Create project</button></div>

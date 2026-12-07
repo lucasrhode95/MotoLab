@@ -429,6 +429,7 @@ export function MapPage({ track, waypoints = [], leave, imported, building }: {
           {weather && <label className="departure">Departure
             <input type="datetime-local" value={departure} disabled={busy}
               onChange={e => { const value = e.target.value; changeOption(() => setDeparture(value)); }} />
+            <Info label="Departure" help="When the trip starts, in your local time. Each point on the route takes the forecast for the hour the motorcycle gets there. The forecast reaches about 16 days ahead." />
           </label>}
           <details className="map-advanced">
             <summary><CogIcon />Advanced</summary>
