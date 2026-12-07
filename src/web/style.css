@@ -154,6 +154,15 @@ button.drag-handle:active { cursor: grabbing; }
 .light-handle:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); }
 .light-readout { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .light-action { display: flex; justify-content: flex-end; margin-top: -.2rem; }
+.wave-bar { display: flex; align-items: end; flex-wrap: wrap; gap: .5rem .7rem; padding: .4rem .6rem; margin-bottom: .45rem; border: 1px solid var(--accent); border-radius: .4rem; background: var(--field); }
+.wave-bar .error { flex-basis: 100%; margin: 0; }
+.route-event-marker .wave-badge { position: absolute; top: -7px; right: -7px; min-width: 1rem; height: 1rem; padding: 0 .18rem; border-radius: .5rem; background: var(--wave-color, var(--accent)); color: #102028; font-size: .62rem; font-weight: 700; line-height: 1rem; text-align: center; pointer-events: none; }
+.route-event-marker.wave-member { opacity: .45; }
+.route-event-marker.wave-member:hover, .route-event-marker.wave-member:focus-visible { opacity: 1; }
+.route-event-marker.picked { outline: 3px dashed var(--event-color); outline-offset: 2px; }
+.wave-bracket { position: absolute; top: calc(50% + 1.15rem); height: 0; border-top: 2px solid var(--wave-color); pointer-events: none; z-index: 3; }
+.wave-bracket .wave-tick { position: absolute; bottom: 0; width: 2px; height: 6px; background: var(--wave-color); transform: translateX(-1px); }
+.wave-bracket .wave-label { position: absolute; top: 2px; left: 0; font-size: .66rem; color: var(--wave-color); white-space: nowrap; }
 .stop-row { display: grid; gap: .4rem; align-items: end; grid-template-columns: minmax(0, 1fr) 5.6rem auto; }
 .address-search { min-width: 0; align-self: start; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .4rem; }
 .address-search :is(ul, small) { grid-column: 1 / -1; }
