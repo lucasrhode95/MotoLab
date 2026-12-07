@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AddressSearch } from "./addresssearch";
 import type { Endpoint } from "./addresssearch";
 import { Check, Field, Numeric, RoadConditionInput } from "./inputs";
@@ -8,6 +8,10 @@ import { RouteMap } from "./routemap";
 import type { MapView, Spot } from "./routemap";
 
 const locationKey = "motolab.recentRouteArea";
+const maxStops = 10;
+const defaultWait = 60;
+
+type StopPick = { point: Endpoint | null; wait: number };
 
 const importSteps: { key: ImportStepKey; label: string }[] = [
   { key: "route", label: "Road route" },
@@ -70,6 +74,7 @@ export function MapImport({ open, track, close, imported }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const [start, setStart] = useState<Endpoint | null>(null);
   const [end, setEnd] = useState<Endpoint | null>(null);
+  const [stops, setStops] = useState<StopPick[]>([]);
   const [center, setCenter] = useState<MapView | null>(recentArea);
   const pendingLocation = useRef<AbortController | null>(null);
   const [locationStatus, setLocationStatus] = useState("");
@@ -86,9 +91,13 @@ export function MapImport({ open, track, close, imported }: {
   const [starting, setStarting] = useState(false);
   const busy = starting || job?.status === "running";
   const [error, setError] = useState("");
-  const endpoints = start && end ? {
+  const stopPoints = useMemo(() => stops.flatMap(stop => stop.point ? [stop.point] : []), [stops]);
+  const stopsReady = stopPoints.length === stops.length;
+  const stopKey = stopPoints.map(point => `${point.lat},${point.lng}`).join("|");
+  const endpoints = start && end && stopsReady ? {
     start: { latitude: start.lat, longitude: start.lng },
     end: { latitude: end.lat, longitude: end.lng },
+    stops: stops.map(({ point, wait }) => ({ latitude: point!.lat, longitude: point!.lng, wait_s: wait })),
   } : null;
   const hasTrack = !!track?.length;
 
@@ -126,16 +135,17 @@ export function MapImport({ open, track, close, imported }: {
     setPreview(undefined);
     setBuilt(undefined);
     setPreviewError("");
-    if (!open || !start || !end) return;
+    if (!open || !start || !end || !stopsReady) return;
     const request = new AbortController();
     api<{ track: Track }>("/routes/preview", "POST", {
       start: { latitude: start.lat, longitude: start.lng },
       end: { latitude: end.lat, longitude: end.lng },
+      stops: stopPoints.map(point => ({ latitude: point.lat, longitude: point.lng })),
     }, request.signal)
       .then(reply => { if (!request.signal.aborted) setPreview(reply.track); })
       .catch(problem => { if (!request.signal.aborted) setPreviewError(problem.message); });
     return () => request.abort();
-  }, [open, start, end]);
+  }, [open, start, end, stopKey, stops.length]);
 
   useEffect(() => {
     if (!open) setJob(undefined);
@@ -193,6 +203,25 @@ export function MapImport({ open, track, close, imported }: {
     }
   }
 
+  function pickStop(index: number, endpoint: Endpoint, focus: boolean) {
+    pendingLocation.current?.abort();
+    setLocationStatus("");
+    setPreview(undefined);
+    setStops(previous => previous.map((stop, at) => at === index ? { ...stop, point: endpoint } : stop));
+    if (focus) setCenter({ ...endpoint, zoom: 15 });
+  }
+
+  function changeStops(change: (previous: StopPick[]) => StopPick[]) {
+    setPreview(undefined); setBuilt(undefined); setJob(undefined);
+    setStops(change);
+  }
+
+  // The road path does not depend on the wait, so only a built route goes stale.
+  function changeWait(index: number, wait: number) {
+    setBuilt(undefined); setJob(undefined);
+    setStops(previous => previous.map((stop, at) => at === index ? { ...stop, wait } : stop));
+  }
+
   function pickEndpoint(which: "start" | "end", endpoint: Endpoint, focus: boolean) {
     pendingLocation.current?.abort();
     setLocationStatus("");
@@ -207,7 +236,7 @@ export function MapImport({ open, track, close, imported }: {
     } catch { /* Storage can be unavailable. */ }
   }
 
-  const near = start ?? end ?? (track?.[0] ? { lat: track[0][1], lng: track[0][2] } : center);
+  const near = start ?? stopPoints[0] ?? end ?? (track?.[0] ? { lat: track[0][1], lng: track[0][2] } : center);
   const eventCount = (kind: RouteEvent["kind"]) => built?.route.events.filter(event => event.kind === kind).length ?? 0;
   const knownLimitDistance = built?.route.speed_limits?.reduce((total, entry, index, entries) =>
     total + (entry.max_speed_mps == null ? 0 : (entries[index + 1]?.distance_m ?? built.route.length_m) - entry.distance_m), 0) ?? 0;
@@ -216,22 +245,36 @@ export function MapImport({ open, track, close, imported }: {
       <button type="button" className="icon-button" aria-label="Close" onClick={() => dialog.current?.close()}>×</button></div>
     {open && <div className="address-fields form-grid">
       <AddressSearch label="Start" selected={start} near={near} disabled={busy} pick={point => pickEndpoint("start", point, true)} />
+      {stops.map((stop, index) => <div className="stop-row" key={index}>
+        <AddressSearch label={`Stop ${index + 1}`} selected={stop.point} near={near} disabled={busy}
+          pick={point => pickStop(index, point, true)} />
+        <Numeric label="Wait (s)" min={0} max={3600} step={1} value={stop.wait} disabled={busy}
+          help="How long the trip halts here before it drives on."
+          change={value => { if (value !== null) changeWait(index, value); }} />
+        <button type="button" disabled={busy} aria-label={`Remove stop ${index + 1}`}
+          onClick={() => changeStops(previous => previous.filter((_, at) => at !== index))}>Remove</button>
+      </div>)}
       <AddressSearch label="Destination" selected={end} near={near} disabled={busy} pick={point => pickEndpoint("end", point, true)} />
     </div>}
+    {open && stops.length < maxStops && <button type="button" disabled={busy}
+      onClick={() => changeStops(previous => [...previous, { point: null, wait: defaultWait }])}>Add stop</button>}
     <div className="heading">
-      <p className="muted">You can also click the map to choose each point.</p>
+      <p className="muted">You can also click the map to choose each point. A stop halts the trip for its wait time.</p>
       <button type="button" disabled={busy} onClick={() => locate()}>Use my location</button>
     </div>
     {locationStatus && <small role="status">{locationStatus}</small>}
-    {open && <RouteMap label="Pick route endpoints" track={built?.route.track ?? (start || end ? preview : track)} events={built?.route.events} start={start} end={end}
+    {open && <RouteMap label="Pick route endpoints" track={built?.route.track ?? (start || end ? preview : track)} events={built?.route.events} start={start} end={end} stops={stopPoints}
       center={center} onDrag={() => { pendingLocation.current?.abort(); setLocationStatus(""); }}
       pick={spot => {
         if (busy) return;
         const endpoint = { ...spot, label: `${spot.lat.toFixed(5)}, ${spot.lng.toFixed(5)}` };
+        const empty = stops.findIndex(stop => !stop.point);
+        if (start && end && empty >= 0) { pickStop(empty, endpoint, false); return; }
         if (start && end) setEnd(null);
         pickEndpoint(start && !end ? "end" : "start", endpoint, false);
       }} />}
-    {start && end && !preview && !previewError && <small role="status">Finding the road path…</small>}
+    {start && end && !stopsReady && <small role="status">Choose every stop, or remove it.</small>}
+    {start && end && stopsReady && !preview && !previewError && <small role="status">Finding the road path…</small>}
     {previewError && <p className="error" role="alert">{previewError}</p>}
     {job && job.status !== "completed" && <ImportChecklist job={job} />}
     {built && <div className="route-event-summary" role="status">

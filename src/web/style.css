@@ -72,6 +72,8 @@ dialog.map-dialog[open] { width: min(60rem, 96vw); display: grid; gap: .7rem; }
 .route-event-marker { position: absolute; z-index: 4; transform: translate(-50%, -50%); min-width: 1.8rem; min-height: 1.8rem; padding: 0; border: 1px solid var(--event-color); background: var(--panel); border-radius: 50%; line-height: 1; box-shadow: 0 0 0 2px #13202a; touch-action: none; }
 .route-event-marker:hover, .route-event-marker:focus-visible { box-shadow: 0 0 0 3px var(--event-color); }
 .event-editor { position: fixed; z-index: 6; top: var(--event-top, 10rem); right: 1rem; width: min(19rem, calc(100vw - 16px)); max-height: calc(100dvh - var(--event-top, 10rem) - 8px); overflow: auto; box-shadow: 0 12px 40px var(--shadow); border-color: var(--accent); }
+.address-fields:has(.stop-row) > .address-search { grid-column: 1 / -1; }
+.stop-row { display: grid; gap: .4rem; align-items: end; grid-template-columns: minmax(0, 1fr) 7rem auto; grid-column: 1 / -1; }
 .address-search { min-width: 0; align-self: start; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .4rem; }
 .address-search :is(ul, small) { grid-column: 1 / -1; }
 .address-search ul { display: grid; gap: .25rem; margin: 0; padding: 0; list-style: none; max-height: 10rem; overflow: auto; }

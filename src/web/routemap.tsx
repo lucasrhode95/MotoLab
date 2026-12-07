@@ -23,8 +23,10 @@ export function valueOnTrack(track: Track, distance: number): Spot {
   return { lat: startLat + (lat - startLat) * share, lng: startLng + deltaLng * share };
 }
 
-export function RouteMap({ label = "Route map", track = emptyTrack, distance = null, distanceRange, events = [], start, end, pick, center, onDrag }: {
-  label?: string; track?: Track; distance?: number | null; start?: Spot | null; end?: Spot | null;
+const noSpots: Spot[] = [];
+
+export function RouteMap({ label = "Route map", track = emptyTrack, distance = null, distanceRange, events = [], start, end, stops = noSpots, pick, center, onDrag }: {
+  label?: string; track?: Track; distance?: number | null; start?: Spot | null; end?: Spot | null; stops?: Spot[];
   distanceRange?: [number, number]; events?: RouteEvent[]; pick?: (spot: Spot) => void; center?: MapView | null; onDrag?: () => void;
 }) {
   const holder = useRef<HTMLDivElement>(null);
@@ -97,11 +99,16 @@ export function RouteMap({ label = "Route map", track = emptyTrack, distance = n
     const group = picks.current;
     if (!group) return;
     group.clearLayers();
-    for (const [point, text, color] of [[start, "Start", "#187361"], [end, "Destination", "#9c4b08"]] as const) {
+    const marks: [Spot | null | undefined, string, string][] = [
+      [start, "Start", "#187361"],
+      ...stops.map((stop, index): [Spot, string, string] => [stop, `Stop ${index + 1}`, "#5b4bb7"]),
+      [end, "Destination", "#9c4b08"],
+    ];
+    for (const [point, text, color] of marks) {
       if (point) L.circleMarker(point, { radius: 7, color: "white", fillColor: color, fillOpacity: 1 })
         .addTo(group).bindTooltip(text);
     }
-  }, [start, end]);
+  }, [start, end, stops]);
 
   useEffect(() => {
     const group = eventMarkers.current;

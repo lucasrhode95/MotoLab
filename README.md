@@ -43,6 +43,12 @@ when submitted, with an approximate area when available. A pasted coordinate pai
 (`-25.59629, -49.40125` or `25°34'39.3"S 49°23'43.4"W`), picks that point
 directly and is not sent to Photon.
 
+Choose **Add stop** to route through intermediate places, up to 10. Each stop
+has its own wait in seconds (60 by default). The trip halts there for that
+time, then continues, and the stop is added to the route as a stop-sign event.
+Map traffic controls within 20 m of a stop are replaced by it. A stop closer
+than 20 m to another stop, the start or the destination is rejected.
+
 Review the road path preview and set a departure time for a weather forecast,
 or turn it off. MotoLab uses OSRM for roads and typical speeds and Open-Meteo
 for elevation and weather. Map import needs an internet connection.

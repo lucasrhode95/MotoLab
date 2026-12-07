@@ -378,6 +378,15 @@ stores raw Overpass data alongside OSRM and Open-Meteo responses. OpenStreetMap
 coverage is incomplete; an unavailable Overpass service leaves a usable route
 and returns a warning. The importer does not currently use Mapillary.
 
+Intermediate stops are OSRM waypoints. OSRM returns one leg per waypoint pair,
+and each leg's annotations repeat the road segment that holds the waypoint, so
+`join_legs` merges the legs into one annotation list before everything else
+runs. The result is one route and one run. Each stop becomes a `stop_sign`
+event at its position along the route, with the stop's `wait_s`, so the
+optimizer halts and waits without a solver change. OSM events within 20 m of a
+stop are dropped, and stops closer than 20 m to each other or to the endpoints
+are rejected. The API accepts at most 10 stops.
+
 The importer runs as a background job. `POST /api/routes/imports` accepts the
 same endpoints, departure, name, road condition and minimum-speed share, and
 returns `202` with a job ID. `GET /api/routes/imports/{id}` reports the job's

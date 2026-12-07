@@ -23,6 +23,7 @@ from pydantic import ValidationError
 from .domain import Draft, Route, RouteLookup, parse_vehicle
 from .optimizer import MODEL_VERSION, OPTIMIZER_VERSION, solve, validate_first_stop
 from .physics import CURVE_METHOD, CurvePoint, TorqueCurve, estimate_curve
+from .route_import import join_legs
 
 BUILTIN = "haojue-chopper-road-150"
 BUILTIN_VEHICLES = (BUILTIN, "hyundai-hb20-1-6-at-2018")
@@ -353,7 +354,7 @@ class Store:
                     overpass.get("elements"), list
                 ):
                     continue
-                original = raw["osrm"]["routes"][0]["legs"][0]["annotation"]
+                original = join_legs(raw["osrm"]["routes"][0]["legs"])
                 if not all(
                     original.get(field) == annotation[field]
                     for field in ("nodes", "distance")
