@@ -156,7 +156,11 @@ cold that narrowed when warm.
   create shorter remainders. Knots closer than a millimetre — an event
   distance rounded to six decimals beside an unrounded limit change from the
   same OSM node — collapse into one station so no sliver interval is built; an
-  event keeps its exact position and the neighbouring knot is dropped.
+  event keeps its exact position and the neighbouring knot is dropped. The
+  launch and slow-departure cells widen with the speed lattice, because one
+  lattice jump of a slipping launch must fit inside a single cell; approach
+  cells keep their size, since braking and natural deceleration round to the
+  grid only once per glide, whatever the grid is.
 - The speed lattice is normally 0.5 m/s. At the first half meter, the model
   adds speeds that split the initial constant-acceleration 1 m command.
   Short cells at high speed would hide gentle speed changes on a discrete

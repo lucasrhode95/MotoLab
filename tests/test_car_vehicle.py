@@ -210,3 +210,47 @@ def test_a_full_throttle_run_to_100_kph_is_in_the_catalog_range(hb20):
     telemetry = result["telemetry"]
     reached = next(s["time_s"] for s in telemetry if s["speed_mps"] >= 100 / 3.6)
     assert 10.5 < reached < 14.0
+
+
+def downhill_start(length_m=400, drop_m=-6.0):
+    return Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": length_m,
+            "points": [
+                {"distance_m": 0, "elevation_m": 0},
+                {"distance_m": length_m, "elevation_m": drop_m},
+            ],
+        }
+    )
+
+
+def test_a_coarse_speed_grid_can_launch_from_rest_downhill(hb20):
+    # Reduced from a 37.7 km imported commute whose grid coarsens to 2 m/s:
+    # on the -1.5% start no slip speed could reach the next grid speed inside
+    # the 2 m launch cells, so the solve reported the route as infeasible.
+    route = downhill_start()
+    fine = solve(route, hb20, Settings(speed_step_mps=0.5, continuous_speeds="off"))
+    coarse = solve(route, hb20, Settings(speed_step_mps=2.0, continuous_speeds="off"))
+    assert fine["feasible"], fine.get("reason")
+    assert coarse["feasible"], coarse.get("reason")
+    # A real launch drives the route; creeping below first-gear idle speed
+    # would take several times longer.
+    assert coarse["summary"]["travel_time_s"] < 2 * fine["summary"]["travel_time_s"]
+
+
+def test_automatic_speed_coarsening_keeps_a_standing_start(hb20, monkeypatch):
+    # The same start through build_graph's own coarsening ladder, which is
+    # what long routes actually hit.
+    import motolab.optimizer as optimizer
+
+    monkeypatch.setattr(optimizer, "MAX_TRANSITIONS", 100_000)
+    result = solve(
+        downhill_start(),
+        hb20,
+        Settings(speed_step_mps=0.5, continuous_speeds="off"),
+    )
+    assert result["feasible"], result.get("reason")
+    assert result["solver"]["speed_step_mps"] == 2.0
+    assert "coarser" in result["solver"]["detail"]
+    assert result["summary"]["travel_time_s"] < 120

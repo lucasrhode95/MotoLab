@@ -6,6 +6,7 @@ from math import ceil, sqrt
 STEP_LENGTHS = (0.5, 1, 1.5, 2, 3, 5, 8, 12, 18, 25, 37, 50, 75, 100, 150, 200, 250)
 CHANGE_RADIUS_M = 120
 MAX_INTERVALS = 20000
+REFERENCE_SPEED_STEP = 0.5  # m/s; the default speed grid the cells were tuned for
 
 
 def distance_mesh(
@@ -21,6 +22,11 @@ def distance_mesh(
     knots = [0.0, *route.knots]
     signal_stops = set(signal_distances)
     low, high = settings.step_min_m, settings.step_max_m
+    # A coarser speed grid reaches its next speed in more distance, so the
+    # launch cells grow with it; one launch jump must fit inside one cell.
+    # Approach cells keep their size: braking and natural deceleration round
+    # to the grid only once per glide, whatever the grid is.
+    resolve = max(1.0, settings.speed_step_mps / REFERENCE_SPEED_STEP)
     lengths = sorted({low, high, *(step for step in STEP_LENGTHS if low < step < high)})
     stops = sorted(
         {
@@ -118,11 +124,11 @@ def distance_mesh(
                 )
                 expected = min(target, departing, arriving)
                 cap = high
-                if (
-                    (origin is not None or settings.start_speed_mps == 0)
-                    and departing < 5
-                    or arriving < 5
+                if (origin is not None or settings.start_speed_mps == 0) and (
+                    departing < 5
                 ):
+                    cap = min(cap, max(low, 2 * resolve))
+                if arriving < 5:
                     cap = min(cap, max(low, 2))
                 if arrival is not None:
                     distance_to_stop = arrival - x
@@ -143,21 +149,21 @@ def distance_mesh(
                     launch_distance = x - origin if origin is not None else x
                     if origin in signal_stops:
                         launch_cap = (
-                            2
+                            2 * resolve
                             if launch_distance < 8
-                            else 5
+                            else 5 * resolve
                             if launch_distance < 20
-                            else 12
+                            else 12 * resolve
                             if launch_distance < 40
                             else high
                         )
                     else:
                         launch_cap = (
-                            2
+                            2 * resolve
                             if launch_distance < 20
-                            else 5
+                            else 5 * resolve
                             if launch_distance < 50
-                            else 12
+                            else 12 * resolve
                         )
                     cap = min(cap, max(low, launch_cap))
                 change = bisect_left(changes, x - CHANGE_RADIUS_M)

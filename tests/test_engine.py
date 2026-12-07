@@ -773,8 +773,10 @@ def test_close_environment_sample_does_not_break_signal_relaunch(vehicle):
 
 
 def test_coarse_grid_relaunch_can_hold_speed_with_clutch_slip(vehicle):
-    # Reduced from the uphill stop on the imported commute. At 3.33 m/s,
-    # neither 1.36 m interval can reach the next 5 m/s speed on this grid.
+    # Reduced from the uphill stop on the imported commute. The launch cells
+    # scale with this grid, so the relaunch climbs to 10/3 m/s; the 1.36 m
+    # knot-to-knot cell cannot reach the next 5 m/s speed, so it holds that
+    # speed in slip instead.
     route = Route.model_validate(
         {
             "schema_version": 1,
@@ -797,7 +799,7 @@ def test_coarse_grid_relaunch_can_hold_speed_with_clutch_slip(vehicle):
     )
     result = solve(route, vehicle, settings)
     assert result["feasible"], result.get("reason")
-    held = next(row for row in result["plan"] if row["end_distance_m"] == 104.36)
+    held = next(row for row in result["plan"] if row["end_distance_m"] == 105.72)
     assert held["start_speed_mps"] == held["end_speed_mps"] == pytest.approx(10 / 3)
     assert held["clutch_slip_s"] == pytest.approx(held["motion_duration_s"])
     assert held["clutch_slip_j"] > 0
