@@ -27,6 +27,7 @@ drivetrain:
   shift_time_s: 0.35
   click_time_s: 0.25
   clutch_capacity_nm: 16
+  clutch_engage_s: 0.28
 chassis:
   reference_mass_kg: 128
   mass_basis: running_order

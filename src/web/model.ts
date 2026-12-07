@@ -190,7 +190,7 @@ export type Vehicle = {
     samples: { rpm: number; torque_nm?: number | null; power_w?: number | null }[];
   };
   drivetrain: {
-    primary_ratio: number; final_ratio: number; gears: number[]; efficiency: number; shift_time_s: number; click_time_s: number; clutch_capacity_nm: number;
+    primary_ratio: number; final_ratio: number; gears: number[]; efficiency: number; shift_time_s: number; click_time_s: number; clutch_capacity_nm: number; clutch_engage_s: number;
   };
   chassis: {
     reference_mass_kg: number; mass_basis: "running_order" | "dry"; reference_fuel_l: number;

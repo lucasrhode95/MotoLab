@@ -122,11 +122,14 @@ cold that narrowed when warm.
   automatic gearbox is not modeled: the driver picks gears freely, shifts take
   0.4 s and the clutch-slip launch stands in for the torque converter. Its
   gear ratios, drag area, rolling coefficient, inertias and weight distribution
-  are assumptions listed in the profile's sources. A hard 0–100 km/h run takes
-  about 14.5 s against the catalog's 11.0 s on gasoline, because the solver fixes
-  one gear per interval of up to 100 m and so shifts early. Steady cruise on a
-  flat road burns about 20 km/L at 80 km/h and 14.5 km/L at 110 km/h, on the
-  optimistic side of real-world figures.
+  are assumptions listed in the profile's sources. A coupled shift costs the
+  drivetrain's fixed clutch engagement (0.28 s on the bike, 0.05 s on the HB20),
+  the crank's synchronization time and the shift time. A hard 0–100 km/h run
+  takes about 13 s on the default 0.5 m/s speed lattice and 12.3 s on a 0.25 m/s
+  one, against 10.5 s from the vehicle model's own full-throttle physics and the
+  catalog's 11.0 s on gasoline. The lattice and the clutch-slip launch cause the
+  difference. Steady cruise on a flat road burns about 20 km/L at 80 km/h and
+  14.5 km/L at 110 km/h, on the optimistic side of real-world figures.
 - A standing start can select 1,800, 2,250, 3,000, 4,500 or 6,000 RPM on the
   bundled bike. The graph charges time and fuel for the initial spin-up.
   It holds the chosen RPM while the clutch slips until the gearbox catches up.

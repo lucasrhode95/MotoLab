@@ -145,6 +145,8 @@ class Drivetrain(Input):
     shift_time_s: Annotated[float, Field(ge=0.1, le=2)] = 0.35
     click_time_s: Annotated[float, Field(ge=0.05, le=2)] = 0.25
     clutch_capacity_nm: Annotated[float, Field(gt=0, le=3000)] = 16
+    # Fixed part of every clutch re-engagement, before the inertia-dependent sync.
+    clutch_engage_s: Annotated[float, Field(ge=0, le=1)] = 0.28
 
     @model_validator(mode="after")
     def descending_gears(self):

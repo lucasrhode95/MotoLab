@@ -171,3 +171,37 @@ def test_the_api_stores_and_lists_a_car(tmp_path, hb20):
         assert HB20 in listed
         bad = {**copy, "chassis": {**copy["chassis"], "drive_axle": "middle"}}
         assert api.post("/api/vehicles", json=bad).status_code == 422
+
+
+def test_the_clutch_engagement_time_is_part_of_every_shift(hb20, bike):
+    def delay(vehicle, **drivetrain):
+        changed = vehicle.model_copy(
+            update={"drivetrain": vehicle.drivetrain.model_copy(update=drivetrain)}
+        )
+        model = RouteModel(
+            flat(500, 20.0), changed, Settings(), estimate_curve(changed.engine)
+        )
+        return float(model.engagement(3, 15.0, 2)[0])
+
+    for vehicle in (hb20, bike):
+        slower = delay(
+            vehicle, clutch_engage_s=vehicle.drivetrain.clutch_engage_s + 0.2
+        )
+        assert slower - delay(vehicle) == pytest.approx(0.2)
+    # The car's own engagement time makes a shift cost little more than its shift time.
+    assert hb20.drivetrain.clutch_engage_s < bike.drivetrain.clutch_engage_s
+    assert delay(hb20) < hb20.drivetrain.shift_time_s + 0.3
+
+
+def test_a_full_throttle_run_to_100_kph_is_in_the_catalog_range(hb20):
+    # The catalog gives 11.0 s on gasoline. The solver's 0.5 m/s speed lattice
+    # costs a second or two against the vehicle model's own 10.5 s.
+    result = solve(
+        flat(320, 45.0, minimum=0.0),
+        hb20,
+        Settings(objective="performance", finish="rolling", high_rpm_threshold=1.0),
+    )
+    assert result["feasible"], result.get("reason")
+    telemetry = result["telemetry"]
+    reached = next(s["time_s"] for s in telemetry if s["speed_mps"] >= 100 / 3.6)
+    assert 10.5 < reached < 14.0

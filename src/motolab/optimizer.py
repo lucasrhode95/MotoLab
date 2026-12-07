@@ -1144,7 +1144,7 @@ class RouteModel:
         # Below idle, the first-gear launch slips at launch RPM instead.
         start = np.where(target > idle, start, target)
         difference = target - start
-        sync_time = 0.28 + np.minimum(
+        sync_time = self.vehicle.drivetrain.clutch_engage_s + np.minimum(
             0.45, self.crank_inertia * abs(difference) / self.clutch_torque_limit
         )
         delay = sync_time + (self.vehicle.drivetrain.shift_time_s if shifting else 0)

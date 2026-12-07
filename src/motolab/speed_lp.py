@@ -384,7 +384,7 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
                 # Drive is lost while the clutch re-engages: the delay's share of
                 # the interval, at a pessimistic speed, times the peak force.
                 quick = 1.2 * max(graph_speed[k], graph_speed[k + 1], 1.0)
-                sync = 0.28 + min(
+                sync = vehicle.drivetrain.clutch_engage_s + min(
                     0.45,
                     model.crank_inertia
                     * abs(quick * omega - engine.idle_rpm * RPM_TO_RAD_S)
