@@ -258,13 +258,6 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
               change={value => { if (value !== null) patch("chassis", { [key]: value }); }} />;
           })}</div>
         </>}
-        {readOnly ? vehicle.sources && <div className="vehicle-sources">
-          <h3>Sources</h3>
-          <p className="free-text">{vehicle.sources.split(/(https?:\/\/[^\s<>"']+)/g).map((part, index) => index % 2
-            ? <a key={index} href={part} target="_blank" rel="noreferrer">{part}</a> : part)}</p>
-        </div> : <Field label="Sources"><textarea rows={4} maxLength={20000} value={vehicle.sources} onChange={e => {
-          setForm({ ...vehicle, sources: e.target.value }); edit(true);
-        }} /></Field>}
         {!readOnly && <div className="actions"><button className="primary" disabled={!dirty || busy || !vehicle.name.trim()} onClick={() => void save()}>Save changes</button>
           {dirty && <button disabled={busy} onClick={() => {
             setForm(null); setCreating(false); setRatios(savedGears(source)); setError(""); edit(false);
@@ -273,5 +266,14 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
       {error && <p className="error" role="alert">{error}</p>}
       </section>
     </div>
+    {vehicle && (vehicle.sources || !readOnly) && <details className="panel vehicle-sources">
+      <summary><h3>Sources</h3></summary>
+      {readOnly
+        ? <p className="free-text">{vehicle.sources.split(/(https?:\/\/[^\s<>"']+)/g).map((part, index) => index % 2
+          ? <a key={index} href={part} target="_blank" rel="noreferrer">{part}</a> : part)}</p>
+        : <Field label="Where these values come from"><textarea rows={6} maxLength={20000} value={vehicle.sources} onChange={e => {
+          setForm({ ...vehicle, sources: e.target.value }); edit(true);
+        }} /></Field>}
+    </details>}
   </div>;
 }

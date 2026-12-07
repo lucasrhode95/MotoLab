@@ -243,6 +243,10 @@ button.marker:hover, button.marker.selected { background: var(--marker); }
 .check { display: flex; gap: .43rem; align-items: center; }
 .vehicle-layout { display: grid; grid-template-columns: minmax(18rem, 42%) minmax(0, 1fr); gap: 1rem; }
 .diagram { display: flex; flex-direction: column; gap: .75rem; }
+.vehicle-sources { margin-top: 1rem; }
+.vehicle-sources summary { cursor: pointer; }
+.vehicle-sources summary h3 { display: inline; margin: 0 0 0 .2rem; font-size: 1rem; }
+.vehicle-sources[open] summary { margin-bottom: .6rem; }
 .bike { min-height: 16rem; flex: 1 1 auto; display: grid; place-items: center; }
 .bike img { width: 100%; max-height: min(55dvh, 32rem); }
 .part-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
