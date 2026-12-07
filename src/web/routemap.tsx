@@ -42,14 +42,24 @@ const glyphs: Record<PointKind, string> = {
 };
 export const pointKind = (wait: number): PointKind => wait > 0 ? "stop" : "through";
 
-/** The badge as HTML, shared by the map pins and the labels beside the inputs. */
-export function pointBadge(kind: PointKind) {
-  return `<span class="route-point ${kind}" style="background:${pointColors[kind]}">` +
+/**
+ * The badge as HTML, shared by the map pins and the labels beside the inputs. A stop shows
+ * its number: filled with a pause mark when it halts, hollow when it passes through.
+ */
+export function pointBadge(kind: PointKind, number?: number, mark = true) {
+  const color = pointColors[kind];
+  if (number !== undefined) {
+    const pause = kind === "stop" && mark
+      ? `<span class="route-point-pause"><svg viewBox="0 0 16 16" fill="white" aria-hidden="true">${glyphs.stop}</svg></span>` : "";
+    const style = kind === "stop" ? `background:${color}` : `color:${color};border-color:${color}`;
+    return `<span class="route-point numbered ${kind}" style="${style}">${number}${pause}</span>`;
+  }
+  return `<span class="route-point ${kind}" style="background:${color}">` +
     (glyphs[kind] ? `<svg viewBox="0 0 16 16" fill="white" aria-hidden="true">${glyphs[kind]}</svg>` : "") + "</span>";
 }
 
-export function PointBadge({ kind }: { kind: PointKind }) {
-  return <span className="route-point-label" aria-hidden="true" dangerouslySetInnerHTML={{ __html: pointBadge(kind) }} />;
+export function PointBadge({ kind, number }: { kind: PointKind; number?: number }) {
+  return <span className="route-point-label" aria-hidden="true" dangerouslySetInnerHTML={{ __html: pointBadge(kind, number, false) }} />;
 }
 
 export function RouteMap({ label = "Route map", track = emptyTrack, distance = null, distanceRange, events = [], start, end, stops = noSpots, pick, move, highlight = null, center, onDrag }: {
@@ -147,12 +157,13 @@ export function RouteMap({ label = "Route map", track = emptyTrack, distance = n
     ];
     for (const [point, text, kind, ref] of marks) {
       if (!point) continue;
-      const size = kind === "through" ? 12 : 22;
+      const size = kind === "through" ? 18 : 22;
+      const number = typeof ref === "number" ? ref + 1 : undefined;
       const pin = L.marker(point, {
         draggable, keyboard: false, title: draggable ? `${text}: drag to move` : text,
         // Pass-through dots sit under the stops and ends, so those stay easy to grab.
         zIndexOffset: kind === "through" ? 0 : 500,
-        icon: L.divIcon({ className: `route-pick${draggable ? " draggable" : ""}`, html: pointBadge(kind), iconSize: [size, size], iconAnchor: [size / 2, size / 2] }),
+        icon: L.divIcon({ className: `route-pick${draggable ? " draggable" : ""}`, html: pointBadge(kind, number), iconSize: [size, size], iconAnchor: [size / 2, size / 2] }),
       }).addTo(group).bindTooltip(text);
       pins.current.set(ref, pin);
       if (!draggable) continue;

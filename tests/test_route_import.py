@@ -11,9 +11,12 @@ from motolab.domain import RouteLookup, Settings
 from motolab.optimizer import solve
 from motolab.route_import import (
     MAX_GRADE,
+    RATE_LIMIT_RETRIES,
+    RATE_LIMIT_WAIT_S,
     WIND_HEIGHT_FACTOR,
     ImportFailed,
     Place,
+    RateLimited,
     bearing,
     estimate_curvature,
     haversine,
@@ -577,6 +580,74 @@ def test_provider_errors_are_reported():
 
     with pytest.raises(ImportFailed, match="limit exceeded"):
         import_route(START, END, fetch=refusing)
+
+
+MINUTELY = (
+    "api.open-meteo.com refused the request: Minutely API request limit exceeded."
+)
+
+
+def test_rate_limited_elevation_waits_a_minute_and_retries(monkeypatch):
+    waits, notes = [], []
+    monkeypatch.setattr("motolab.route_import.sleep", waits.append)
+    provider, refused = fake_provider(), []
+
+    def throttled(url, params):
+        if url.endswith("elevation") and not refused:
+            refused.append(url)
+            raise RateLimited(MINUTELY)
+        return provider(url, params)
+
+    def progress(step, done=None, total=None, note=None):
+        if note is not None:
+            notes.append((step, note))
+
+    route, _ = import_route(START, END, fetch=throttled, progress=progress)
+    assert route.length_m > 0
+    assert waits == [RATE_LIMIT_WAIT_S]
+    assert notes == [
+        (
+            "elevation",
+            f"api.open-meteo.com rate limit reached. Retrying in {RATE_LIMIT_WAIT_S} s.",
+        ),
+        ("elevation", ""),
+    ]
+
+
+def test_rate_limit_that_persists_fails_the_import(monkeypatch):
+    waits = []
+    monkeypatch.setattr("motolab.route_import.sleep", waits.append)
+    provider = fake_provider()
+
+    def throttled(url, params):
+        if url.endswith("elevation"):
+            raise RateLimited(MINUTELY)
+        return provider(url, params)
+
+    with pytest.raises(RateLimited, match="Minutely"):
+        import_route(START, END, fetch=throttled)
+    assert len(waits) == RATE_LIMIT_RETRIES
+
+
+def test_http_429_is_reported_as_a_rate_limit(monkeypatch):
+    from urllib.error import HTTPError
+
+    from motolab.route_import import ELEVATION_URL, fetch_json
+
+    def refuse(request, timeout):
+        raise HTTPError(
+            request.full_url,
+            429,
+            "Too Many Requests",
+            {},
+            BytesIO(
+                b'{"error": true, "reason": "Minutely API request limit exceeded."}'
+            ),
+        )
+
+    monkeypatch.setattr("motolab.route_import.urlopen", refuse)
+    with pytest.raises(RateLimited, match=MINUTELY):
+        fetch_json(ELEVATION_URL, {"latitude": "0", "longitude": "0"})
 
 
 @pytest.mark.parametrize(
