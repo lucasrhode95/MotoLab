@@ -317,7 +317,15 @@ class RouteEvent(Input):
     countdown: bool = False
     probability_closed: Fraction | None = None
     wait_s: Annotated[float, Field(ge=0, le=3600)] | None = None
+    wave: str | None = None
     source: str = Field(default="", max_length=100)
+
+
+class Wave(Input):
+    """Lights timed so a rider at speed_mps meets green after the head light."""
+
+    name: Annotated[str, Field(min_length=1, max_length=20)]
+    speed_mps: Annotated[float, Field(gt=0, le=50)]
 
 
 class Waypoint(Input):
@@ -349,6 +357,7 @@ class Route(Input):
         default_factory=list, max_length=20000
     )  # (distance_m, latitude_deg, longitude_deg)
     events: list[RouteEvent] = Field(default_factory=list, max_length=20000)
+    waves: list[Wave] = Field(default_factory=list, max_length=100)
     # The map stops in route order, with their distance along the track.
     waypoints: list[Waypoint] = Field(default_factory=list, max_length=10)
     # The share of each mapped limit that became a minimum speed target. The
@@ -405,6 +414,54 @@ class Route(Input):
         distances = sorted(event.distance_m for event in self.events)
         if any(right - left < 5 for left, right in zip(distances, distances[1:])):
             raise ValueError("Route events must be at least 5 m apart")
+        names = [wave.name for wave in self.waves]
+        if len(set(names)) != len(names):
+            raise ValueError("Wave names must be unique")
+        known = set(names)
+        for event in self.events:
+            if event.wave is None:
+                continue
+            if event.wave not in known:
+                raise ValueError(
+                    f"The event at {event.distance_m:g} m names an unknown wave {event.wave!r}"
+                )
+            if event.kind != "traffic_light":
+                raise ValueError(
+                    f"Only traffic lights can join a wave; the "
+                    f"{event.kind.replace('_', ' ')} at {event.distance_m:g} m cannot"
+                )
+            if (event.mode or "probabilistic") != "probabilistic":
+                raise ValueError(
+                    f"Only probabilistic lights can join a wave; the light at "
+                    f"{event.distance_m:g} m is {event.mode}"
+                )
+        members = {}
+        for event in self.events:
+            if event.wave is not None:
+                members.setdefault(event.wave, []).append(event)
+        for wave in self.waves:
+            wave_members = sorted(
+                members.get(wave.name, []), key=lambda item: item.distance_m
+            )
+            if len(wave_members) < 2:
+                raise ValueError(f"Wave {wave.name} needs at least two traffic lights")
+            for event in wave_members[1:]:
+                if (
+                    event.cycle_s is not None
+                    or event.green_share is not None
+                    or event.amber_s is not None
+                    or event.probability_closed is not None
+                    or event.countdown
+                ):
+                    raise ValueError(
+                        f"The light at {event.distance_m:g} m is in wave {wave.name}; "
+                        "its timings come from the head light"
+                    )
+            for left, right in zip(wave_members, wave_members[1:]):
+                if right.distance_m - left.distance_m <= 30:
+                    raise ValueError(
+                        f"Lights in wave {wave.name} must be more than 30 m apart"
+                    )
         return self
 
 

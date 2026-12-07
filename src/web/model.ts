@@ -23,8 +23,10 @@ export type RouteEvent = {
   cycle_s?: number | null; green_share?: number | null;
   probability_closed?: number | null;
   amber_s?: number | null; countdown?: boolean;
-  wait_s?: number | null; source: string;
+  wait_s?: number | null; wave?: string | null; source: string;
 };
+/** Lights timed so a rider at speed_mps meets green after the head light. */
+export type Wave = { name: string; speed_mps: number };
 /** A stop chosen on the map, at its distance along the track. A 0 s wait passes through. */
 export type Waypoint = { distance_m: number; wait_s: number };
 export type Route = {
@@ -40,6 +42,7 @@ export type Route = {
   defaults: Conditions;
   points: Point[];
   events: RouteEvent[];
+  waves?: Wave[];
   /** The map stops in route order; the map page reopens with them. */
   waypoints?: Waypoint[];
   /** The share of each mapped limit that became a minimum speed; the map page reopens with it. */

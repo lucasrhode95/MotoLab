@@ -110,7 +110,8 @@ def simulated_route(draft):
     if draft.settings.use_events:
         return grid_route(draft.route, draft.settings.step_min_m)
     return grid_route(
-        draft.route.model_copy(update={"events": []}), draft.settings.step_min_m
+        draft.route.model_copy(update={"events": [], "waves": []}),
+        draft.settings.step_min_m,
     )
 
 
