@@ -104,10 +104,10 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
         {numeric("stop_sign_wait_s", "Stop sign wait (s)", 0, 600, { help: "Default seconds stopped at a stop sign, for signs that set none." })}
       </div>}
       {section === "Solver" && <>
-        <p className="muted">Finer grids and more signal states can improve resolution and increase solve time. Route breakpoints keep their exact positions.</p>
+        <p className="muted">Finer grids and more signal states can improve resolution and increase solve time. Events and speed-limit changes move to the nearest multiple of the minimum distance step.</p>
         {!readonly && <button type="button" className="solver-reset" onClick={resetSolver} disabled={!customized(settings, defaults, simulationGroups.Solver)}>Reset to defaults</button>}
         <div className="form-grid">
-          {numeric("step_min_m", "Minimum distance step (m)", 0.5, Math.min(50, settings.step_max_m), { step: 0.5, help: "The solver splits the route into intervals and picks speed, gear and clutch for each one. This is the shortest interval, used at starts, stops and other quick changes. Shorter is more precise and slower to solve." })}
+          {numeric("step_min_m", "Minimum distance step (m)", 0.5, Math.min(50, settings.step_max_m), { step: 0.5, help: "The solver splits the route into intervals and picks speed, gear and clutch for each one. Every interval boundary is a multiple of this step; events and speed-limit changes move to the nearest one. Shorter is more precise and slower to solve." })}
           {numeric("step_max_m", "Maximum distance step (m)", Math.max(2, settings.step_min_m), 250, { step: 0.5, help: "The longest interval, used on long steady stretches. Longer solves faster but can miss short speed changes." })}
           {numeric("interval_budget", "Interval budget", 20, 20000, { step: 1, optional: true, help: "Most intervals the route may be split into. The solver spreads them along the route: shorter where speed changes quickly, longer where it is steady, always between the minimum and maximum step. More intervals give a finer plan and a longer solve. Blank uses about one interval per 25 m, fewer when the solver would run out of room." })}
           {numeric("speed_step_mps", "Speed step (km/h)", 0.36, 18, { scale: 3.6, help: "Gap between the speeds the solver tries at each interval boundary. 1.8 km/h tries 0, 1.8, 3.6 km/h and so on. Smaller is more precise and slower to solve." })}
