@@ -399,10 +399,13 @@ function stopAtEndpoint(event: RouteEvent, length: number) {
     (event.kind === "stop_sign" || event.kind === "traffic_light" && event.mode !== "open");
 }
 
-function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, change }: {
+function EventsChart({ route, settings, readonly: locked, cursor, move, clear, zoom, change, toggle }: {
   route: Route; settings: Settings; readonly: boolean; cursor: number | null; move: (distance: number) => void; clear: () => void;
-  zoom: ReturnType<typeof useZoom>; change: (route: Route) => void;
+  zoom: ReturnType<typeof useZoom>; change: (route: Route) => void; toggle: () => void;
 }) {
+  const enabled = settings.use_events;
+  // Switched-off events keep their values but cannot be edited.
+  const readonly = locked || !enabled;
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [form, setForm] = useState<RouteEvent | null>(null);
   const [issue, setIssue] = useState("");
@@ -411,9 +414,7 @@ function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, cha
   const dragMoved = useRef(false);
   const defaultLight = (distance: number): RouteEvent => ({
     distance_m: distance, kind: "traffic_light", mode: "probabilistic",
-    closed_s: settings.traffic_light_closed_s, open_s: settings.traffic_light_open_s,
-    probability_closed: settings.traffic_light_probability_closed,
-    wait_s: settings.traffic_light_wait_s, source: "",
+    closed_s: settings.traffic_light_closed_s, open_s: settings.traffic_light_open_s, source: "",
   });
   const addEvent = (anchor: number) => {
     const distance = rounded(bounds(cursor ?? (zoom.view[0] + zoom.view[1]) / 2, 0, route.length_m));
@@ -454,9 +455,13 @@ function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, cha
   };
   return <div className="route-events-editor">
     <Chart title="Events" unit="" series={[]} range={[0, 1]} ticks={[0, 0.5, 1]} length={route.length_m}
-      help="Traffic lights, stop signs and give-way signs along the route, mostly from OpenStreetMap at import. Yellow lights change colour, green are always open, red always stop the rider. Click a symbol to edit it, drag it to move it, or use Add event."
-      cursor={cursor} move={move} clear={() => { if (!drag) clear(); }} zoom={zoom}
-      headingAction={!readonly ? <button type="button" onClick={event => addEvent(event.currentTarget.getBoundingClientRect().bottom)}>Add event</button> : undefined}>
+      help="Traffic lights, stop signs and give-way signs along the route, mostly from OpenStreetMap at import. Yellow lights change colour, green are always open, red always stop the rider. Click a symbol to edit it, drag it to move it, or use Add event. Turn the switch off to keep the events and ignore them during simulation."
+      cursor={cursor} move={move} clear={() => { if (!drag) clear(); }} zoom={zoom} disabled={!enabled}
+      headingAction={<>
+        <button type="button" role="switch" aria-label="Use events" aria-checked={enabled} disabled={locked}
+          className="speed-switch" onClick={() => { setForm(null); setEditingIndex(null); setIssue(""); toggle(); }} />
+        {!readonly && <button type="button" onClick={event => addEvent(event.currentTarget.getBoundingClientRect().bottom)}>Add event</button>}
+      </>}>
       {route.events.map((item, index) => {
         const distance = drag?.index === index ? drag.distance : item.distance_m;
         if (!visibleIn(distance, zoom.view)) return null;
@@ -532,7 +537,7 @@ type Selection = { distance: number; values: Conditions; anchor?: Anchor } & (
 );
 type Gesture = { group: Group; original: number | null; x: number; y: number; bounds: DOMRect; range: [number, number]; hovered: Field };
 
-const profileTabs = ["Speed", "Events", "Terrain", "Weather"] as const;
+const profileTabs = ["Speed", "Terrain", "Events", "Weather"] as const;
 type ProfileTab = typeof profileTabs[number];
 
 export function RouteEditor({ draft, readonly, change, openMap }: {
@@ -860,7 +865,8 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
         {tab === "Weather" && <RoadConditionChart route={route} readonly={readonly} cursor={cursor} move={setCursor}
           clear={() => setCursor(null)} zoom={zoom} change={next => change({ ...draft, route: next })} />}
         {tab === "Events" && <EventsChart route={route} settings={settings} readonly={readonly} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
-          change={next => change({ ...draft, route: next })} />}
+          change={next => change({ ...draft, route: next })}
+          toggle={() => change({ ...draft, settings: { ...settings, use_events: !settings.use_events } })} />}
       </div>
       <Axis length={route.length_m} cursor={cursor} view={zoom.view} />
       <ZoomBar zoom={zoom} />

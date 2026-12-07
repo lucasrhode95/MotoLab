@@ -104,9 +104,16 @@ def read_vehicle(text):
     return vehicle
 
 
+def simulated_route(draft):
+    """The draft route as the run sees it: without events when they are off."""
+    if draft.settings.use_events:
+        return draft.route
+    return draft.route.model_copy(update={"events": []})
+
+
 def make_request(draft, vehicle, project_id, run_id):
     curve = estimate_curve(vehicle.engine)
-    effective = draft.route
+    effective = simulated_route(draft)
     settings = draft.settings
     effective_settings = settings.model_dump(
         mode="json",
@@ -312,7 +319,7 @@ class Store:
     def save_draft(self, project, draft):
         with self.lock:
             vehicle = self.vehicle(draft.vehicle_id)
-            validate_first_stop(draft.route, vehicle, draft.settings)
+            validate_first_stop(simulated_route(draft), vehicle, draft.settings)
             atomic_json(
                 self.project(project) / "draft.json", draft.model_dump(mode="json")
             )
