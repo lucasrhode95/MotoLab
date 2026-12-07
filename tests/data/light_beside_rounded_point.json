@@ -1,0 +1,75 @@
+{
+ "schema_version": 1,
+ "length_m": 300.0,
+ "points": [
+  {
+   "distance_m": 0.0,
+   "elevation_m": 935.65,
+   "min_speed_mps": 13.3333,
+   "reference_speed_mps": 12.107073759678528,
+   "max_speed_mps": 16.6667
+  },
+  {
+   "distance_m": 9.9,
+   "min_speed_mps": 13.3333,
+   "max_speed_mps": 16.6667,
+   "min_speed_off": "after",
+   "max_speed_off": "after"
+  },
+  {
+   "elevation_m": 935.17,
+   "distance_m": 20.93
+  },
+  {
+   "distance_m": 50.0,
+   "reference_speed_mps": 13.313183189243
+  },
+  {
+   "elevation_m": 934.47,
+   "distance_m": 70.82
+  },
+  {
+   "elevation_m": 934.11,
+   "distance_m": 120.71
+  },
+  {
+   "distance_m": 161.93,
+   "min_speed_mps": 13.3333,
+   "max_speed_mps": 16.6667
+  },
+  {
+   "elevation_m": 933.89,
+   "distance_m": 170.6
+  },
+  {
+   "distance_m": 174.16,
+   "min_speed_mps": 13.3333,
+   "max_speed_mps": 16.6667,
+   "min_speed_off": "after",
+   "max_speed_off": "after"
+  },
+  {
+   "elevation_m": 933.67,
+   "distance_m": 220.49
+  },
+  {
+   "elevation_m": 932.9,
+   "distance_m": 270.38
+  },
+  {
+   "distance_m": 300.0,
+   "elevation_m": 932.5,
+   "reference_speed_mps": 13.313183189243
+  }
+ ],
+ "events": [
+  {
+   "distance_m": 161.931604,
+   "kind": "traffic_light",
+   "closed_s": 50.0,
+   "open_s": 40.0,
+   "countdown": false,
+   "source": "osm-node:269256542;osm-way:356132818"
+  }
+ ]
+}

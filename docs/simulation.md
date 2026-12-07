@@ -153,10 +153,16 @@ cold that narrowed when warm.
   Extra caps resolve standing starts, stopped finishes and the 120 m around
   speed-band and grade changes. Regular step lengths are rounded down to a
   small set to reuse calculations. Authored points and zone boundaries can
-  create shorter remainders. Knots closer than a millimetre — an event
-  distance rounded to six decimals beside an unrounded limit change from the
-  same OSM node — collapse into one station so no sliver interval is built; an
-  event keeps its exact position and the neighbouring knot is dropped.
+  create shorter remainders. Knots closer than a centimetre — an event moved
+  a hair away from a point — collapse into one station so no sliver interval
+  is built; a car cannot stop inside one in front of a light. The importer
+  stores points, events and waypoints to the centimetre, so a point and an
+  event from the same OSM node share one distance. An
+  event keeps its exact position and the neighbouring knot is dropped. The
+  launch and slow-departure cells widen with the speed lattice, because one
+  lattice jump of a slipping launch must fit inside a single cell; approach
+  cells keep their size, since braking and natural deceleration round to the
+  grid only once per glide, whatever the grid is.
 - The speed lattice is normally 0.5 m/s. At the first half meter, the model
   adds speeds that split the initial constant-acceleration 1 m command.
   Short cells at high speed would hide gentle speed changes on a discrete

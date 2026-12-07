@@ -554,7 +554,9 @@ def route_events(annotation, overpass):
         source = f"osm-node:{node_id}"
         if matching_ways:
             source += f";osm-way:{matching_ways[0]['id']}"
-        event = {"distance_m": float(distances[index]), "source": source}
+        # Points are stored to the centimetre, so a point and an event from the
+        # same OSM node share one distance.
+        event = {"distance_m": round(float(distances[index]), 2), "source": source}
         if tags.get("highway") == "traffic_signals":
             kind = "traffic_light"
         elif tags.get("crossing") == "traffic_signals":
@@ -563,7 +565,7 @@ def route_events(annotation, overpass):
             event.update(closed_s=25.0, open_s=45.0)
         elif tags.get("highway") == "stop" or tags.get("stop") == "all":
             kind = "stop_sign"
-            event["distance_m"] = max(0.0, event["distance_m"] - 3.0)
+            event["distance_m"] = round(max(0.0, event["distance_m"] - 3.0), 2)
             event["wait_s"] = 3.0
         elif tags.get("highway") == "give_way":
             kind = "give_way"
@@ -784,7 +786,7 @@ def with_stops(events, boundaries, stops):
     ]
     halts = [
         {
-            "distance_m": round(at, 6),
+            "distance_m": round(at, 2),
             "kind": "stop_sign",
             "wait_s": stop.wait_s,
             "source": f"stop {number}",
@@ -1067,7 +1069,7 @@ def import_route(
             "points": points,
             "events": events,
             "waypoints": [
-                {"distance_m": round(float(at), 6), "wait_s": stop.wait_s}
+                {"distance_m": round(float(at), 2), "wait_s": stop.wait_s}
                 for at, stop in zip(boundaries, stops)
             ],
             "osm_data_status": osm_status,

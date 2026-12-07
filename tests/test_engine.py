@@ -329,6 +329,34 @@ def test_declutched_gear_clicks_require_time_and_add_cost(vehicle):
     assert model.replay(0, 8.0, 7.0, -1, 5) is None
 
 
+def test_glides_split_by_start_station_match_one_pass(vehicle):
+    model = RouteModel(
+        flat_route(), vehicle, Settings(), estimate_curve(vehicle.engine)
+    )
+    whole = model.all_glides()
+    middle = len(model.segments) // 3
+    head, tail = model.all_glides(0, middle), model.all_glides(middle)
+    for name in ("tails", "heads", "costs", "span"):
+        assert np.array_equal(
+            getattr(whole, name),
+            np.concatenate([getattr(head, name), getattr(tail, name)]),
+        )
+
+
+def test_oversized_grid_fails_before_the_full_glide_pass(vehicle, monkeypatch):
+    from motolab import optimizer
+
+    model = RouteModel(
+        flat_route(), vehicle, Settings(), estimate_curve(vehicle.engine)
+    )
+    monkeypatch.setattr(optimizer, "MAX_TRANSITIONS", 1)
+    stages = []
+    with pytest.raises(optimizer.GridTooLarge):
+        model.build(lambda stage, done, total: stages.append(stage))
+    # Only the cheap probe ran; the slow glide stage never started.
+    assert "glides" not in stages
+
+
 def test_shift_can_finish_across_short_control_intervals(vehicle):
     model = RouteModel(
         flat_route(), vehicle, Settings(), estimate_curve(vehicle.engine)
@@ -745,8 +773,10 @@ def test_close_environment_sample_does_not_break_signal_relaunch(vehicle):
 
 
 def test_coarse_grid_relaunch_can_hold_speed_with_clutch_slip(vehicle):
-    # Reduced from the uphill stop on the imported commute. At 3.33 m/s,
-    # neither 1.36 m interval can reach the next 5 m/s speed on this grid.
+    # Reduced from the uphill stop on the imported commute. The launch cells
+    # scale with this grid, so the relaunch climbs to 10/3 m/s; the 1.36 m
+    # knot-to-knot cell cannot reach the next 5 m/s speed, so it holds that
+    # speed in slip instead.
     route = Route.model_validate(
         {
             "schema_version": 1,
@@ -769,7 +799,7 @@ def test_coarse_grid_relaunch_can_hold_speed_with_clutch_slip(vehicle):
     )
     result = solve(route, vehicle, settings)
     assert result["feasible"], result.get("reason")
-    held = next(row for row in result["plan"] if row["end_distance_m"] == 104.36)
+    held = next(row for row in result["plan"] if row["end_distance_m"] == 105.72)
     assert held["start_speed_mps"] == held["end_speed_mps"] == pytest.approx(10 / 3)
     assert held["clutch_slip_s"] == pytest.approx(held["motion_duration_s"])
     assert held["clutch_slip_j"] > 0

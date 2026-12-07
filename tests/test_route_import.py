@@ -226,6 +226,20 @@ def test_signalized_crossing_uses_short_cycle_estimate():
     ]
 
 
+def test_route_events_are_stored_to_the_centimetre_like_points():
+    from motolab.route_import import route_events
+
+    def imported(tags):
+        return route_events(
+            {"distance": [100.0016, 100.0], "nodes": [1, 2, 3]},
+            {"elements": [{"type": "node", "id": 2, "tags": tags}]},
+        )[0]["distance_m"]
+
+    assert imported({"highway": "traffic_signals"}) == 100.0
+    # A stop sign sits 3 m before its node.
+    assert imported({"highway": "stop"}) == 97.0
+
+
 def test_light_phases_set_the_chance_of_red():
     from motolab.domain import RouteEvent, Settings
     from motolab.optimizer import signal_probability

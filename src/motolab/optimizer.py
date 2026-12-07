@@ -849,15 +849,17 @@ class RouteModel:
             result = np.where(engaged, np.where(converged, speed, np.nan), result)
         return np.where(result > 1e-6, result - 1e-7, np.nan)
 
-    def all_glides(self, progress=None):
+    def all_glides(self, first=0, last=None, progress=None):
         """Unpowered edges spanning 2 to ``GLIDE_SEGMENTS`` intervals.
 
         Speed follows the exact natural deceleration and is rounded to the
         grid only in the final interval, by braking or, in gear, by a small
-        throttle opening. Every start station and gear is evaluated together.
+        throttle opening. Glides starting at stations ``first`` to ``last``
+        (exclusive, default the end) and every gear are evaluated together.
         """
         engine = self.vehicle.engine
         count, size = len(self.segments), self.layer_size
+        last = count if last is None else last
         spans = max(1, min(GLIDE_SEGMENTS, count))
         stage = StageProgress(progress, "glides", spans)
 
@@ -870,9 +872,9 @@ class RouteModel:
         grid = self.speeds[None, :]
         gears = np.arange(self.gear_count + 1)[:, None]
         initial_mode, initial_column = np.nonzero((grid >= 1) & rpm_ok(grid, gears))
-        start = np.repeat(np.arange(count), len(initial_mode))
-        mode = np.tile(initial_mode, count)
-        column = np.tile(initial_column, count)
+        start = np.repeat(np.arange(first, last), len(initial_mode))
+        mode = np.tile(initial_mode, last - first)
+        column = np.tile(initial_column, last - first)
         speed = self.speeds[column]
         totals = np.zeros((3, len(start)))  # time, fuel, cost
         possible_stop = np.zeros(count + 1, dtype=bool)
@@ -1602,11 +1604,12 @@ class RouteModel:
                 )
             )
         template = lru_cache(maxsize=12)(self.segment)
-        glides = self.all_glides(progress)
-        glide_layers = None if glides is None else glides.tails // size
-        # The size projection runs before the rest of each interval, so the
-        # graph stage starts only once it has passed.
+        # The size projection needs only the glides that start in its first
+        # intervals. The rest, the slow part, waits until it has passed, so an
+        # oversized grid fails in seconds instead of after every glide.
         projected = max(20, len(self.segments) // 20)
+        glides = self.all_glides(0, min(projected, len(self.segments)))
+        glide_layers = None if glides is None else glides.tails // size
         graph = StageProgress(progress, "graph", len(self.segments))
         for index, segment in enumerate(self.segments):
             if index >= projected:
@@ -1615,6 +1618,12 @@ class RouteModel:
                     raise GridTooLarge(
                         "The optimization grid is too large. Increase the distance or speed step, or shorten the route."
                     )
+                if index == projected:
+                    rest = self.all_glides(projected, progress=progress)
+                    if rest is not None:
+                        # Later glides start later, so the tails stay in order.
+                        glides = rest if glides is None else join_edges([glides, rest])
+                        glide_layers = glides.tails // size
                 graph.advance(index)
             active_nodes = np.flatnonzero(reachable[index, : self.physical_nodes])
             if (

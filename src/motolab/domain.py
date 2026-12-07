@@ -23,8 +23,9 @@ Positive = Annotated[float, Field(gt=0)]
 Fraction = Annotated[float, Field(ge=0, le=1)]
 Name = Annotated[str, Field(min_length=1, max_length=80)]
 # Mesh knots closer than this collapse into one station. A sliver interval
-# shorter than a millimetre admits no speed transition at all.
-KNOT_SLIVER_M = 1e-3
+# admits no speed transition, so a car cannot stop inside one in front of a
+# light. An event moved in the editor can land millimetres from a point.
+KNOT_SLIVER_M = 1e-2
 
 
 class Input(BaseModel):
@@ -529,10 +530,9 @@ class RouteLookup:
         self.condition_knots = (
             set() if self.road_condition_override else set(self.condition_starts)
         )
-        # An event distance is rounded to 6 decimals but a limit change is not,
-        # so one OSM node can leave two knots 2e-7 m apart. A sliver interval
-        # that short admits no speed transition, so knots closer than
-        # KNOT_SLIVER_M collapse into one station. An event and the route end
+        # An authored event or point can sit millimetres from another knot.
+        # A sliver interval that short admits no speed transition, so knots
+        # closer than KNOT_SLIVER_M collapse into one station. An event and the route end
         # keep their exact positions; the neighbouring knot is dropped. Two
         # events are never this close (the route requires 5 m between events),
         # and both would be kept rather than silently moving a stop.
