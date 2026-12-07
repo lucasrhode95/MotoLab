@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AddressSearch } from "./addresssearch";
 import type { Endpoint } from "./addresssearch";
-import { Balloon, Check, Numeric } from "./inputs";
+import { Balloon, Check, Notice, Numeric } from "./inputs";
 import { api, bounds, speedTargetCoverage } from "./model";
 import type { ImportJob, ImportStepKey, ImportStepState, Route, RouteEvent, Track } from "./model";
 import { RouteMap, valueOnTrack } from "./routemap";
@@ -309,14 +309,21 @@ export function MapPage({ track, events = [], leave, imported, building }: {
         {start && end && stopsReady && !preview && !previewError && <small role="status">Finding the road path…</small>}
         {previewError && <p className="error" role="alert">{previewError}</p>}
         {job && job.status !== "completed" && <ImportChecklist job={job} />}
-        {built && <div className="route-event-summary" role="status">
-          {built.route.osm_data_status === "unavailable" ? <strong>Traffic controls and speed limits unavailable</strong> : <>
-            <strong>{eventCount("traffic_light")} traffic lights, {eventCount("stop_sign")} stop signs</strong>
-            {eventCount("give_way") > 0 && <small>{eventCount("give_way")} give-way signs recorded for reference.</small>}
-            <small>{Math.round(100 * knownLimitDistance / built.route.length_m)}% of the route has a mapped speed limit.</small>
-          </>}
-          {built.warning && <small>{built.warning}</small>}
+        {built && built.route.osm_data_status === "unavailable" &&
+          <Notice key={job?.id} title="Traffic controls and speed limits unavailable">
+            {built.warning && <small>{built.warning}</small>}
+            <small>Rebuild the route to try again.</small>
+          </Notice>}
+        {built && built.route.osm_data_status !== "unavailable" && <div className="route-event-summary" role="status">
+          <strong>{eventCount("traffic_light")} traffic lights, {eventCount("stop_sign")} stop signs</strong>
+          {eventCount("give_way") > 0 && <small>{eventCount("give_way")} give-way signs recorded for reference.</small>}
+          <small>{Math.round(100 * knownLimitDistance / built.route.length_m)}% of the route has a mapped speed limit.</small>
         </div>}
+        {built && built.route.osm_data_status === "cached" &&
+          <Notice key={job?.id} title="Traffic controls and speed limits from a previous lookup">
+            {built.warning && <small>{built.warning}</small>}
+            <small>Rebuild the route to try for fresh data.</small>
+          </Notice>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <Balloon label="Data sources" trigger="Sources" className="link-button">
@@ -325,10 +332,11 @@ export function MapPage({ track, events = [], leave, imported, building }: {
               Average speeds use routing estimates. Speed limits and traffic controls come from OpenStreetMap.</p>
           </Balloon>
           <button type="button" onClick={leave}>Cancel</button>
+          {built && <button type="button" onClick={() => void build()}>Rebuild route</button>}
           {built
             ? <button type="button" className="primary" onClick={() => imported(built.route)}>Use this route</button>
             : <button type="button" className="primary" disabled={!preview || busy} onClick={() => void build()}>
-              {starting ? "Starting import…" : busy ? "Building route…" : "Build route"}</button>}
+              {starting ? "Starting import…" : busy ? "Building route…" : hasTrack ? "Rebuild route" : "Build route"}</button>}
         </div>
       </div>
     </section>
@@ -344,7 +352,7 @@ export function MapPage({ track, events = [], leave, imported, building }: {
           pickEndpoint(start && !end ? "end" : "start", endpoint, false);
         }} />
       <button type="button" className="map-locate" disabled={busy} onClick={() => locate()}>Use my location</button>
-      {locationStatus && <small className="map-status" role="status">{locationStatus}</small>}
+      {locationStatus && <small className={`map-status${locationStatus.startsWith("Location is unavailable") ? " warning" : ""}`} role="status">{locationStatus}</small>}
     </div>
   </main>;
 }

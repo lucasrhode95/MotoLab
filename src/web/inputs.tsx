@@ -38,6 +38,23 @@ export function SearchPicker({ className, summary, summaryLabel, searchLabel, pl
   </details>;
 }
 
+/**
+ * A yellow warning the user can close. Closing hides it until the page shows
+ * it again, for example after a new import.
+ */
+export function Notice({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+  const [closed, setClosed] = useState(false);
+  if (closed) return null;
+  return <div className="notice" role="status">
+    <div className="notice-body">
+      <strong>{title}</strong>
+      {children}
+      {action && <div className="notice-action">{action}</div>}
+    </div>
+    <button type="button" className="icon-button" aria-label={`Close: ${title}`} onClick={() => setClosed(true)}>×</button>
+  </div>;
+}
+
 export function Balloon({ label, trigger, className, children, dismissOnAction = false }: {
   label: string; trigger: ReactNode; className?: string; children: ReactNode; dismissOnAction?: boolean;
 }) {

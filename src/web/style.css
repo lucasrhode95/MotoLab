@@ -13,6 +13,8 @@
   --accent-ink: #092922;
   --accent-muted: #1e3c3b;
   --danger: #ffb1a7;
+  --warning: #f2c46b;
+  --warning-muted: #3a3220;
   --shadow: #080e13a8;
   color: var(--text);
   background: var(--bg);
@@ -41,6 +43,8 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; margin: 0; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
 button.primary:hover:not(:disabled) { filter: brightness(1.13); }
 button.danger, .error { color: var(--danger); }
+/* Warnings: something is missing or off, but the work can go on. */
+.warning { color: var(--warning); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 label { display: grid; gap: .35rem; font-size: .85rem; color: var(--muted); min-width: 0; }
 label > input:not([type="checkbox"]), label > select, label > textarea { width: 100%; min-width: 0; }
@@ -86,6 +90,12 @@ button.link-button:hover:not(:disabled) { color: var(--accent); }
 .map-status { position: absolute; bottom: 1.8rem; left: .7rem; right: .7rem; z-index: 500; padding: .4rem .6rem; border-radius: .4rem; background: var(--panel); }
 .route-event-summary { display: grid; gap: .25rem; padding: .65rem .8rem; border: 1px solid var(--divider); border-radius: .45rem; }
 .route-event-summary small { color: var(--muted); }
+.notice { display: flex; align-items: flex-start; gap: .5rem; padding: .6rem .7rem; border: 1px solid var(--warning); border-radius: .45rem; background: var(--warning-muted); color: var(--text); }
+.notice-body { flex: 1; min-width: 0; display: grid; gap: .25rem; }
+.notice-body strong { color: var(--warning); }
+.notice-body small { color: var(--text); overflow-wrap: anywhere; }
+.notice-action { margin-top: .2rem; }
+.notice .icon-button { flex: none; margin: -.25rem -.3rem 0 0; }
 .route-event-pin { display: grid; place-items: center; background: transparent; border: 0; font-size: 1.3rem; text-shadow: 0 1px 3px #fff, 0 1px 4px #000; }
 .route-events-editor { position: relative; min-width: 0; }
 .road-condition-editor { position: relative; min-width: 0; display: grid; }

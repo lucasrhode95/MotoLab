@@ -384,7 +384,10 @@ Merge nearby signal heads along the route into one event, retain OSM node/way
 IDs as provenance, and omit events close to the route endpoints. The importer
 stores raw Overpass data alongside OSRM and Open-Meteo responses. OpenStreetMap
 coverage is incomplete; an unavailable Overpass service leaves a usable route
-and returns a warning. The importer does not currently use Mapillary.
+and returns a warning. `OVERPASS_SERVERS` lists the public servers tried in
+order. A timeout, a retryable HTTP status or a non-JSON body (a mirror's HTML
+error page) moves to the next server; another HTTP error stops, since the query
+would fail everywhere. The warning lists each server's host and reason. The importer does not currently use Mapillary.
 
 Intermediate stops are OSRM waypoints. OSRM returns one leg per waypoint pair,
 and each leg's annotations repeat the road segment that holds the waypoint, so

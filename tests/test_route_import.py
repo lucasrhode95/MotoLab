@@ -389,11 +389,71 @@ def test_overpass_retries_node_query_on_mirror(monkeypatch):
 
     monkeypatch.setattr(route_import, "urlopen", open_request)
     assert route_import.fetch_overpass([42, 43]) == {"elements": []}
+    servers = route_import.OVERPASS_SERVERS
     assert [(url, timeout) for url, timeout, _ in attempts] == [
-        (route_import.OVERPASS_URL, 35),
-        (route_import.OVERPASS_FALLBACK_URL, 65),
+        (servers[0][0], servers[0][1] + 10),
+        (servers[1][0], servers[1][1] + 10),
     ]
-    assert "[timeout:55]" in attempts[-1][2]
+    assert f"[timeout:{servers[1][1]}]" in attempts[-1][2]
+
+
+ERROR_PAGE = b"""<?xml version="1.0" encoding="UTF-8"?>
+<html><head><title>OSM3S Response</title></head><body>
+<p><strong style="color:#FF0000">Error</strong>: runtime error: open64: 2 No such
+file or directory /opt/osm/db//osm3s_osm_base Unix_Socket::7 </p>
+</body></html>"""
+
+
+def test_overpass_names_every_failed_server(monkeypatch):
+    from urllib.error import HTTPError, URLError
+
+    from motolab import route_import
+
+    servers = [url for url, _ in route_import.OVERPASS_SERVERS]
+    notes = []
+
+    def open_request(request, timeout):
+        if request.full_url == servers[0]:
+            raise URLError(TimeoutError("timed out"))
+        if request.full_url == servers[1]:
+            raise HTTPError(
+                request.full_url,
+                504,
+                "Gateway Time-out",
+                {},
+                BytesIO(
+                    b"<html><head><title>504 Gateway Time-out</title></head></html>"
+                ),
+            )
+        # A broken mirror answers 200 with an HTML error page.
+        return BytesIO(ERROR_PAGE)
+
+    monkeypatch.setattr(route_import, "urlopen", open_request)
+    with pytest.raises(ImportFailed) as failure:
+        route_import.fetch_overpass([42], notify=notes.append)
+    message = str(failure.value)
+    assert "overpass-api.de: timed out" in message
+    assert "maps.mail.ru: HTTP 504, 504 Gateway Time-out" in message
+    assert "overpass.private.coffee: runtime error: open64" in message
+    assert "Expecting value" not in message
+    assert len(notes) == 2
+
+
+def test_overpass_stops_when_the_query_is_rejected(monkeypatch):
+    from urllib.error import HTTPError
+
+    from motolab import route_import
+
+    attempts = []
+
+    def open_request(request, timeout):
+        attempts.append(request.full_url)
+        raise HTTPError(request.full_url, 400, "Bad Request", {}, BytesIO(b""))
+
+    monkeypatch.setattr(route_import, "urlopen", open_request)
+    with pytest.raises(ImportFailed, match="HTTP 400, empty response"):
+        route_import.fetch_overpass([42])
+    assert attempts == [route_import.OVERPASS_SERVERS[0][0]]
 
 
 def test_overpass_failure_recovers_an_exact_saved_route(tmp_path):

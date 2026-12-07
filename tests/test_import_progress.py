@@ -77,7 +77,7 @@ def test_overpass_reports_the_mirror_retry(monkeypatch):
     notes = []
 
     def open_request(request, timeout):
-        if request.full_url == route_import.OVERPASS_URL:
+        if request.full_url == route_import.OVERPASS_SERVERS[0][0]:
             raise ConnectionResetError("first attempt")
         return BytesIO(b'{"elements":[]}')
 
