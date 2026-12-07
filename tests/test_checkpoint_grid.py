@@ -41,6 +41,7 @@ def busy_route():
     )
     points.setdefault(400.37, {})["max_speed_mps"] = 11.0
     points.setdefault(800.6, {})["road_condition"] = "wet"
+    points[LENGTH] = {"elevation_m": 0.02 * LENGTH}
     return Route.model_validate(
         {
             "schema_version": 1,

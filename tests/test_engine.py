@@ -588,13 +588,14 @@ def test_road_condition_points_and_override(vehicle):
             **route.model_dump(),
             "points": [
                 *route.model_dump()["points"],
-                {"distance_m": 701.5, "road_condition": "wet"},
-                {"distance_m": 799.3, "road_condition": "dry"},
+                {"distance_m": 701.3, "road_condition": "wet"},
+                {"distance_m": 799.5, "road_condition": "dry"},
             ],
         }
     )
     adjusted = RouteModel(corrected, vehicle, settings, curve)
-    start, end = (adjusted.stations.index(distance) for distance in (701.5, 799.3))
+    # Condition edges move to the nearest grid point; a tie goes to the farther.
+    start, end = (adjusted.stations.index(distance) for distance in (701.0, 800.0))
     assert all(adjusted.wet_road[start:end]) and not adjusted.wet_road[end]
     for condition, wet in (("dry", False), ("wet", True)):
         override = RouteModel(
