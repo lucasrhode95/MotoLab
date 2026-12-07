@@ -21,6 +21,7 @@ from filelock import FileLock
 from pydantic import ValidationError
 
 from .domain import Draft, Route, RouteLookup, parse_vehicle
+from .mesh import grid_route
 from .optimizer import MODEL_VERSION, OPTIMIZER_VERSION, solve, validate_first_stop
 from .physics import CURVE_METHOD, CurvePoint, TorqueCurve, estimate_curve
 from .route_import import join_legs
@@ -105,10 +106,12 @@ def read_vehicle(text):
 
 
 def simulated_route(draft):
-    """The draft route as the run sees it: without events when they are off."""
+    """The draft route as the run sees it: events on the checkpoint grid, and none when they are off."""
     if draft.settings.use_events:
-        return draft.route
-    return draft.route.model_copy(update={"events": []})
+        return grid_route(draft.route, draft.settings.step_min_m)
+    return grid_route(
+        draft.route.model_copy(update={"events": []}), draft.settings.step_min_m
+    )
 
 
 def make_request(draft, vehicle, project_id, run_id):
