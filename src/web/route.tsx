@@ -3,7 +3,6 @@ import type { CSSProperties, FormEvent, PointerEvent } from "react";
 import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Series } from "./chart";
 import { Balloon, Check, Field as InputField, Numeric, RoadConditionInput } from "./inputs";
-import { MapImport } from "./mapimport";
 import { RouteMap } from "./routemap";
 import { api, bounds, downloadRoute, effectiveMinimumValues, mappedLimitValues, number, sectionsFromLimits } from "./model";
 import type { Conditions, Draft, Field, MinSpeedOverride, Point, RoadConditionOverride, Route, RouteEvent, Settings } from "./model";
@@ -422,8 +421,13 @@ type Selection = { distance: number; values: Conditions; anchor?: Anchor } & (
 );
 type Gesture = { group: Group; original: number | null; x: number; y: number; bounds: DOMRect; range: [number, number]; hovered: Field };
 
-export function RouteEditor({ draft, readonly, change }: {
+const profileTabs = ["Speed", "Terrain", "Weather"] as const;
+type ProfileTab = typeof profileTabs[number];
+
+export function RouteEditor({ draft, readonly, change, openMap }: {
   draft: Draft; readonly: boolean; change: (draft: Draft) => void;
+  /** Open the map page to build or change the route. */
+  openMap: () => void;
 }) {
   const { route, settings } = draft;
   const [cursor, setCursor] = useState<number | null>(null);
@@ -431,7 +435,7 @@ export function RouteEditor({ draft, readonly, change }: {
   const [selection, select] = useState<Selection | null>(null);
   const [preview, setPreview] = useState<{ group: Group; original: number; field: Field; distance: number; value: number | null } | null>(null);
   const [error, setError] = useState("");
-  const [mapOpen, setMapOpen] = useState(false);
+  const [tab, setTab] = useState<ProfileTab>("Speed");
   const gesture = useRef<Gesture | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const pointForm = useRef<HTMLFormElement>(null);
@@ -442,7 +446,8 @@ export function RouteEditor({ draft, readonly, change }: {
   const speedEnabled = settings.use_speed_targets && speedPresent;
   const hasMappedLimits = !!route.speed_limits?.length;
   const speedGroup = hasMappedLimits ? mappedSpeedGroup : groups[0];
-  const visibleGroups = [speedGroup, ...groups.slice(1)];
+  const [, altitude, temperature, headwind, curvature] = groups;
+  const visibleGroups = tab === "Speed" ? [speedGroup] : tab === "Terrain" ? [altitude, curvature] : [temperature, headwind];
   const editableGroups = visibleGroups.filter(group => group !== speedGroup || speedEnabled);
   const mapped = !!route.track?.length;
   const pointOpen = selection !== null;
@@ -663,8 +668,6 @@ export function RouteEditor({ draft, readonly, change }: {
         <RoadConditionInput value={route.road_condition ?? "dry"} disabled={readonly}
           forecast={route.points.some(point => point.rain_age_hours != null) || route.defaults.rain_age_hours != null}
           change={road_condition => change({ ...draft, route: { ...route, road_condition } })} />
-        <RoadOverrides route={route} readonly={readonly} apply={applyRoute} />
-        <MinimumSpeedSections route={route} readonly={readonly} apply={applyRoute} />
         {route.osm_data_status === "unavailable" && <small className="error">OpenStreetMap traffic controls and speed limits were unavailable at import.</small>}
         {route.osm_data_status === "cached" && <small>Traffic controls and speed limits came from a previous lookup for this route.</small>}
         <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={e => {
@@ -673,11 +676,11 @@ export function RouteEditor({ draft, readonly, change }: {
       </section>
       <section className="panel map-panel">
         <div className="heading"><h2>Map</h2>
-          {mapped && !readonly && <button type="button" onClick={() => setMapOpen(true)}>Change from map</button>}
+          {mapped && !readonly && <button type="button" onClick={openMap}>Change from map</button>}
         </div>
         {mapped ? <RouteMap track={route.track} distance={cursor} events={route.events} />
           : readonly ? <p>This route has no map path.</p>
-          : <button type="button" className="map-cta" onClick={() => setMapOpen(true)}>
+          : <button type="button" className="map-cta" onClick={openMap}>
             <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M10 52c14 0 8-20 22-20s8-20 22-20" fill="none" stroke="currentColor" strokeWidth="4" strokeDasharray="1 7" strokeLinecap="round" />
               <circle cx="10" cy="52" r="6" fill="currentColor" /><circle cx="54" cy="12" r="6" fill="none" stroke="currentColor" strokeWidth="4" /></svg>
             <strong>Route from map</strong>
@@ -685,11 +688,6 @@ export function RouteEditor({ draft, readonly, change }: {
             <small>Or skip this and enter the route by hand with the charts.</small>
           </button>}
       </section>
-      <MapImport open={mapOpen} track={route.track} events={route.events} close={() => setMapOpen(false)} imported={next => {
-        if (window.confirm("Replace the current draft route with the route from the map?")) {
-          change({ ...draft, route: next }); select(null); setError("");
-        }
-      }} />
     </aside>
     <div className="panel charts-panel" onKeyDown={event => {
       if (readonly || !selection || selection.original === null || !["ArrowLeft", "ArrowRight"].includes(event.key) ||
@@ -697,15 +695,22 @@ export function RouteEditor({ draft, readonly, change }: {
       event.preventDefault();
       movePoint(selection.group, selection.original, bounds(selection.original + (event.key === "ArrowRight" ? 1 : -1) * settings.step_min_m, 0, route.length_m), selection.anchor);
     }}>
-      <div className="chart-toolbar"><div><h2>Route profile</h2>{!readonly && <small>Click to add or edit. Drag a point to move it. Hold Shift to move in one direction only. Use ← and → to nudge a selected point.</small>}</div>
-        {!readonly && <button ref={addButton} onClick={event => {
+      <div className="chart-toolbar"><div className="profile-heading"><h2>Route profile</h2>
+        <div role="tablist" aria-label="Route profile charts" className="profile-tabs">
+          {profileTabs.map(name => <button key={name} type="button" role="tab" aria-selected={tab === name}
+            onClick={() => { if (name !== tab) { closePoint(); setPreview(null); setTab(name); } }}>{name}</button>)}
+        </div></div>
+        {!readonly && <button ref={addButton} disabled={!editableGroups.length} onClick={event => {
           const box = event.currentTarget.getBoundingClientRect();
           addPoint(rounded(cursor ?? (zoom.view[0] + zoom.view[1]) / 2), { x: box.left, y: box.bottom });
         }}>Add point</button>}
         <ZoomControls zoom={zoom} select={false} />
       </div>
+      {!readonly && <small className="muted">Click to add or edit. Drag a point to move it. Hold Shift to move in one direction only. Use ← and → to nudge a selected point.</small>}
+      {tab === "Speed" && <div className="profile-tools"><MinimumSpeedSections route={route} readonly={readonly} apply={applyRoute} /></div>}
+      {tab === "Weather" && <div className="profile-tools"><RoadOverrides route={route} readonly={readonly} apply={applyRoute} /></div>}
       {error && !selection && <p role="alert" className="error">{error}</p>}
-      <div className="graph-stack">
+      <div className="graph-stack" role="tabpanel" aria-label={`${tab} charts`}>
         {visibleGroups.map(group => {
           const isSpeed = group === speedGroup;
           const disabled = isSpeed && !speedEnabled;
@@ -743,11 +748,11 @@ export function RouteEditor({ draft, readonly, change }: {
             }))}
           </Chart>;
         })}
-        {(route.road_condition !== undefined && route.road_condition !== "dry" || !!route.road_condition_overrides?.length) &&
+        {tab === "Weather" && (route.road_condition !== undefined && route.road_condition !== "dry" || !!route.road_condition_overrides?.length) &&
           <Chart title="Road wetness" unit="" series={wetRoadSeries(route, settings)} range={[-0.1, 1.1]} ticks={[0, 1]}
             length={route.length_m} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom} />}
-        <EventsChart route={route} settings={settings} readonly={readonly} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
-          change={next => change({ ...draft, route: next })} />
+        {tab === "Speed" && <EventsChart route={route} settings={settings} readonly={readonly} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
+          change={next => change({ ...draft, route: next })} />}
       </div>
       <Axis length={route.length_m} cursor={cursor} view={zoom.view} />
       <ZoomBar zoom={zoom} />

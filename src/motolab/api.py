@@ -348,6 +348,7 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
 
         @app.get("/", include_in_schema=False)
         @app.get("/projects/{project}", include_in_schema=False)
+        @app.get("/projects/{project}/map", include_in_schema=False)
         @app.get("/projects/{project}/runs/{run}", include_in_schema=False)
         def ui():
             return FileResponse(frontend / "index.html")

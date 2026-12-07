@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { Advanced } from "./advanced";
+import { MapPage } from "./mapimport";
 import { api, isPending, objectiveLabel, projectPath, runPath } from "./model";
 import type { Draft, Profile, Project, ProjectDetail, Result, Run, RunInfo, Settings } from "./model";
 import { Results } from "./results";
@@ -11,12 +12,15 @@ import "./style.css";
 
 const tabs = ["Results", "Route", "Vehicle", "Simulation"] as const;
 type Tab = typeof tabs[number];
-type Location = { project?: string; run?: string; draft: boolean; url: string };
-const readLocation = (): Location => {
-  const { pathname, search } = window.location;
-  const parts = pathname.match(/^\/projects\/([a-f0-9]{32})(?:\/runs\/([a-f0-9]{32}))?\/?$/);
-  return { project: parts?.[1], run: parts?.[2], draft: new URLSearchParams(search).get("view") === "draft", url: pathname + search };
-};
+type Location = { project?: string; run?: string; map: boolean; draft: boolean; url: string };
+const readLocation = (): Location => readLocationOf(window.location.pathname + window.location.search);
+function readLocationOf(url: string): Location {
+  const { pathname, search } = new URL(url, window.location.origin);
+  const parts = pathname.match(/^\/projects\/([a-f0-9]{32})(?:\/runs\/([a-f0-9]{32})|\/(map))?\/?$/);
+  const map = parts?.[3] === "map";
+  // The map page edits the draft, so it never jumps to the latest run.
+  return { project: parts?.[1], run: parts?.[2], map, draft: map || new URLSearchParams(search).get("view") === "draft", url: pathname + search };
+}
 type Navigate = (url: string, replace?: boolean) => boolean;
 
 function ChartIcon() {
@@ -143,9 +147,10 @@ function RunPicker({ runs, run, pick }: { runs: Run[]; run?: Run; pick: (run?: R
   </details>;
 }
 
-function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef }: {
+function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef, mapPendingRef }: {
   location: Location & { project: string }; navigate: Navigate;
   dirtyRef: React.MutableRefObject<boolean>; vehicleDirtyRef: React.MutableRefObject<boolean>;
+  mapPendingRef: React.MutableRefObject<boolean>;
 }) {
   const { project: id, run: runId } = location;
   const [tab, setTab] = useState<Tab>("Results");
@@ -211,6 +216,8 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef }: {
   }, [id, runId]);
 
   useEffect(() => setVehicleDirty(false), [runId]);
+
+  useEffect(() => { if (location.map) setTab("Route"); }, [location.map]);
 
   useEffect(() => {
     if (!activeRun || isPending(run?.status ?? "completed")) return;
@@ -283,6 +290,18 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef }: {
     finally { setBusy(false); }
   }
 
+  const draftUrl = `${projectPath(id)}?view=draft`;
+  if (detail && draft && location.map) return <Layout navigate={navigate}>
+    <MapPage track={draft.route.track} events={draft.route.events}
+      building={pending => { mapPendingRef.current = pending; }}
+      leave={() => navigate(draftUrl)}
+      imported={route => {
+        if (!window.confirm("Replace the current draft route with the route from the map?")) return;
+        setDraft(previous => previous && { ...previous, route });
+        mapPendingRef.current = false;
+        navigate(draftUrl);
+      }} />
+  </Layout>;
   if (!detail) return <Layout navigate={navigate}><main className="landing"><p role={error ? "alert" : "status"} className={error ? "error" : undefined}>{error || "Loading project…"}</p></main></Layout>;
   return <Layout navigate={navigate} tab={tab} setTab={selectTab} action={
     <button className="primary run-button" onClick={() => void submit()} disabled={!!runId || busy || activeRun || vehicleDirty}>
@@ -307,7 +326,8 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef }: {
     {runId && runError && <p className="error top-error" role="alert">{runError}</p>}
     <main className="project-main" aria-busy={busy}>
       {tab === "Results" && defaults && <Results project={detail.project} run={run} result={result} defaults={defaults} edit={() => selectTab("Route")} />}
-      {tab === "Route" && displayed && <RouteEditor key={runId ?? "draft"} draft={displayed} readonly={!!runId} change={setDraft} />}
+      {tab === "Route" && displayed && <RouteEditor key={runId ?? "draft"} draft={displayed} readonly={!!runId} change={setDraft}
+        openMap={() => navigate(`${projectPath(id)}/map`)} />}
       {tab === "Vehicle" && displayed && <Vehicles key={runId ?? "draft"} profiles={profiles} selected={displayed.vehicle_id}
         snapshot={current?.request.vehicle} choose={vehicle_id => setDraft(previous => previous && { ...previous, vehicle_id })}
         saved={saveRecord} edit={setVehicleDirty} dirty={vehicleDirty} />}
@@ -323,11 +343,15 @@ function App() {
   const current = useRef(location);
   const dirty = useRef(false);
   const vehicleDirty = useRef(false);
+  const mapPending = useRef(false);
+  const leavingMap = (next: Location) => mapPending.current && current.current.map && !next.map;
   const update = (next: Location) => { current.current = next; setLocation(next); };
   const navigate: Navigate = (url, replace) => {
     const nextProject = url.match(/^\/projects\/([a-f0-9]{32})/)?.[1];
     if (nextProject !== current.current.project && dirty.current && !window.confirm("Leave this project and discard unsaved changes?")) return false;
     if (current.current.url === url) return true;
+    if (leavingMap(readLocationOf(url)) && !window.confirm("Discard the route you built on the map?")) return false;
+    mapPending.current = false;
     if (replace) history.replaceState(null, "", url);
     else history.pushState(null, "", url);
     if (nextProject !== current.current.project) { dirty.current = false; vehicleDirty.current = false; }
@@ -337,6 +361,13 @@ function App() {
   useEffect(() => {
     const pop = () => {
       const next = readLocation();
+      if (leavingMap(next)) {
+        if (!window.confirm("Discard the route you built on the map?")) {
+          history.pushState(null, "", current.current.url);
+          return;
+        }
+        mapPending.current = false;
+      }
       if (dirty.current && next.project !== current.current.project ||
           vehicleDirty.current && next.run !== current.current.run) {
         if (!window.confirm(next.project === current.current.project
@@ -350,14 +381,14 @@ function App() {
       update(next);
     };
     const before = (event: BeforeUnloadEvent) => {
-      if (dirty.current) { event.preventDefault(); event.returnValue = ""; }
+      if (dirty.current || mapPending.current) { event.preventDefault(); event.returnValue = ""; }
     };
     window.addEventListener("popstate", pop);
     window.addEventListener("beforeunload", before);
     return () => { window.removeEventListener("popstate", pop); window.removeEventListener("beforeunload", before); };
   }, []);
   return location.project ? <Workspace key={location.project} location={{ ...location, project: location.project }}
-    navigate={navigate} dirtyRef={dirty} vehicleDirtyRef={vehicleDirty} /> : <Landing navigate={navigate} />;
+    navigate={navigate} dirtyRef={dirty} vehicleDirtyRef={vehicleDirty} mapPendingRef={mapPending} /> : <Landing navigate={navigate} />;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

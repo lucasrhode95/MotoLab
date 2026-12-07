@@ -585,6 +585,20 @@ track's first and last point and from the `stop_sign` events whose source reads
 `stop N`, with their waits. Applying the result replaces the draft only after
 confirmation.
 
+The picker is a page of its own at `/projects/<id>/map`, not a dialog. The left
+column holds the points, the weather switch and departure, and an **Advanced**
+section for the road condition and the minimum-speed share. Only that column
+scrolls, and the import progress and actions stay pinned at its foot. The map
+fills the rest. The page edits the draft, so it never redirects to the latest
+run. Leaving with a built but unused route asks first, whether by **Back to
+route**, browser navigation or closing the tab.
+
+The route editor groups its charts into tabs that share the zoom, the cursor
+and the sidebar map: **Speed** (speed targets, events, minimum speed sections),
+**Terrain** (altitude, curvature) and **Weather** (temperature, headwind, road
+wetness, road condition overrides). Fewer charts per tab gives each more height
+for editing. **Add point** offers only the open tab's measurements.
+
 
 - Stack graphs with a shared horizontal distance axis from zero to the route
   length. Give each graph its own vertical scale and units. Start with speed
