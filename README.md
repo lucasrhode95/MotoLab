@@ -100,8 +100,11 @@ cursor:
 
 - **Speed**: the speed targets.
 - **Terrain**: altitude and curvature.
-- **Events**: traffic lights, stop signs and give-way signs. The switch beside
-  the title turns them off for the simulation and keeps them in the route.
+- **Events**: a **Traffic lights** chart and a **Signs** chart for stop and
+  give-way signs. Click a chart to add one there; click or drag a symbol to
+  edit or move it, and nudge a selected one with the arrow keys. The switch
+  beside **Traffic lights** turns all events off for the simulation and keeps
+  them in the route.
 - **Weather**: temperature, headwind and road condition. Road condition is a
   dry or wet step line. A wet point can carry a rain age, the hours since the
   rain stopped; blank means fully wet. Grip recovers linearly over the drying

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties, FormEvent, PointerEvent } from "react";
+import type { CSSProperties, FormEvent, MutableRefObject, PointerEvent } from "react";
 import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Series } from "./chart";
 import { Balloon, Check, Field as InputField, Info, Notice, Numeric } from "./inputs";
@@ -399,9 +399,21 @@ function stopAtEndpoint(event: RouteEvent, length: number) {
     (event.kind === "stop_sign" || event.kind === "traffic_light" && event.mode !== "open");
 }
 
-function EventsChart({ route, settings, readonly: locked, cursor, move, clear, zoom, change, toggle }: {
+const eventCharts = [
+  {
+    title: "Traffic lights", add: "traffic_light",
+    help: "Traffic lights along the route, mostly from OpenStreetMap at import. Yellow lights change colour, green ones are always open and red ones always stop the rider. The switch turns all events off for the simulation and keeps them in the route.",
+  },
+  {
+    title: "Signs", add: "stop_sign",
+    help: "Stop and give-way signs along the route, mostly from OpenStreetMap at import. The rider always stops at a stop sign. Give-way signs are kept for reference; the plan does not slow down for them yet.",
+  },
+] as const;
+
+function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, zoom, change, toggle, adder }: {
   route: Route; settings: Settings; readonly: boolean; cursor: number | null; move: (distance: number) => void; clear: () => void;
   zoom: ReturnType<typeof useZoom>; change: (route: Route) => void; toggle: () => void;
+  adder: MutableRefObject<((anchorY: number) => void) | null>;
 }) {
   const enabled = settings.use_events;
   // Switched-off events keep their values but cannot be edited.
@@ -416,13 +428,14 @@ function EventsChart({ route, settings, readonly: locked, cursor, move, clear, z
     distance_m: distance, kind: "traffic_light", mode: "probabilistic",
     closed_s: settings.traffic_light_closed_s, open_s: settings.traffic_light_open_s, source: "",
   });
-  const addEvent = (anchor: number) => {
-    const distance = rounded(bounds(cursor ?? (zoom.view[0] + zoom.view[1]) / 2, 0, route.length_m));
+  const openNew = (kind: "traffic_light" | "stop_sign", distance: number, anchor: number) => {
+    const at = rounded(bounds(distance, 0, route.length_m));
     setEditingIndex(null);
-    setForm({ distance_m: distance, kind: "stop_sign", wait_s: settings.stop_sign_wait_s, source: "" });
+    setForm(kind === "traffic_light" ? defaultLight(at) : { distance_m: at, kind, wait_s: settings.stop_sign_wait_s, source: "" });
     setIssue("");
     setAnchorY(anchor);
   };
+  adder.current = readonly ? null : (anchor: number) => openNew("stop_sign", cursor ?? (zoom.view[0] + zoom.view[1]) / 2, anchor);
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!form) return;
@@ -446,44 +459,60 @@ function EventsChart({ route, settings, readonly: locked, cursor, move, clear, z
     change({ ...route, events: route.events.filter((_, index) => index !== editingIndex) });
     setForm(null); setEditingIndex(null); setIssue("");
   };
+  /** Move an event; the event being edited follows to its new place in the sorted list. */
   const moveEvent = (index: number, distance: number) => {
-    const events = route.events.map((event, i) => i === index ? { ...event, distance_m: rounded(distance) } : event)
+    const moved = { ...route.events[index], distance_m: rounded(distance) };
+    const events = route.events.map((event, i) => i === index ? moved : event)
       .sort((left, right) => left.distance_m - right.distance_m);
     if (events.some((event, i) => stopAtEndpoint(event, route.length_m) ||
         i > 0 && event.distance_m - events[i - 1].distance_m < 5)) return;
     change({ ...route, events });
+    if (editingIndex === index) {
+      setEditingIndex(events.indexOf(moved));
+      setForm(previous => previous && { ...previous, distance_m: moved.distance_m });
+    }
   };
-  return <div className="route-events-editor">
-    <Chart title="Events" unit="" series={[]} range={[0, 1]} ticks={[0, 0.5, 1]} length={route.length_m}
-      help="Traffic lights, stop signs and give-way signs along the route, mostly from OpenStreetMap at import. Yellow lights change colour, green are always open, red always stop the rider. Click a symbol to edit it, drag it to move it, or use Add event. Turn the switch off to keep the events and ignore them during simulation."
-      cursor={cursor} move={move} clear={() => { if (!drag) clear(); }} zoom={zoom} disabled={!enabled}
-      headingAction={<>
-        <button type="button" role="switch" aria-label="Use events" aria-checked={enabled} disabled={locked}
-          className="speed-switch" onClick={() => { setForm(null); setEditingIndex(null); setIssue(""); toggle(); }} />
-        {!readonly && <button type="button" onClick={event => addEvent(event.currentTarget.getBoundingClientRect().bottom)}>Add event</button>}
-      </>}>
+  const distanceAt = (clientX: number, plot: DOMRect) =>
+    zoom.view[0] + bounds((clientX - plot.left) / plot.width, 0, 1) * (zoom.view[1] - zoom.view[0]);
+  return <div className="route-events-editor" onKeyDown={event => {
+    if (readonly || editingIndex === null || !["ArrowLeft", "ArrowRight"].includes(event.key) ||
+        (event.target as HTMLElement).matches("input,select,textarea")) return;
+    event.preventDefault();
+    const step = (event.key === "ArrowRight" ? 1 : -1) * settings.step_min_m;
+    moveEvent(editingIndex, bounds(route.events[editingIndex].distance_m + step, 0, route.length_m));
+  }}>
+    {eventCharts.map((chart, chartIndex) => <Chart key={chart.title} title={chart.title} unit="" series={[]} range={[0, 1]} ticks={[]}
+      length={route.length_m} help={chart.help} disabled={!enabled}
+      cursor={cursor} move={move} clear={() => { if (!drag) clear(); }} zoom={zoom}
+      pointerDown={readonly ? undefined : event => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        openNew(chart.add, distanceAt(event.clientX, event.currentTarget.getBoundingClientRect()), event.clientY);
+      }}
+      headingAction={chartIndex === 0 ? <button type="button" role="switch" aria-label="Use events" aria-checked={enabled} disabled={locked}
+        className="speed-switch" onClick={() => { setForm(null); setEditingIndex(null); setIssue(""); toggle(); }} /> : undefined}>
       {route.events.map((item, index) => {
+        if ((item.kind === "traffic_light") !== (chart.add === "traffic_light")) return null;
         const distance = drag?.index === index ? drag.distance : item.distance_m;
         if (!visibleIn(distance, zoom.view)) return null;
         const color = item.kind === "traffic_light" ? item.mode === "open" ? "#39bd8b" : item.mode === "closed" ? "#ef6868" : "#f2b84b"
           : item.kind === "stop_sign" ? "#ef6868" : "#a7b4c0";
-        return <button key={item.source + ":" + index} type="button" className="route-event-marker"
+        return <button key={item.source + ":" + index} type="button" className={`route-event-marker${editingIndex === index ? " selected" : ""}`}
           style={{ left: percentIn(distance, zoom.view) + "%", top: "50%", "--event-color": color } as CSSProperties}
           aria-label={eventLabel(item) + " at " + number(distance) + " m" + (item.source ? ", " + item.source : "")}
           onPointerDown={eventPointer => {
             if (readonly || eventPointer.button !== 0) return;
             eventPointer.preventDefault(); eventPointer.stopPropagation();
             eventPointer.currentTarget.setPointerCapture(eventPointer.pointerId);
+            eventPointer.currentTarget.focus();
             dragMoved.current = false; setDrag({ index, distance });
           }} onPointerMove={eventPointer => {
             if (drag?.index !== index || !eventPointer.currentTarget.hasPointerCapture(eventPointer.pointerId)) return;
             eventPointer.stopPropagation();
-            const plot = eventPointer.currentTarget.parentElement!.getBoundingClientRect();
-            const next = bounds((eventPointer.clientX - plot.left) / plot.width, 0, 1) * route.length_m;
+            const next = distanceAt(eventPointer.clientX, eventPointer.currentTarget.parentElement!.getBoundingClientRect());
             if (Math.abs(next - item.distance_m) > 1) dragMoved.current = true;
             setDrag({ index, distance: next }); move(next);
           }} onPointerUp={() => {
-            if (drag?.index === index) { moveEvent(index, drag.distance); setDrag(null); }
+            if (drag?.index === index) { if (dragMoved.current) moveEvent(index, drag.distance); setDrag(null); }
           }} onPointerCancel={() => setDrag(null)} onClick={click => {
             if (readonly || dragMoved.current) { dragMoved.current = false; return; }
             setEditingIndex(index); setForm({ ...item }); setIssue(""); setAnchorY(click.clientY);
@@ -491,7 +520,7 @@ function EventsChart({ route, settings, readonly: locked, cursor, move, clear, z
           {eventSymbol(item)}
         </button>;
       })}
-    </Chart>
+    </Chart>)}
     {form && <form className="panel controls event-editor" onSubmit={save}
       style={{ "--event-top": `${Math.max(8, Math.min(anchorY + 10, window.innerHeight - 480))}px` } as CSSProperties}>
       <div className="heading"><h3>{editingIndex === null ? "Add route event" : eventLabel(form)}</h3>
@@ -556,6 +585,7 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
   const fileInput = useRef<HTMLInputElement>(null);
   const pointForm = useRef<HTMLFormElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
+  const eventAdder = useRef<((anchorY: number) => void) | null>(null);
   const routeRef = useRef(route);
   routeRef.current = route;
   const speedEnabled = settings.use_speed_targets;
@@ -819,13 +849,14 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
           {profileTabs.map(name => <button key={name} type="button" role="tab" aria-selected={tab === name}
             onClick={() => { if (name !== tab) { closePoint(); setPreview(null); setTab(name); } }}>{name}</button>)}
         </div></div>
-        {!readonly && tab !== "Events" && <button ref={addButton} disabled={!editableGroups.length} onClick={event => {
+        {!readonly && <button ref={addButton} disabled={tab === "Events" ? !settings.use_events : !editableGroups.length} onClick={event => {
           const box = event.currentTarget.getBoundingClientRect();
+          if (tab === "Events") { eventAdder.current?.(box.bottom); return; }
           addPoint(rounded(cursor ?? (zoom.view[0] + zoom.view[1]) / 2), { x: box.left, y: box.bottom });
         }}>Add point</button>}
         <ZoomControls zoom={zoom} select={false} />
       </div>
-      {!readonly && tab !== "Events" && <small className="muted">Click to add or edit. Drag a point to move it. Hold Shift to move in one direction only. Use ← and → to nudge a selected point.</small>}
+      {!readonly && <small className="muted">Click to add or edit. Drag a point to move it. Hold Shift to move in one direction only. Use the arrow keys to nudge a selected point.</small>}
       {error && !selection && <p role="alert" className="error">{error}</p>}
       <div className="graph-stack" role="tabpanel" aria-label={`${tab} charts`}>
         {visibleGroups.map(group => {
@@ -864,8 +895,8 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
         })}
         {tab === "Weather" && <RoadConditionChart route={route} readonly={readonly} cursor={cursor} move={setCursor}
           clear={() => setCursor(null)} zoom={zoom} change={next => change({ ...draft, route: next })} />}
-        {tab === "Events" && <EventsChart route={route} settings={settings} readonly={readonly} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
-          change={next => change({ ...draft, route: next })}
+        {tab === "Events" && <EventsCharts route={route} settings={settings} readonly={readonly} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
+          change={next => change({ ...draft, route: next })} adder={eventAdder}
           toggle={() => change({ ...draft, settings: { ...settings, use_events: !settings.use_events } })} />}
       </div>
       <Axis length={route.length_m} cursor={cursor} view={zoom.view} />
