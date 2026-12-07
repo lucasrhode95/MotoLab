@@ -32,7 +32,8 @@ def test_a_light_on_a_limit_change_has_a_plan(vehicle):
     # changes at 160.405581755 m, the same OSM node.
     route = route_with()
     light = route.events[0].distance_m
-    assert 0 < abs(light - route.speed_limits[-1].distance_m) < MILLIMETRE
+    change = [point for point in route.points if point.max_speed_mps is not None][-1]
+    assert 0 < abs(light - change.distance_m) < MILLIMETRE
     result = solve(route, vehicle, Settings(start_speed_mps=8.0))
     assert result["feasible"], result.get("reason")
 
@@ -57,9 +58,8 @@ def test_knots_closer_than_a_millimetre_are_merged_and_the_event_stays_exact():
         {
             "schema_version": 1,
             "length_m": 300,
-            "defaults": {"reference_speed_mps": 12.0},
-            "speed_limits": [
-                {"distance_m": 0, "max_speed_mps": 16.0},
+            "points": [
+                {"distance_m": 0, "reference_speed_mps": 12.0, "max_speed_mps": 16.0},
                 {"distance_m": 100.0000002, "max_speed_mps": 11.0},
             ],
             "events": [{"distance_m": 100.0, "kind": "traffic_light"}],
@@ -78,9 +78,8 @@ def test_other_near_duplicate_knots_are_merged_too():
         {
             "schema_version": 1,
             "length_m": 300,
-            "defaults": {"reference_speed_mps": 12.0},
             "points": [
-                {"distance_m": 0, "elevation_m": 10.0},
+                {"distance_m": 0, "elevation_m": 10.0, "reference_speed_mps": 12.0},
                 {"distance_m": 50.0, "elevation_m": 11.0},
                 {"distance_m": 50.0000001, "elevation_m": 11.0},
                 {"distance_m": 300, "elevation_m": 12.0},

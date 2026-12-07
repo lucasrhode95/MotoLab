@@ -69,15 +69,24 @@ The route and raw provider responses are kept in `outputs/imports/`. Hover
 over a chart in **Route** or **Results** to mark that location on the map.
 Use **Route actions** to import or export route JSON.
 
-The route editor splits its charts into three tabs that share one zoom and
+The route editor splits its charts into four tabs that share one zoom and
 cursor:
 
-- **Speed**: speed targets, traffic controls and minimum speed sections.
+- **Speed**: the speed targets.
+- **Events**: traffic lights, stop signs and give-way signs.
 - **Terrain**: altitude and curvature.
 - **Weather**: temperature, headwind, road wetness and road condition
   overrides.
 
 **Add point** offers only the measurements of the open tab.
+
+Minimum, average and maximum speed are three separate lines. A point sets only
+the values you fill in; leave a field blank for no point on that line. Each
+value holds until that line's next point, and the first value also covers the
+start, so one point sets the whole route. A new project has no speed targets
+and shows an empty 0–100 km/h chart. Where a line has no value, the plan gets
+no penalty for that target. A point's **Advanced** switch turns its target off
+before or after it, for example to cap the speed on one stretch only.
 
 Map imports also match the route's OpenStreetMap node IDs against Overpass to
 find traffic lights, stop signs, and give-way signs. Stops affect the simulated
@@ -88,9 +97,10 @@ failure, then checks for a saved lookup on the exact same directed route.
 If map data is unavailable, the route still imports and
 the map page shows a warning. Mapillary detection is not enabled.
 
-The maximum comes from OpenStreetMap's mapped speed limit for that road and
-direction. The minimum is half that limit. Both are blank where the limit is
-missing or ambiguous. The editable average uses OSRM's routing estimates over
+The importer writes OpenStreetMap's mapped speed limit for that road and
+direction as maximum points, and the share set on the map page (half by
+default) as minimum points. Where the limit is missing or ambiguous, the
+points switch both targets off. The average uses OSRM's routing estimates over
 roughly 400 m, without rounding to fixed speed increments. The importer has no
 live or historical traffic feed. Departure time selects the weather forecast
 and does not change OSRM's path.

@@ -274,13 +274,34 @@ class Conditions(Input):
     headwind_mps: Annotated[float, Field(ge=-60, le=60)] | None = None
     pressure_pa: Annotated[float, Field(ge=50000, le=110000)] | None = None
     sea_level_pressure_pa: Annotated[float, Field(ge=80000, le=110000)] | None = None
-    min_speed_mps: Annotated[float, Field(ge=0, le=300)] | None = None
-    reference_speed_mps: Annotated[float, Field(gt=0, le=300)] | None = None
-    max_speed_mps: Annotated[float, Field(gt=0, le=500)] | None = None
+
+
+# "before" turns the target off from the previous point (or the route start)
+# up to this point; "after" turns it off from this point to the next one (or
+# the route end). Blank keeps the usual step: the value holds until the next point.
+TargetOff = Literal["before", "after"] | None
+
+
+def off_field(field: str) -> str:
+    """The ``*_off`` field that switches a speed target off around a point."""
+    return field.removesuffix("_mps") + "_off"
 
 
 class Point(Conditions):
     distance_m: Annotated[float, Field(ge=0)]
+    min_speed_mps: Annotated[float, Field(ge=0, le=300)] | None = None
+    reference_speed_mps: Annotated[float, Field(gt=0, le=300)] | None = None
+    max_speed_mps: Annotated[float, Field(gt=0, le=500)] | None = None
+    min_speed_off: TargetOff = None
+    reference_speed_off: TargetOff = None
+    max_speed_off: TargetOff = None
+
+    @model_validator(mode="after")
+    def check_target_off(self):
+        for field in SPEED_FIELDS:
+            if getattr(self, off_field(field)) and getattr(self, field) is None:
+                raise ValueError(f"{off_field(field)} needs a {field} value")
+        return self
 
 
 class RouteEvent(Input):
@@ -296,22 +317,10 @@ class RouteEvent(Input):
     source: str = Field(default="", max_length=100)
 
 
-class MappedSpeedLimit(Input):
-    distance_m: Annotated[float, Field(ge=0)]
-    max_speed_mps: Annotated[float, Field(gt=0, le=500)] | None = None
-    reverse_max_speed_mps: Annotated[float, Field(gt=0, le=500)] | None = None
-
-
 class RoadConditionOverride(Input):
     start_m: Annotated[float, Field(ge=0)]
     end_m: Annotated[float, Field(gt=0)]
     condition: Literal["dry", "wet"]
-
-
-class MinSpeedOverride(Input):
-    start_m: Annotated[float, Field(ge=0)]
-    end_m: Annotated[float, Field(gt=0)]
-    min_speed_mps: Annotated[float, Field(ge=0, le=300)]
 
 
 class Route(Input):
@@ -324,10 +333,6 @@ class Route(Input):
     road_condition_overrides: list[RoadConditionOverride] = Field(
         default_factory=list, max_length=200
     )
-    # Manual minimum speed on a stretch, in the same style as the wet sections.
-    min_speed_overrides: list[MinSpeedOverride] = Field(
-        default_factory=list, max_length=200
-    )
     defaults: Conditions = Field(default_factory=Conditions)
     points: list[Point] = Field(default_factory=list, max_length=20000)
     # Provenance and geometry from a route provider; the physics ignores them.
@@ -336,9 +341,6 @@ class Route(Input):
         default_factory=list, max_length=20000
     )  # (distance_m, latitude_deg, longitude_deg)
     events: list[RouteEvent] = Field(default_factory=list, max_length=20000)
-    # Share of a mapped speed limit used as the minimum speed, chosen at import.
-    min_speed_fraction: Fraction = 0.5
-    speed_limits: list[MappedSpeedLimit] = Field(default_factory=list, max_length=20000)
 
     @model_validator(mode="after")
     def check_path(self):
@@ -350,23 +352,6 @@ class Route(Input):
                     "Road condition sections must be within the route and cannot overlap"
                 )
             previous_end = section.end_m
-        self.min_speed_overrides.sort(key=lambda section: section.start_m)
-        previous_end = 0.0
-        for section in self.min_speed_overrides:
-            if not previous_end <= section.start_m < section.end_m <= self.length_m:
-                raise ValueError(
-                    "Minimum-speed sections must be within the route and cannot overlap"
-                )
-            previous_end = section.end_m
-        limits = [entry.distance_m for entry in self.speed_limits]
-        if limits and (
-            limits[0] != 0
-            or limits[-1] >= self.length_m
-            or any(left >= right for left, right in zip(limits, limits[1:]))
-        ):
-            raise ValueError(
-                "Mapped speed limits must start at zero and increase within the route"
-            )
         distances = [p.distance_m for p in self.points]
         if any(a >= b for a, b in zip(distances, distances[1:])) or (
             distances and distances[-1] > self.length_m
@@ -433,21 +418,43 @@ class Series:
         return self.y[index] + slope * (distance - self.x[index]), slope
 
 
+class SpeedTarget:
+    """One speed target as a step series that can be switched off in places.
+
+    A point's value holds until the next point, and the first value also covers
+    the stretch before it. A point can switch the target off before or after it.
+    """
+
+    def __init__(self, points: list[tuple[float, float, TargetOff]]):
+        self.x = [x for x, _, _ in points]
+        self.y = [y for _, y, _ in points]
+        self.off = [off for _, _, off in points]
+
+    def at(self, distance: float) -> float | None:
+        index = bisect_right(self.x, distance) - 1
+        if index < 0:
+            return None if self.off[0] == "before" else self.y[0]
+        if self.off[index] == "after" or (
+            index + 1 < len(self.x) and self.off[index + 1] == "before"
+        ):
+            return None
+        return self.y[index]
+
+
 class RouteLookup:
     def __init__(self, route: Route):
         self.length = route.length_m
-        self.min_speed_fraction = route.min_speed_fraction
-        self.min_speed_overrides = route.min_speed_overrides
-        self.min_speed_starts = [
-            section.start_m for section in self.min_speed_overrides
-        ]
         self.series = {}
         self.knots = []
-        self.mapped_limits = (
-            Series({item.distance_m: item.max_speed_mps for item in route.speed_limits})
-            if route.speed_limits
-            else None
-        )
+        self.speed = {}
+        for field in SPEED_FIELDS:
+            points = [
+                (point.distance_m, getattr(point, field), getattr(point, off_field(field)))
+                for point in route.points
+                if getattr(point, field) is not None
+            ]
+            if points:
+                self.speed[field] = SpeedTarget(points)
         defaults = {
             "elevation_m": 0.0,
             "temperature_k": 293.15,
@@ -457,30 +464,22 @@ class RouteLookup:
         if any(point.rain_age_hours is not None for point in route.points):
             defaults["rain_age_hours"] = 168.0
         authored = route.defaults.model_dump(exclude_none=True)
-        values = {field: {} for field in ENV_FIELDS + SPEED_FIELDS}
+        values = {field: {} for field in ENV_FIELDS}
         for point in route.points:
             for key, value in point.model_dump(
-                exclude_none=True, exclude={"distance_m"}
+                exclude_none=True, include=set(ENV_FIELDS)
             ).items():
                 values[key][point.distance_m] = value
         for field, points in values.items():
-            if field in SPEED_FIELDS:
-                if field in authored:
-                    points.setdefault(0.0, authored[field])
-                if points and 0.0 not in points:
-                    raise ValueError(f"Provide a starting value or default for {field}")
-                if not points:
-                    continue
-            else:
-                default = authored.get(field, defaults.get(field))
-                if default is None and not points:
-                    continue
-                if default is None and (0.0 not in points or self.length not in points):
-                    raise ValueError(
-                        "Explicit pressure without a default needs both endpoints"
-                    )
-                points.setdefault(0.0, default)
-                points.setdefault(self.length, default)
+            default = authored.get(field, defaults.get(field))
+            if default is None and not points:
+                continue
+            if default is None and (0.0 not in points or self.length not in points):
+                raise ValueError(
+                    "Explicit pressure without a default needs both endpoints"
+                )
+            points.setdefault(0.0, default)
+            points.setdefault(self.length, default)
             self.series[field] = Series(points)
         elevation = self.series["elevation_m"]
         for x0, x1, y0, y1 in zip(
@@ -490,21 +489,14 @@ class RouteLookup:
                 raise ValueError(
                     f"Elevation change must be smaller than road distance at {x0:g} m"
                 )
-        speed_fields = [field for field in SPEED_FIELDS if field in self.series]
-        if self.mapped_limits is None and speed_fields and len(speed_fields) != 3:
-            raise ValueError(
-                "The optional speed profile needs minimum, average, and maximum"
-            )
-        self.has_speed = "reference_speed_mps" in speed_fields
-        if self.has_speed and self.mapped_limits is None:
-            for distance in sorted(
-                {x for field in SPEED_FIELDS for x in self.series[field].x}
-            ):
-                minimum, _, maximum = self.authored_band_at(distance)
-                if not minimum < maximum:
-                    raise ValueError(
-                        f"Speed limits must satisfy min < max at {distance:g} m"
-                    )
+        self.has_speed = bool(self.speed)
+        self.speed_knots = {x for target in self.speed.values() for x in target.x}
+        for distance in sorted(self.speed_knots | {0.0}):
+            minimum, _, maximum = self.authored_band_at(distance)
+            if minimum is not None and maximum is not None and minimum > maximum:
+                raise ValueError(
+                    f"The minimum speed must not exceed the maximum at {distance:g} m"
+                )
         self.events = route.events
         self.road_condition = route.road_condition
         self.road_condition_overrides = route.road_condition_overrides
@@ -520,14 +512,6 @@ class RouteLookup:
             distance
             for section in self.road_condition_overrides
             for distance in (section.start_m, section.end_m)
-        )
-        self.speed_knots = {x for field in speed_fields for x in self.series[field].x}
-        if self.mapped_limits is not None:
-            self.speed_knots.update(self.mapped_limits.x)
-        self.speed_knots.update(
-            x
-            for section in self.min_speed_overrides
-            for x in (section.start_m, section.end_m)
         )
         # An event distance is rounded to 6 decimals but a limit change is not,
         # so one OSM node can leave two knots 2e-7 m apart. A sliver interval
@@ -577,55 +561,27 @@ class RouteLookup:
         )
 
     def authored_band_at(self, distance: float):
-        if self.mapped_limits is not None:
-            maximum = self.mapped_limits.at(distance, linear=False)[0]
-            reference = self.series.get("reference_speed_mps")
-            return (
-                None if maximum is None else maximum * self.min_speed_fraction,
-                reference.at(distance, linear=False)[0] if reference else None,
-                maximum,
-            )
+        """The (min, average, max) targets at a distance; None where off or unset."""
         return tuple(
-            self.series[field].at(distance, linear=False)[0] for field in SPEED_FIELDS
+            self.speed[field].at(distance) if field in self.speed else None
+            for field in SPEED_FIELDS
         )
 
-    def min_speed_at(self, distance: float):
-        """The manual minimum-speed section covering a distance, if any."""
-        index = bisect_right(self.min_speed_starts, distance) - 1
-        if index >= 0 and distance < self.min_speed_overrides[index].end_m:
-            return self.min_speed_overrides[index].min_speed_mps
-        return None
-
     def band_at(self, distance: float):
-        """Effective (min, average, max) speeds at a distance.
+        """Effective (min, average, max) speeds at a distance, or None.
 
-        Manually authored bands stretch to include the traffic pace. Mapped
-        limits stay fixed, and the tracking target uses the nearest bound if
-        the recorded pace falls outside them. A minimum-speed section replaces
-        the minimum, capped at the band's maximum.
+        A missing minimum is 0 and a missing maximum is infinite, so neither
+        adds a penalty. A missing average stays None: no tracking penalty. The
+        average is clamped between the minimum and maximum, so a speed limit
+        caps a faster traffic pace.
         """
-        if not self.has_speed:
-            return None
         minimum, average, maximum = self.authored_band_at(distance)
-        if self.mapped_limits is not None:
-            if maximum is None:
-                minimum, average, maximum = 0.0, average, float("inf")
-            else:
-                minimum, average, maximum = (
-                    minimum,
-                    max(minimum, min(average, maximum)),
-                    maximum,
-                )
-        else:
-            minimum, average, maximum = (
-                min(minimum, average),
-                average,
-                max(maximum, average),
-            )
-        section = self.min_speed_at(distance)
-        if section is not None:
-            minimum = min(section, maximum)
-            average = max(minimum, average)
+        if minimum is None and average is None and maximum is None:
+            return None
+        minimum = 0.0 if minimum is None else minimum
+        maximum = float("inf") if maximum is None else maximum
+        if average is not None:
+            average = max(minimum, min(average, maximum))
         return minimum, average, maximum
 
     def at(self, distance_m: float) -> LocalRoad:

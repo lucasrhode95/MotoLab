@@ -8,10 +8,11 @@ export type Conditions = Partial<Record<Field, number | null>> & {
 };
 export type RoadCondition = "forecast" | "dry" | "wet";
 export type RoadConditionOverride = { start_m: number; end_m: number; condition: "dry" | "wet" };
-export type MinSpeedOverride = { start_m: number; end_m: number; min_speed_mps: number };
-export type Point = Conditions & { distance_m: number };
+/** Where a point switches its speed target off: before it, after it, or nowhere (null). */
+export type TargetOff = "before" | "after";
+export type SpeedOffField = "min_speed_off" | "reference_speed_off" | "max_speed_off";
+export type Point = Conditions & Partial<Record<SpeedOffField, TargetOff | null>> & { distance_m: number };
 export type Track = [number, number, number][];
-export type MappedSpeedLimit = { distance_m: number; max_speed_mps?: number | null; reverse_max_speed_mps?: number | null };
 export type RouteEvent = {
   distance_m: number; kind: "traffic_light" | "stop_sign" | "give_way" | "level_crossing";
   mode?: "probabilistic" | "open" | "closed" | null;
@@ -23,7 +24,6 @@ export type Route = {
   osm_data_status?: "live" | "cached" | "unavailable" | null;
   road_condition?: RoadCondition;
   road_condition_overrides?: RoadConditionOverride[];
-  min_speed_overrides?: MinSpeedOverride[];
   schema_version: 1;
   name?: string | null;
   length_m: number;
@@ -33,8 +33,6 @@ export type Route = {
   events: RouteEvent[];
   source?: string;
   track?: Track;
-  min_speed_fraction: number;
-  speed_limits?: MappedSpeedLimit[];
 };
 export type Settings = {
   objective: Objective;
@@ -76,74 +74,49 @@ export type Settings = {
   reference_deadband: number;
 };
 
-export function mappedLimitValues(route: Route, ratio: number): [number, number][] {
-  const entries = route.speed_limits ?? [];
-  if (!entries.length) return [];
-  const values: [number, number][] = entries.map(entry =>
-    [entry.distance_m, entry.max_speed_mps == null ? NaN : entry.max_speed_mps * 3.6 * ratio]);
-  values.push([route.length_m, values.at(-1)![1]]);
+export const speedFields = ["min_speed_mps", "reference_speed_mps", "max_speed_mps"] as const;
+export const isSpeedField = (field: string): field is SpeedField => (speedFields as readonly string[]).includes(field);
+export const offField = (field: SpeedField) => field.replace(/_mps$/, "_off") as SpeedOffField;
+
+/** The points that set one speed target, in route order. */
+function targetPoints(route: Route, field: SpeedField) {
+  return route.points.filter(point => point[field] != null);
+}
+
+/**
+ * A speed target's value at a distance, or null where it is unset or switched off.
+ * A value holds until the next point, and the first value also covers the stretch before it.
+ */
+export function speedTargetAt(route: Route, field: SpeedField, distance: number): number | null {
+  const points = targetPoints(route, field);
+  if (!points.length) return null;
+  const off = offField(field);
+  let index = -1;
+  while (index + 1 < points.length && points[index + 1].distance_m <= distance) index++;
+  if (index < 0) return points[0][off] === "before" ? null : points[0][field]!;
+  if (points[index][off] === "after" || points[index + 1]?.[off] === "before") return null;
+  return points[index][field]!;
+}
+
+/** Step samples of one speed target in km/h, with NaN where it is switched off. */
+export function speedTargetValues(route: Route, field: SpeedField): [number, number][] {
+  const points = targetPoints(route, field);
+  if (!points.length) return [];
+  const kmh = (distance: number) => { const value = speedTargetAt(route, field, distance); return value === null ? NaN : value * 3.6; };
+  const values: [number, number][] = [];
+  if (points[0].distance_m > 0) values.push([0, kmh(0)]);
+  for (const point of points) values.push([point.distance_m, kmh(point.distance_m)]);
+  if (points.at(-1)!.distance_m < route.length_m) values.push([route.length_m, values.at(-1)![1]]);
   return values;
 }
 
-/** One minimum-speed section per run of mapped limits at or above a threshold. */
-export function sectionsFromLimits(route: Route, limitKmh: number, minimumKmh: number): MinSpeedOverride[] {
-  const entries = route.speed_limits ?? [];
-  const threshold = limitKmh / 3.6;
-  const minimum = minimumKmh / 3.6;
-  const runs: MinSpeedOverride[] = [];
-  for (let index = 0; index < entries.length; index++) {
-    const start = entries[index].distance_m;
-    const end = entries[index + 1]?.distance_m ?? route.length_m;
-    const limit = entries[index].max_speed_mps;
-    if (limit == null || limit < threshold || end <= start) continue;
-    const last = runs.at(-1);
-    if (last && last.end_m === start) last.end_m = end;
-    else runs.push({ start_m: start, end_m: end, min_speed_mps: minimum });
-  }
-  return runs;
+/** Route distance (m) where a speed target applies. */
+export function speedTargetCoverage(route: Route, field: SpeedField) {
+  const values = speedTargetValues(route, field);
+  return values.reduce((total, [distance, value], index) =>
+    total + (Number.isFinite(value) && index + 1 < values.length ? values[index + 1][0] - distance : 0), 0);
 }
 
-function mappedLimitAt(route: Route, distance: number): number | null {
-  let value: number | null = null;
-  for (const entry of route.speed_limits ?? []) if (entry.distance_m <= distance) value = entry.max_speed_mps ?? null; else break;
-  return value;
-}
-
-function speedSteps(route: Route, field: "min_speed_mps" | "max_speed_mps"): [number, number][] {
-  const values = new Map<number, number>();
-  const baseline = route.defaults[field];
-  if (baseline != null) values.set(0, baseline);
-  for (const point of route.points) if (point[field] != null) values.set(point.distance_m, point[field]!);
-  const sorted = [...values].sort((left, right) => left[0] - right[0]);
-  const last = sorted.at(-1);
-  if (last && !values.has(route.length_m)) sorted.push([route.length_m, last[1]]);
-  return sorted;
-}
-
-function stepValue(samples: [number, number][], distance: number): number | null {
-  let value: number | null = null;
-  for (const [x, y] of samples) if (x <= distance) value = y; else break;
-  return value;
-}
-
-/** Effective minimum speed (km/h): a section's value capped at the local maximum, else the usual minimum. */
-export function effectiveMinimumValues(route: Route): [number, number][] {
-  const limits = route.speed_limits ?? [];
-  const sections = route.min_speed_overrides ?? [];
-  const edges = new Set<number>([0, route.length_m]);
-  for (const entry of limits) edges.add(entry.distance_m);
-  for (const section of sections) { edges.add(section.start_m); edges.add(section.end_m); }
-  if (!limits.length) for (const point of route.points) edges.add(point.distance_m);
-  const minima = speedSteps(route, "min_speed_mps");
-  const maxima = speedSteps(route, "max_speed_mps");
-  return [...edges].sort((left, right) => left - right).map((distance): [number, number] => {
-    const maximum = limits.length ? mappedLimitAt(route, distance) : stepValue(maxima, distance);
-    const section = sections.find(item => item.start_m <= distance && distance < item.end_m);
-    if (section) return [distance, (maximum == null ? section.min_speed_mps : Math.min(section.min_speed_mps, maximum)) * 3.6];
-    const minimum = limits.length ? (maximum == null ? NaN : maximum * route.min_speed_fraction) : stepValue(minima, distance);
-    return [distance, minimum == null ? NaN : minimum * 3.6];
-  });
-}
 export type Draft = { route: Route; vehicle_id: string; settings: Settings };
 export type Project = { id: string; name: string; created_at: string; vehicle_name: string | null };
 export type RunProgress = { stage: string; done: number; total: number };

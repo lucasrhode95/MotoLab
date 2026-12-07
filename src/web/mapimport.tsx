@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AddressSearch } from "./addresssearch";
 import type { Endpoint } from "./addresssearch";
 import { Balloon, Check, Numeric, RoadConditionInput } from "./inputs";
-import { api, bounds } from "./model";
+import { api, bounds, speedTargetCoverage } from "./model";
 import type { ImportJob, ImportStepKey, ImportStepState, RoadCondition, Route, RouteEvent, Track } from "./model";
 import { RouteMap, valueOnTrack } from "./routemap";
 import type { MapView } from "./routemap";
@@ -265,8 +265,7 @@ export function MapPage({ track, events = [], leave, imported, building }: {
 
   const near = start ?? stopPoints[0] ?? end ?? (track?.[0] ? { lat: track[0][1], lng: track[0][2] } : center);
   const eventCount = (kind: RouteEvent["kind"]) => built?.route.events.filter(event => event.kind === kind).length ?? 0;
-  const knownLimitDistance = built?.route.speed_limits?.reduce((total, entry, index, entries) =>
-    total + (entry.max_speed_mps == null ? 0 : (entries[index + 1]?.distance_m ?? built.route.length_m) - entry.distance_m), 0) ?? 0;
+  const knownLimitDistance = built ? speedTargetCoverage(built.route, "max_speed_mps") : 0;
   return <main className="map-page">
     <section className="map-page-form panel" aria-labelledby="map-page-title">
       <div className="map-page-head">

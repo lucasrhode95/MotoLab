@@ -1,72 +1,19 @@
-"""The minimum of a mapped speed band is a share of the limit, chosen at import."""
+"""At import, the minimum speed points are a share of the mapped limit."""
 
-import inspect
 import time
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
 from test_route_import import END, START, fake_provider
 
 from motolab import api as api_module
 from motolab.api import create_app
 from motolab.domain import Route, RouteLookup, Settings
-from motolab.optimizer import RouteModel
-from motolab.physics import estimate_curve
 from motolab.route_import import import_route
-from motolab.storage import BUILTIN, Store
 
-LIMIT = 16.0
-
-
-def mapped_route(**extra):
-    return Route.model_validate(
-        {
-            "schema_version": 1,
-            "length_m": 1000,
-            "defaults": {"reference_speed_mps": 12.0},
-            "speed_limits": [{"distance_m": 0, "max_speed_mps": LIMIT}],
-            **extra,
-        }
-    )
-
-
-def test_the_share_defaults_to_half_the_limit():
-    route = mapped_route()
-    assert route.min_speed_fraction == 0.5
-    assert RouteLookup(route).band_at(100) == pytest.approx((8.0, 12.0, 16.0))
-
-
-def test_the_minimum_follows_the_share_saved_on_the_route():
-    route = mapped_route(min_speed_fraction=0.4)
-    assert RouteLookup(route).band_at(100) == pytest.approx((6.4, 12.0, 16.0))
-    saved = route.model_dump(mode="json")
-    assert saved["min_speed_fraction"] == 0.4
-    assert Route.model_validate(saved) == route
-
-
-@pytest.mark.parametrize("share", [-0.1, 1.5])
-def test_the_share_must_be_between_zero_and_one(share):
-    assert mapped_route(min_speed_fraction=1.0).min_speed_fraction == 1.0
-    with pytest.raises(ValidationError):
-        mapped_route(min_speed_fraction=share)
-
-
-def test_the_share_is_not_a_simulation_setting():
+def test_the_share_is_an_import_option_only():
+    assert "min_speed_fraction" not in Route.model_fields
     assert "min_speed_fraction" not in Settings.model_fields
-    assert list(inspect.signature(RouteLookup).parameters) == ["route"]
-
-
-def test_the_route_model_uses_the_share_on_the_route(tmp_path):
-    vehicle = Store(tmp_path).vehicle(BUILTIN)
-    curve = estimate_curve(vehicle.engine)
-    settings = Settings()
-    half = RouteModel(mapped_route(), vehicle, settings, curve)
-    quarter = RouteModel(
-        mapped_route(min_speed_fraction=0.25), vehicle, settings, curve
-    )
-    assert half.road["lower"][0] == pytest.approx(8.0)
-    assert quarter.road["lower"][0] == pytest.approx(4.0)
 
 
 def with_limits(fetch):
@@ -91,8 +38,8 @@ def test_the_importer_defaults_to_half_the_limit():
     route, _ = import_route(
         START, END, fetch=with_limits(fake_provider()), overpass_provider=overpass
     )
-    assert route.min_speed_fraction == 0.5
-    assert RouteLookup(route).band_at(100)[0] == pytest.approx(0.5 * 60 / 3.6)
+    assert RouteLookup(route).band_at(100)[0] == pytest.approx(0.5 * 60 / 3.6, abs=1e-4)
+    assert RouteLookup(route).band_at(100)[2] == pytest.approx(60 / 3.6, abs=1e-4)
 
 
 def test_the_importer_saves_the_chosen_share_on_the_route():
@@ -103,9 +50,19 @@ def test_the_importer_saves_the_chosen_share_on_the_route():
         overpass_provider=overpass,
         min_speed_fraction=0.4,
     )
-    assert route.min_speed_fraction == 0.4
-    assert RouteLookup(route).band_at(100)[0] == pytest.approx(0.4 * 60 / 3.6)
-    assert route.model_dump(mode="json")["min_speed_fraction"] == 0.4
+    assert RouteLookup(route).band_at(100)[0] == pytest.approx(0.4 * 60 / 3.6, abs=1e-4)
+
+
+def test_a_zero_share_adds_no_minimum_points():
+    route, _ = import_route(
+        START,
+        END,
+        fetch=with_limits(fake_provider()),
+        overpass_provider=overpass,
+        min_speed_fraction=0,
+    )
+    assert all(point.min_speed_mps is None for point in route.points)
+    assert RouteLookup(route).band_at(100)[0] == 0
 
 
 BODY = {

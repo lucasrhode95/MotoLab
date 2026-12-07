@@ -33,6 +33,20 @@ from motolab.solver_adapter import PathProblem, solve_path
 from motolab.storage import BUILTIN, Store, read_route, read_vehicle
 
 
+# The flat route carries no speed targets; these tests use the 30/50/70 km/h band.
+FLAT_BAND = {
+    "distance_m": 0,
+    "min_speed_mps": 30 / 3.6,
+    "reference_speed_mps": 50 / 3.6,
+    "max_speed_mps": 70 / 3.6,
+}
+
+
+def flat_route():
+    data = read_route("flat.json").model_dump(exclude_none=True)
+    return Route.model_validate({**data, "points": [FLAT_BAND]})
+
+
 @pytest.fixture(scope="module")
 def vehicle(tmp_path_factory):
     return Store(tmp_path_factory.mktemp("moto")).vehicle(BUILTIN)
@@ -44,12 +58,13 @@ def test_route_lookup_and_terminal_speed_band():
             "schema_version": 1,
             "name": "Uneven",
             "length_m": 1000,
-            "defaults": {
-                "min_speed_mps": 3,
-                "reference_speed_mps": 10,
-                "max_speed_mps": 20,
-            },
             "points": [
+                {
+                    "distance_m": 0,
+                    "min_speed_mps": 3,
+                    "reference_speed_mps": 10,
+                    "max_speed_mps": 20,
+                },
                 {
                     "distance_m": 120,
                     "elevation_m": 12,
@@ -79,19 +94,22 @@ def test_route_lookup_and_terminal_speed_band():
         ({"length_m": 0}, "greater than"),
         ({"points": [{"distance_m": 10, "elevation_m": 20}]}, "Elevation change"),
         ({"points": [{"distance_m": 1010}]}, "distances must increase"),
-        ({"points": [{"distance_m": 400, "min_speed_mps": 30}]}, "min < max"),
+        (
+            {"points": [FLAT_BAND, {"distance_m": 400, "min_speed_mps": 30}]},
+            "must not exceed the maximum at 400",
+        ),
         (
             {"points": [{"distance_m": 500, "pressure_pa": 93000}]},
             "needs both endpoints",
         ),
         (
-            {"defaults": {"reference_speed_mps": 12}},
-            "needs minimum, average, and maximum",
+            {"points": [{"distance_m": 0, "max_speed_off": "after"}]},
+            "needs a max_speed_mps value",
         ),
     ],
 )
 def test_invalid_routes(patch, message):
-    data = read_route("flat.json").model_dump(exclude_none=True)
+    data = flat_route().model_dump(exclude_none=True)
     with pytest.raises(ValueError, match=message):
         Route.model_validate({**data, **patch})
 
@@ -99,7 +117,7 @@ def test_invalid_routes(patch, message):
 def test_adaptive_grid_preserves_route_points_and_resolves_launch(vehicle):
     route = Route.model_validate(
         {
-            **read_route("flat.json").model_dump(exclude_none=True),
+            **flat_route().model_dump(exclude_none=True),
             "length_m": 1013,
             "points": [
                 {"distance_m": 12.5, "elevation_m": 0.5},
@@ -228,7 +246,7 @@ def test_engine_core_and_fuel_systems(vehicle):
 
 
 def test_clutch_engagement_energy(vehicle):
-    route = read_route("flat.json")
+    route = flat_route()
     model = RouteModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
     speed = np.array([12.0])
     delay, work, heat, sync = model.engagement(5, speed, None)
@@ -261,7 +279,7 @@ def test_launch_traction_wheelie_and_clutch_capacity(vehicle):
     assert drive_limits(chassis, normal, 0, mass, wheelie_accel)[1] == pytest.approx(0)
     assert drive_limits(chassis, normal, 0, mass, wheelie_accel + 1)[1] < 0
 
-    route = read_route("flat.json")
+    route = flat_route()
     curve = estimate_curve(vehicle.engine)
     baseline = RouteModel(route, vehicle, Settings(), curve)
 
@@ -294,7 +312,7 @@ def test_launch_traction_wheelie_and_clutch_capacity(vehicle):
 
 
 def test_declutched_gear_clicks_require_time_and_add_cost(vehicle):
-    route = read_route("flat.json")
+    route = flat_route()
     model = RouteModel(
         route,
         vehicle,
@@ -314,7 +332,7 @@ def test_declutched_gear_clicks_require_time_and_add_cost(vehicle):
 
 def test_shift_can_finish_across_short_control_intervals(vehicle):
     model = RouteModel(
-        read_route("flat.json"), vehicle, Settings(), estimate_curve(vehicle.engine)
+        flat_route(), vehicle, Settings(), estimate_curve(vehicle.engine)
     )
     edges = model.all_glides()
     indices = np.flatnonzero(edges.span < 0)
@@ -347,12 +365,15 @@ def test_launch_converges_and_objective_selects_its_intensity(vehicle):
             "schema_version": 1,
             "name": "Standing start",
             "length_m": 1000,
-            "defaults": {
-                "min_speed_mps": 0,
-                "reference_speed_mps": 50 / 3.6,
-                "max_speed_mps": 14,
-            },
-            "points": [{"distance_m": 100, "min_speed_mps": 13.6}],
+            "points": [
+                {
+                    "distance_m": 0,
+                    "min_speed_mps": 0,
+                    "reference_speed_mps": 50 / 3.6,
+                    "max_speed_mps": 14,
+                },
+                {"distance_m": 100, "min_speed_mps": 13.6},
+            ],
         }
     )
     choices = []
@@ -398,7 +419,7 @@ def test_default_grid_preserves_speed_resolution_on_15_km_route(vehicle):
 
 
 def test_a_creeping_start_can_use_clutch_slip(vehicle):
-    result = solve(read_route("flat.json"), vehicle, Settings(start_speed_mps=0.5))
+    result = solve(flat_route(), vehicle, Settings(start_speed_mps=0.5))
     assert result["feasible"] and result["summary"]["launch_rpm"] is not None
     assert result["rpm_trace"][0]["speed_mps"] == 0.5
 
@@ -459,7 +480,7 @@ def test_fuel_is_optional_and_defaults_to_a_full_tank(vehicle):
     assert settings.clutch_penalty_ml == 0.1
     assert settings.fuel_in_tank_l(vehicle) == vehicle.chassis.tank_l
     empty = Settings(initial_fuel_l=None)
-    route = read_route("flat.json")
+    route = flat_route()
     model = RouteModel(route, vehicle, empty, estimate_curve(vehicle.engine))
     assert model.initial_fuel == float("inf")
     assert model.mass == vehicle.mass_kg(0, empty.payload_kg)
@@ -468,7 +489,7 @@ def test_fuel_is_optional_and_defaults_to_a_full_tank(vehicle):
 
 
 def test_solver_reaches_stopped_finish(vehicle):
-    route = read_route("flat.json")
+    route = flat_route()
     assert Settings().finish == "stop"
     stop = solve(route, vehicle, Settings())
     assert stop["feasible"]
@@ -562,11 +583,14 @@ def test_braking_cost_and_known_stop_approach(vehicle, objective, threshold):
         {
             "schema_version": 1,
             "length_m": 1000,
-            "defaults": {
-                "min_speed_mps": 10,
-                "reference_speed_mps": 12,
-                "max_speed_mps": 15,
-            },
+            "points": [
+                {
+                    "distance_m": 0,
+                    "min_speed_mps": 10,
+                    "reference_speed_mps": 12,
+                    "max_speed_mps": 15,
+                }
+            ],
             "events": [{"distance_m": 500, "kind": "stop_sign"}],
         }
     )
@@ -891,7 +915,7 @@ def test_overlapping_signal_windows_share_approach_and_average_four_outcomes(veh
 
 
 def test_average_speed_deadband_preserves_independent_speed_limits(vehicle):
-    route = read_route("flat.json")
+    route = flat_route()
     curve = estimate_curve(vehicle.engine)
     model = RouteModel(route, vehicle, Settings(), curve)
     band = (5.0, 10.0, 20.0)
@@ -921,7 +945,7 @@ def test_penalty_duration_and_independent_time_goal(vehicle):
         deviation = Tracking()
         deviation.add((5, 10, 20), speed, speed, 5)
         assert deviation.tracking_integral == pytest.approx(0.05)
-    route = read_route("flat.json")
+    route = flat_route()
     route.time_goal_s = 30
     targeted = solve(route, vehicle, Settings(objective="economy", finish="rolling"))
     disabled = solve(
@@ -1161,13 +1185,16 @@ def test_fuel_cut_lets_injection_coast_in_gear_downhill(vehicle):
             "schema_version": 1,
             "name": "Capped descent",
             "length_m": 2000,
-            "defaults": {
-                "elevation_m": 800,
-                "min_speed_mps": 8,
-                "reference_speed_mps": 12,
-                "max_speed_mps": 50 / 3.6,
-            },
-            "points": [{"distance_m": 2000, "elevation_m": 640}],
+            "defaults": {"elevation_m": 800},
+            "points": [
+                {
+                    "distance_m": 0,
+                    "min_speed_mps": 8,
+                    "reference_speed_mps": 12,
+                    "max_speed_mps": 50 / 3.6,
+                },
+                {"distance_m": 2000, "elevation_m": 640},
+            ],
         }
     )
     settings = Settings(
@@ -1189,23 +1216,26 @@ def test_fuel_cut_lets_injection_coast_in_gear_downhill(vehicle):
     assert efi["summary"]["fuel_l"] < 0.3 * carb["summary"]["fuel_l"]
 
 
-def test_traffic_average_outside_limits_sets_the_band():
+def test_the_minimum_and_maximum_clamp_a_traffic_average_outside_them():
     route = Route.model_validate(
         {
             "schema_version": 1,
             "name": "Jam then fast traffic",
             "length_m": 2000,
-            "defaults": {
-                "min_speed_mps": 30 / 3.6,
-                "reference_speed_mps": 15 / 3.6,
-                "max_speed_mps": 60 / 3.6,
-            },
-            "points": [{"distance_m": 1000, "reference_speed_mps": 75 / 3.6}],
+            "points": [
+                {
+                    "distance_m": 0,
+                    "min_speed_mps": 30 / 3.6,
+                    "reference_speed_mps": 15 / 3.6,
+                    "max_speed_mps": 60 / 3.6,
+                },
+                {"distance_m": 1000, "reference_speed_mps": 75 / 3.6},
+            ],
         }
     )
     lookup = RouteLookup(route)
-    assert lookup.at(500).band == pytest.approx((15 / 3.6, 15 / 3.6, 60 / 3.6))
-    assert lookup.at(1500).band == pytest.approx((30 / 3.6, 75 / 3.6, 75 / 3.6))
+    assert lookup.at(500).band == pytest.approx((30 / 3.6, 30 / 3.6, 60 / 3.6))
+    assert lookup.at(1500).band == pytest.approx((30 / 3.6, 60 / 3.6, 60 / 3.6))
 
 
 def test_default_speed_grid_matches_a_finer_grid(vehicle):

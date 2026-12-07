@@ -579,17 +579,45 @@ def mapped_speed_limits(annotation, overpass):
     for (a, b), length in zip(pairs, lengths, strict=True):
         if length <= 0:
             continue
-        values = {
-            "max_speed_mps": resolved((a, b)),
-            "reverse_max_speed_mps": resolved((b, a)),
-        }
-        if not result or any(result[-1][key] != value for key, value in values.items()):
-            result.append({"distance_m": distance, **values})
+        limit = resolved((a, b))
+        if not result or result[-1]["max_speed_mps"] != limit:
+            result.append({"distance_m": distance, "max_speed_mps": limit})
         distance += length
     # The accepted route length is stored to centimetre precision.
     return [point for point in result if point["distance_m"] < round(distance, 2)] or [
-        {"distance_m": 0.0}
+        {"distance_m": 0.0, "max_speed_mps": None}
     ]
+
+
+def limit_targets(limits, min_speed_fraction):
+    """Maximum and minimum speed points from mapped limits.
+
+    A known limit becomes a maximum point, and ``min_speed_fraction`` of it a
+    minimum point. An unknown stretch gets no target: a point at its start
+    switches the targets off after it, or, at the route start, the first known
+    limit switches them off before it.
+    """
+    fields = (
+        ("max_speed_mps", 1.0),
+        *((("min_speed_mps", min_speed_fraction),) if min_speed_fraction > 0 else ()),
+    )
+    points, previous = {}, None
+    for entry in limits:
+        limit = entry["max_speed_mps"]
+        values = {}
+        if limit is not None:
+            for field, share in fields:
+                values[field] = round(limit * share, 4)
+                if previous is None and entry["distance_m"] > 0:
+                    values[field.removesuffix("_mps") + "_off"] = "before"
+        elif previous is not None:
+            for field, share in fields:
+                values[field] = round(previous * share, 4)
+                values[field.removesuffix("_mps") + "_off"] = "after"
+        if values:
+            points[float(entry["distance_m"])] = values
+        previous = limit if limit is not None else previous
+    return points
 
 
 @lru_cache(maxsize=12)
@@ -738,7 +766,7 @@ def import_route(
     )[:-1]
     check_stop_spacing(boundaries, float(segment_ends[-1]))
     events = []
-    speed_limits = [{"distance_m": 0.0}]
+    speed_limits = [{"distance_m": 0.0, "max_speed_mps": None}]
     osm_status = "unavailable"
     node_ids = annotation.get("nodes") or []
     if node_ids and len(node_ids) == len(annotation["distance"]) + 1:
@@ -829,6 +857,8 @@ def import_route(
     bands = speed_bands(segment_ends, segment_speeds)
     for begin, average in bands:
         fields.setdefault(begin, {})["reference_speed_mps"] = average
+    for distance, values in limit_targets(speed_limits, min_speed_fraction).items():
+        fields.setdefault(distance, {}).update(values)
 
     if departure is not None:
         report("weather")
@@ -923,8 +953,6 @@ def import_route(
             "defaults": {},
             "points": points,
             "events": events,
-            "min_speed_fraction": min_speed_fraction,
-            "speed_limits": speed_limits,
             "osm_data_status": osm_status,
         }
     )

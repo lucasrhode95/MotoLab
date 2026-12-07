@@ -14,7 +14,9 @@
    "headwind_mps": 1.48,
    "sea_level_pressure_pa": 101740.0,
    "reference_speed_mps": 8.911310481891451,
-   "distance_m": 0.0
+   "distance_m": 0.0,
+   "max_speed_mps": 11.1111,
+   "min_speed_mps": 8.3333
   },
   {
    "elevation_m": 926.5,
@@ -23,6 +25,13 @@
   {
    "elevation_m": 928.0,
    "distance_m": 56.47999999999956
+  },
+  {
+   "distance_m": 93.78269398419616,
+   "max_speed_mps": 11.1111,
+   "max_speed_off": "after",
+   "min_speed_mps": 8.3333,
+   "min_speed_off": "after"
   },
   {
    "elevation_m": 928.0,
@@ -43,6 +52,11 @@
   {
    "curvature_per_m": 0.12162020811893544,
    "distance_m": 160.0
+  },
+  {
+   "distance_m": 160.40558175519618,
+   "max_speed_mps": 11.1111,
+   "min_speed_mps": 8.3333
   },
   {
    "curvature_per_m": 0.0,
@@ -75,7 +89,7 @@
    "distance_m": 250.0
   }
  ],
- "source": "Route \u00c2\u00a9 OpenStreetMap contributors via OSRM. Elevation and weather: Open-Meteo (CC BY 4.0).",
+ "source": "Route Â© OpenStreetMap contributors via OSRM. Elevation and weather: Open-Meteo (CC BY 4.0).",
  "track": [],
  "events": [
   {
@@ -87,20 +101,6 @@
    "probability_closed": 0.56,
    "wait_s": 25.0,
    "source": "osm-node:1718652407;osm-way:79640934"
-  }
- ],
- "min_speed_fraction": 0.75,
- "speed_limits": [
-  {
-   "distance_m": 0.0,
-   "max_speed_mps": 11.11111111111111
-  },
-  {
-   "distance_m": 93.78269398419616
-  },
-  {
-   "distance_m": 160.40558175519618,
-   "max_speed_mps": 11.11111111111111
   }
  ]
 }

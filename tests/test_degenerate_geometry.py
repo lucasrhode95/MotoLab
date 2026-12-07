@@ -35,21 +35,29 @@ def event(kind, distance):
 
 
 def route(events=(), limits=(), points=(), sections=()):
+    """A 300 m route with a 8/12/16 m/s band; each limit sets the maximum and half of it the minimum."""
+    table = {
+        0.0: {
+            "distance_m": 0.0,
+            "min_speed_mps": 8.0,
+            "reference_speed_mps": 12.0,
+            "max_speed_mps": 16.0,
+        }
+    }
+    for limit in limits:
+        table.setdefault(limit["distance_m"], {"distance_m": limit["distance_m"]}).update(
+            max_speed_mps=limit["max_speed_mps"],
+            min_speed_mps=limit["max_speed_mps"] / 2,
+        )
+    for point in points:
+        table.setdefault(point["distance_m"], {}).update(point)
     return Route.model_validate(
         {
             "schema_version": 1,
             "length_m": LENGTH,
-            "defaults": {
-                "elevation_m": 0.0,
-                "temperature_k": 293.15,
-                "headwind_mps": 0.0,
-                "min_speed_mps": 8.0,
-                "reference_speed_mps": 12.0,
-                "max_speed_mps": 16.0,
-            },
+            "defaults": {"elevation_m": 0.0, "temperature_k": 293.15, "headwind_mps": 0.0},
             "events": list(events),
-            "speed_limits": list(limits),
-            "points": list(points),
+            "points": [table[distance] for distance in sorted(table)],
             "road_condition_overrides": list(sections),
         }
     )

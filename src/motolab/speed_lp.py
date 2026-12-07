@@ -192,8 +192,11 @@ def band_penalty(model, length, band, grid):
     settings = model.settings
     below = np.maximum(0, lower - speed) ** 2
     above = np.maximum(0, speed - upper) ** 2
+    # A missing average adds no tracking penalty.
     deviation = (
-        np.maximum(
+        0.0
+        if target is None
+        else np.maximum(
             0,
             abs(np.clip(speed, lower, upper) - target)
             - target * settings.reference_deadband,

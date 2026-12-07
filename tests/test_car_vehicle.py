@@ -34,9 +34,14 @@ def flat(length_m, limit_mps, minimum=0.5):
         {
             "schema_version": 1,
             "length_m": length_m,
-            "defaults": {"reference_speed_mps": limit_mps},
-            "speed_limits": [{"distance_m": 0, "max_speed_mps": limit_mps}],
-            "min_speed_fraction": minimum,
+            "points": [
+                {
+                    "distance_m": 0,
+                    "min_speed_mps": limit_mps * minimum,
+                    "reference_speed_mps": limit_mps,
+                    "max_speed_mps": limit_mps,
+                }
+            ],
         }
     )
 

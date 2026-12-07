@@ -4,7 +4,7 @@ import { customized, simulationGroups } from "./advanced";
 import { RouteMap } from "./routemap";
 import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Detail, Series, View } from "./chart";
-import { api, bounds, effectiveMinimumValues, isPending, mappedLimitValues, number, objectiveLabel, runPath } from "./model";
+import { api, bounds, isPending, number, objectiveLabel, runPath, speedFields, speedTargetValues } from "./model";
 import type { Project, Result, Run, RunProgress, Sample, ScenarioTrace, Settings } from "./model";
 
 function elapsed(value: number) {
@@ -241,33 +241,15 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
   ].join(" · ");
   const speedSeries: Series[] = [{ key: "v", label: "Speed", color: chartColors[0],
     values: rpmTrace.map(sample => [x(sample), sample.speed_mps * 3.6]) }];
-  const guidelineFields = ["min_speed_mps", "reference_speed_mps", "max_speed_mps"] as const;
   const guidelineNames = ["Minimum", "Average", "Maximum"];
-  const sections = route.min_speed_overrides ?? [];
-  const speedGuidelines: Series[] = guidelineFields.flatMap((field, index) => {
-    const mapped = !!route.speed_limits?.length && field !== "reference_speed_mps";
-    const values = new Map<number, number>(mapped
-      ? index === 0 ? effectiveMinimumValues(route) : mappedLimitValues(route, 1) : []);
-    const baseline = route.defaults[field];
-    if (!mapped) {
-      if (index === 0 && sections.length) {
-        for (const [distance, speed] of effectiveMinimumValues(route)) values.set(distance, speed);
-      } else {
-        if (baseline != null) values.set(0, baseline * 3.6);
-        for (const point of route.points) {
-          const value = point[field];
-          if (value != null) values.set(point.distance_m, value * 3.6);
-        }
-      }
-    }
-    if (!values.size) return [];
-    const last = [...values.values()].at(-1)!;
-    if (!values.has(route.length_m)) values.set(route.length_m, last);
+  const speedGuidelines: Series[] = speedFields.flatMap((field, index) => {
+    const values = speedTargetValues(route, field);
+    if (!values.length) return [];
     return [{
-      key: `target-${field}`, label: mapped ? index === 0 ? `Minimum (${Math.round(100 * route.min_speed_fraction)}% of the limit${sections.length ? ", or your section" : ""})` : "Mapped speed limit" : `${guidelineNames[index]} target`,
+      key: `target-${field}`, label: `${guidelineNames[index]} target`,
       color: chartColors[index === 1 ? 0 : index === 0 ? 1 : 2], opacity: 0.38,
       dash: index !== 1, step: true,
-      values: [...values].map(([distance, speed]) => [byTime ? convert(telemetry, distance, true) : distance, speed] as [number, number]),
+      values: values.map(([distance, speed]) => [byTime ? convert(telemetry, distance, true) : distance, speed] as [number, number]),
     }];
   });
   const rpmSeries: Series[] = [{ key: "rpm", label: "RPM", color: chartColors[2],
