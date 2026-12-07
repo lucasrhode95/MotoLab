@@ -138,10 +138,12 @@ roughly 400 m, without rounding to fixed speed increments. The importer has no
 live or historical traffic feed. Departure time selects the weather forecast
 and does not change OSRM's path.
 Open-Meteo's free tier is limited per IP address and for non-commercial use.
-Elevation is sampled every 100 m, about the terrain model's resolution, and
-interpolated in between. Open-Meteo allows about 600 points per minute, so a
-route longer than about 60 km reaches the limit while fetching elevation. The import then shows the wait,
-retries a minute later, and fails after three refused retries.
+Elevation is sampled every 90 m, about the terrain model's resolution, and
+interpolated linearly in between. A route longer than about 54 km gets 600
+evenly spaced samples instead, Open-Meteo's budget of about 600 points per
+minute. The spacing and the cap are constants in `route_import.py`. When a
+second import or the weather forecast goes over the minute's budget, the import
+shows the wait, retries a minute later, and fails after three refused retries.
 
 ## Run from PyCharm
 

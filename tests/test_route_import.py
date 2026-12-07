@@ -549,7 +549,8 @@ def test_import_builds_a_route_the_simulator_accepts(tmp_path):
     assert result["feasible"]
 
 
-def test_elevation_is_sampled_coarser_and_interpolated():
+def elevation_requests(**options):
+    """Import the test route; return it and the longitudes sent for elevation."""
     provider, asked = (
         fake_provider(elevation=lambda lat, lon: 700 + (lon - START.longitude) * 2000),
         [],
@@ -560,16 +561,35 @@ def test_elevation_is_sampled_coarser_and_interpolated():
             asked.extend(float(x) for x in params["longitude"].split(","))
         return provider(url, params)
 
-    route, _ = import_route(START, END, fetch=fetch)
+    route, _ = import_route(START, END, fetch=fetch, **options)
     gaps = np.diff(
         haversine(START.latitude, START.longitude, START.latitude, np.array(asked))
     )
-    assert gaps[:-1] == pytest.approx(ELEVATION_SPACING_M, rel=0.05)
-    assert 0 < gaps[-1] <= ELEVATION_SPACING_M * 1.05
+    return route, asked, gaps
+
+
+def test_elevation_is_sampled_at_dem_resolution_and_interpolated():
+    route, asked, gaps = elevation_requests()
+    # About 2,040 m at no more than 90 m: 23 even gaps of about 89 m.
+    assert len(asked) == 24
+    assert gaps == pytest.approx(gaps.mean(), rel=0.01)
+    assert gaps.max() <= ELEVATION_SPACING_M
+    assert asked[0] == pytest.approx(START.longitude)
     assert asked[-1] == pytest.approx(END.longitude)
-    # Every 50 m point still gets a height, between the 100 m samples too.
+    # Every 50 m route point still gets a height, between the samples too.
     lookup = RouteLookup(route)
     assert lookup.at(1025).elevation_m > lookup.at(1000).elevation_m
+
+
+def test_long_route_elevation_is_capped_and_spread_evenly(monkeypatch):
+    # A 2 km route with a 5-point cap stands in for a route over 54 km.
+    monkeypatch.setattr("motolab.route_import.ELEVATION_MAX_POINTS", 5)
+    route, asked, gaps = elevation_requests()
+    assert len(asked) == 5
+    assert gaps == pytest.approx(route.length_m / 4, rel=0.03)
+    assert asked[-1] == pytest.approx(END.longitude)
+    lookup = RouteLookup(route)
+    assert lookup.at(1500).elevation_m > lookup.at(500).elevation_m
 
 
 def test_import_without_departure_skips_weather():

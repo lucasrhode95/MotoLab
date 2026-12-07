@@ -49,8 +49,11 @@ MIN_STOP_SPACING_M = 20.0
 EARTH_RADIUS_M = 6_371_000.0
 ELEVATION_BATCH = 100  # Open-Meteo accepts up to 100 points per elevation call.
 # Copernicus DEM cells are about 90 m, so denser elevation samples add calls,
-# not detail. Points in between are interpolated.
-ELEVATION_SPACING_M = 100.0
+# not detail. Route points between samples are interpolated.
+ELEVATION_SPACING_M = 90.0
+# Open-Meteo's per-minute budget. Routes longer than this many samples at
+# ELEVATION_SPACING_M (about 54 km) get this many, spread evenly.
+ELEVATION_MAX_POINTS = 600
 # Open-Meteo weighs a call by its number of points and allows 600 per minute, so
 # a long route exceeds the minute's budget. The budget refills a minute later.
 RATE_LIMIT_WAIT_S = 61
@@ -242,17 +245,20 @@ def bearing(lat1, lon1, lat2, lon2):
     return degrees(atan2(x, y)) % 360
 
 
-def resample(coordinates, spacing):
+def resample(coordinates, spacing, max_points=None):
     """Points every ``spacing`` metres along a path of (lat, lon) pairs.
 
     Returns distances along the path, latitudes and longitudes. The last
-    point is the path's end.
+    point is the path's end. With ``max_points``, a path that needs more
+    points gets that many, evenly spaced.
     """
     path = np.asarray(coordinates, dtype=float)
     steps = haversine(path[:-1, 0], path[:-1, 1], path[1:, 0], path[1:, 1])
     along = np.r_[0.0, np.cumsum(steps)]
     total = along[-1]
     count = max(2, int(np.ceil(total / spacing)) + 1)
+    if max_points is not None:
+        count = min(count, max_points)
     distances = np.r_[np.arange(count - 1) * total / (count - 1), total]
     return (
         distances,
@@ -914,19 +920,21 @@ def import_route(
     if total > 250_000:
         raise ImportFailed("Routes longer than 250 km are not supported yet.")
 
-    step = max(1, round(ELEVATION_SPACING_M / spacing_m))
-    sampled = np.unique(np.r_[np.arange(0, len(distances), step), len(distances) - 1])
+    sampled, sample_latitudes, sample_longitudes = resample(
+        path, ELEVATION_SPACING_M, ELEVATION_MAX_POINTS
+    )
+    sampled = sampled * segment_ends[-1] / sampled[-1]
     elevation = []
     batches = ceil(len(sampled) / ELEVATION_BATCH)
     report("elevation", 0, batches)
     for batch, first in enumerate(range(0, len(sampled), ELEVATION_BATCH)):
-        chunk = sampled[first : first + ELEVATION_BATCH]
+        chunk = slice(first, first + ELEVATION_BATCH)
         reply = fetch_patiently(
             fetch,
             ELEVATION_URL,
             {
-                "latitude": ",".join(f"{x:.6f}" for x in latitudes[chunk]),
-                "longitude": ",".join(f"{x:.6f}" for x in longitudes[chunk]),
+                "latitude": ",".join(f"{x:.6f}" for x in sample_latitudes[chunk]),
+                "longitude": ",".join(f"{x:.6f}" for x in sample_longitudes[chunk]),
             },
             lambda text: report("elevation", note=text),
         )
@@ -937,7 +945,7 @@ def import_route(
     raw["elevation"] = elevation
     heights = smooth_elevation(
         distances,
-        np.interp(distances, distances[sampled], np.asarray(elevation, dtype=float)),
+        np.interp(distances, sampled, np.asarray(elevation, dtype=float)),
     )
 
     fields = {float(d): {} for d in distances}
