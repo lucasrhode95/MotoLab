@@ -32,7 +32,6 @@ from motolab.physics import (
 from motolab.solver_adapter import PathProblem, solve_path
 from motolab.storage import BUILTIN, Store, read_route, read_vehicle
 
-
 # The flat route carries no speed targets; these tests use the 30/50/70 km/h band.
 FLAT_BAND = {
     "distance_m": 0,
@@ -530,19 +529,20 @@ def test_curve_reduces_longitudinal_grip_in_the_solved_plan(vehicle):
     assert abs(result["summary"]["energy_residual_j"]) < 1e-6
 
 
-def test_forecast_grip_and_route_overrides(vehicle):
+def test_road_condition_points_and_override(vehicle):
     route = Route.model_validate(
         {
             "schema_version": 1,
             "length_m": 1000,
-            "road_condition": "forecast",
-            "defaults": {"rain_age_hours": 0.5},
-            "points": [{"distance_m": 500, "rain_age_hours": 2}],
+            # The first value also covers the start.
+            "points": [
+                {"distance_m": 200, "road_condition": "wet"},
+                {"distance_m": 500, "road_condition": "dry"},
+            ],
         }
     )
     settings = Settings(
         wet_grip_multiplier=0.6,
-        rain_lookback_hours=1,
         brake_threshold=0.2,
         corner_threshold=0.35,
     )
@@ -556,8 +556,10 @@ def test_forecast_grip_and_route_overrides(vehicle):
     corrected = Route.model_validate(
         {
             **route.model_dump(),
-            "road_condition_overrides": [
-                {"start_m": 701.5, "end_m": 799.3, "condition": "wet"}
+            "points": [
+                *route.model_dump()["points"],
+                {"distance_m": 701.5, "road_condition": "wet"},
+                {"distance_m": 799.3, "road_condition": "dry"},
             ],
         }
     )
@@ -566,12 +568,57 @@ def test_forecast_grip_and_route_overrides(vehicle):
     assert all(adjusted.wet_road[start:end]) and not adjusted.wet_road[end]
     for condition, wet in (("dry", False), ("wet", True)):
         override = RouteModel(
-            route.model_copy(update={"road_condition": condition}),
+            route.model_copy(update={"road_condition_override": condition}),
             vehicle,
             settings,
             curve,
         )
         assert set(override.wet_road) == {wet}
+
+
+def test_a_wet_road_dries_linearly_with_rain_age(vehicle):
+    def grip_scale(age, override=False):
+        route = Route.model_validate(
+            {
+                "schema_version": 1,
+                "length_m": 1000,
+                **(
+                    {"road_condition_override": "wet", "rain_age_override_hours": age}
+                    if override
+                    else {
+                        "points": [
+                            {
+                                "distance_m": 0,
+                                "road_condition": "wet",
+                                "rain_age_hours": age,
+                            }
+                        ]
+                    }
+                ),
+            }
+        )
+        settings = Settings(wet_grip_multiplier=0.6, drying_time_hours=2)
+        model = RouteModel(route, vehicle, settings, estimate_curve(vehicle.engine))
+        return model.road["grip_scale"][0]
+
+    # A blank age is fully wet.
+    assert grip_scale(None) == pytest.approx(0.6)
+    assert grip_scale(1, override=True) == pytest.approx(0.8)
+    assert grip_scale(1) == pytest.approx(0.8)
+    assert grip_scale(3) == pytest.approx(1.0)
+
+
+def test_rain_age_needs_a_wet_point():
+    with pytest.raises(ValueError, match="needs a wet road_condition"):
+        Route.model_validate(
+            {
+                "schema_version": 1,
+                "length_m": 1000,
+                "points": [
+                    {"distance_m": 0, "road_condition": "dry", "rain_age_hours": 1}
+                ],
+            }
+        )
 
 
 @pytest.mark.parametrize(

@@ -229,14 +229,12 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
   const rpmTrace = scenarioResult.rpm_trace ?? [];
   const route = result.request.effective_route;
   const savedSettings = result.request.draft.settings;
-  const roadCondition = route.road_condition === "wet" ? "wet" : route.road_condition === "forecast"
-    ? telemetry.some(sample => sample.wet_road) ? "wet from forecast"
-      : route.points.some(point => point.rain_age_hours != null) || route.defaults.rain_age_hours != null ? "dry from forecast" : "dry assumption (forecast unavailable)"
-    : "dry";
+  const roadCondition = route.road_condition_override ? `${route.road_condition_override} (override)`
+    : route.points.some(point => point.road_condition === "wet") ? "wet stretches" : "dry";
   const runConfiguration = [
     objectiveLabel[savedSettings.objective],
     `rider: ${customized(savedSettings, defaults, simulationGroups.Rider) ? "custom" : "default"}`,
-    route.road_condition_overrides?.length ? `${roadCondition} · section overrides` : roadCondition,
+    roadCondition,
     `solver: ${customized(savedSettings, defaults, simulationGroups.Solver) ? "custom" : "defaults"}`,
   ].join(" · ");
   const speedSeries: Series[] = [{ key: "v", label: "Speed", color: chartColors[0],

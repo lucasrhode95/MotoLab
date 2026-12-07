@@ -62,7 +62,8 @@ Map traffic controls within 20 m of a stop are replaced by it. A stop closer
 than 20 m to another stop, the start or the destination is rejected.
 
 Review the road path preview and set a departure time for a weather forecast,
-or turn it off. **Advanced** holds the road condition and the minimum speed as a
+or turn it off. The forecast also sets the road condition: dry or wet, with
+the hours since the rain stopped. **Advanced** holds the minimum speed as a
 share of each road's limit. **Sources** lists the data providers. MotoLab uses OSRM for roads and typical speeds and Open-Meteo
 for elevation and weather. Map import needs an internet connection.
 The route and raw provider responses are kept in `outputs/imports/`. Hover
@@ -75,10 +76,17 @@ cursor:
 - **Speed**: the speed targets.
 - **Events**: traffic lights, stop signs and give-way signs.
 - **Terrain**: altitude and curvature.
-- **Weather**: temperature, headwind, road wetness and road condition
-  overrides.
+- **Weather**: temperature, headwind and road condition. Road condition is a
+  dry or wet step line. A wet point can carry a rain age, the hours since the
+  rain stopped; blank means fully wet. Grip recovers linearly over the drying
+  time in **Simulation → Road & weather**. **Override** sets one condition, and
+  for wet an optional rain age, for the whole route.
 
-**Add point** offers only the measurements of the open tab.
+**Add point** offers only the measurements of the open tab. Dragging snaps to
+each chart's step, so road condition moves only between dry and wet.
+
+Every search-and-select menu, such as the project and run pickers, closes on
+Escape or a click outside it.
 
 Minimum, average and maximum speed are three separate lines. A point sets only
 the values you fill in; leave a field blank for no point on that line. Each

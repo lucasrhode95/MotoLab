@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { Advanced } from "./advanced";
+import { SearchPicker } from "./inputs";
 import { MapPage } from "./mapimport";
 import { api, isPending, objectiveLabel, projectPath, runPath } from "./model";
 import type { Draft, Profile, Project, ProjectDetail, Result, Run, RunInfo, Settings } from "./model";
@@ -42,31 +43,29 @@ function SaveIcon() {
 /** The project name as a menu that searches and opens other projects. */
 function ProjectSwitcher({ project, navigate }: { project: Project; navigate: Navigate }) {
   const [projects, setProjects] = useState<Project[]>();
-  const [query, setQuery] = useState("");
   const [error, setError] = useState("");
-  const details = useRef<HTMLDetailsElement>(null);
-  const close = () => { details.current?.removeAttribute("open"); setQuery(""); };
-  const open = (path: string) => { close(); navigate(path); };
-  const shown = (projects ?? []).filter(item => item.name.toLowerCase().includes(query.toLowerCase().trim()));
-  return <details className="project-switcher" ref={details} onToggle={event => {
-    if (!event.currentTarget.open) return;
-    event.currentTarget.querySelector("input")?.focus();
-    setError("");
-    api<Project[]>("/projects").then(setProjects).catch(problem => setError((problem as Error).message));
-  }} onKeyDown={event => { if (event.key === "Escape") close(); }}>
-    <summary aria-label={`Project: ${project.name}. Switch project`}><h1>{project.name}</h1><span aria-hidden="true" className="caret">▾</span></summary>
-    <div className="picker-menu panel">
-      <label>Find a project<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Project name" /></label>
-      {error && <small className="error">{error}</small>}
-      {!projects && !error && <small role="status">Loading projects…</small>}
-      <ul>{shown.map(item => <li key={item.id}><button aria-current={item.id === project.id ? "true" : undefined}
-        onClick={() => item.id === project.id ? close() : open(projectPath(item.id))}>
-        <span>{item.name}<small>{item.vehicle_name ?? "Vehicle unavailable"}</small></span>
-      </button></li>)}</ul>
-      {projects && !shown.length && <small>No matching projects</small>}
-      <button className="draft-choice" onClick={() => open("/")}>All projects</button>
-    </div>
-  </details>;
+  return <SearchPicker className="project-switcher" searchLabel="Find a project" placeholder="Project name"
+    summaryLabel={`Project: ${project.name}. Switch project`}
+    summary={<><h1>{project.name}</h1><span aria-hidden="true" className="caret">▾</span></>}
+    onOpen={() => {
+      setError("");
+      api<Project[]>("/projects").then(setProjects).catch(problem => setError((problem as Error).message));
+    }}>
+    {(query, close) => {
+      const open = (path: string) => { close(); navigate(path); };
+      const shown = (projects ?? []).filter(item => item.name.toLowerCase().includes(query.toLowerCase().trim()));
+      return <>
+        {error && <small className="error">{error}</small>}
+        {!projects && !error && <small role="status">Loading projects…</small>}
+        <ul>{shown.map(item => <li key={item.id}><button aria-current={item.id === project.id ? "true" : undefined}
+          onClick={() => item.id === project.id ? close() : open(projectPath(item.id))}>
+          <span>{item.name}<small>{item.vehicle_name ?? "Vehicle unavailable"}</small></span>
+        </button></li>)}</ul>
+        {projects && !shown.length && <small>No matching projects</small>}
+        <button className="draft-choice" onClick={() => open("/")}>All projects</button>
+      </>;
+    }}
+  </SearchPicker>;
 }
 
 function Layout({ children, navigate, tab, setTab, action, project }: {
@@ -161,30 +160,25 @@ function Landing({ navigate }: { navigate: Navigate }) {
 }
 
 function RunPicker({ runs, run, pick }: { runs: Run[]; run?: Run; pick: (run?: Run) => void }) {
-  const [query, setQuery] = useState("");
-  const details = useRef<HTMLDetailsElement>(null);
-  const choose = (item?: Run) => {
-    pick(item); details.current?.removeAttribute("open"); setQuery("");
-  };
   const date = (item: Run) => new Date(item.created_at).toLocaleString();
-  const results = runs.filter(item => {
-    const text = `run ${item.number} ${objectiveLabel[item.objective]} ${item.status} ${date(item)} ${item.created_at}`.toLowerCase();
-    return query.toLowerCase().trim().split(/\s+/).every(token => text.includes(token));
-  });
-  return <details className="run-picker" ref={details} onToggle={event => {
-    if (event.currentTarget.open) event.currentTarget.querySelector("input")?.focus();
-  }} onKeyDown={event => { if (event.key === "Escape") details.current?.removeAttribute("open"); }}>
-    <summary>{run ? `Run ${run.number} · ${objectiveLabel[run.objective]}` : "Draft settings"}</summary>
-    <div className="picker-menu panel">
-      <label>Find a run<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Number, objective, date, or status" /></label>
-      <button className="draft-choice" onClick={() => choose()}>Draft settings</button>
-      <ul>{results.map(item => <li key={item.id}><button onClick={() => choose(item)} aria-current={item.id === run?.id ? "true" : undefined}>
-        <span>Run {item.number} · {objectiveLabel[item.objective]}<small>{date(item)}</small></span>
-        <span className={`status ${item.status}`}>{item.status}</span>
-      </button></li>)}</ul>
-      {!results.length && <small>{runs.length ? "No matching runs" : "No saved runs"}</small>}
-    </div>
-  </details>;
+  return <SearchPicker className="run-picker" searchLabel="Find a run" placeholder="Number, objective, date, or status"
+    summary={run ? `Run ${run.number} · ${objectiveLabel[run.objective]}` : "Draft settings"}>
+    {(query, close) => {
+      const choose = (item?: Run) => { pick(item); close(); };
+      const results = runs.filter(item => {
+        const text = `run ${item.number} ${objectiveLabel[item.objective]} ${item.status} ${date(item)} ${item.created_at}`.toLowerCase();
+        return query.toLowerCase().trim().split(/\s+/).every(token => text.includes(token));
+      });
+      return <>
+        <button className="draft-choice" onClick={() => choose()}>Draft settings</button>
+        <ul>{results.map(item => <li key={item.id}><button onClick={() => choose(item)} aria-current={item.id === run?.id ? "true" : undefined}>
+          <span>Run {item.number} · {objectiveLabel[item.objective]}<small>{date(item)}</small></span>
+          <span className={`status ${item.status}`}>{item.status}</span>
+        </button></li>)}</ul>
+        {!results.length && <small>{runs.length ? "No matching runs" : "No saved runs"}</small>}
+      </>;
+    }}
+  </SearchPicker>;
 }
 
 function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef, mapPendingRef }: {

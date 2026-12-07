@@ -723,7 +723,6 @@ def import_route(
     stops=(),
     departure=None,
     name=None,
-    road_condition=None,
     min_speed_fraction=0.5,
     spacing_m=50.0,
     fetch=fetch_json,
@@ -862,6 +861,7 @@ def import_route(
 
     if departure is not None:
         report("weather")
+        previous_condition = None
         weather_points = np.unique(np.r_[np.arange(0, total, WEATHER_SPACING_M), total])
         idx = [int(np.argmin(abs(distances - d))) for d in weather_points]
         travel = headings(latitudes, longitudes)
@@ -912,9 +912,21 @@ def import_route(
                     and b is not None
                     and a + b >= 0.1
                 ]
-                fields[float(distances[i])]["rain_age_hours"] = (
-                    min(168, max(0, -max(wet) / 3600)) if wet else 168.0
+                # A stretch is wet after any forecast rain; its age lets the
+                # simulation dry it. Only changes become points.
+                condition = (
+                    {
+                        "road_condition": "wet",
+                        "rain_age_hours": round(
+                            min(168.0, max(0.0, -max(wet) / 3600)), 2
+                        ),
+                    }
+                    if wet
+                    else {"road_condition": "dry"}
                 )
+                if condition != previous_condition:
+                    fields[float(distances[i])].update(condition)
+                    previous_condition = condition
             fields[float(distances[i])].update(
                 temperature_k=round(values["temperature_2m"][hour] + 273.15, 2),
                 sea_level_pressure_pa=round(values["pressure_msl"][hour] * 100, 1),
@@ -946,8 +958,6 @@ def import_route(
             "schema_version": 1,
             "name": name,
             "length_m": round(total, 2),
-            "road_condition": road_condition
-            or ("forecast" if departure is not None else "dry"),
             "source": ATTRIBUTION,
             "track": track,
             "defaults": {},
@@ -961,7 +971,6 @@ def import_route(
         "end": [end.latitude, end.longitude],
         "stops": [[stop.latitude, stop.longitude, stop.wait_s] for stop in stops],
         "departure": departure.isoformat() if departure else None,
-        "road_condition": route.road_condition,
         "min_speed_fraction": min_speed_fraction,
         "spacing_m": spacing_m,
     }

@@ -275,7 +275,9 @@ class RouteModel:
             else None
         )
         self.finish_min = max(
-            self.finish_band[0] if self.finish_band and self.finish_band[0] > 0 else 1.0,
+            self.finish_band[0]
+            if self.finish_band and self.finish_band[0] > 0
+            else 1.0,
             settings.start_speed_mps if settings.finish == "start_speed" else 0.0,
         )
         # Optional soft arrival target, in every objective. Arriving later adds a
@@ -421,8 +423,12 @@ class RouteModel:
             road = self.interval_road(left, right)
             band = road.band if self.targets else None
             midpoint = (left + right) / 2
-            wet = self.route.wet_at(midpoint, settings.rain_lookback_hours)
-            grip_scale = settings.wet_grip_multiplier if wet else 1.0
+            age = self.route.rain_age_at(midpoint)
+            wetness = (
+                0.0 if age is None else max(0.0, 1 - age / settings.drying_time_hours)
+            )
+            wet = wetness > 0
+            grip_scale = 1 - (1 - settings.wet_grip_multiplier) * wetness
             self.wet_road.append(wet)
             next_stop = bisect_right(known_stops, midpoint)
             if band and next_stop < len(known_stops):
@@ -525,8 +531,11 @@ class RouteModel:
         for position, key in enumerate(("lower", "target", "upper")):
             self.road[key] = np.array(
                 [
-                    np.nan if seg[3] and seg[3][position] is None
-                    else seg[3][position] if seg[3] else 0.0
+                    np.nan
+                    if seg[3] and seg[3][position] is None
+                    else seg[3][position]
+                    if seg[3]
+                    else 0.0
                     for seg in self.segments
                 ],
                 dtype=float,
@@ -1746,7 +1755,9 @@ class RouteModel:
             cause = "No reachable speed and gear can complete this interval under the vehicle and grid limits."
         band = (
             "/".join(
-                f"{speed * 3.6:g}" if speed is not None and np.isfinite(speed) else "none"
+                f"{speed * 3.6:g}"
+                if speed is not None and np.isfinite(speed)
+                else "none"
                 for speed in road.band
             )
             + " km/h"

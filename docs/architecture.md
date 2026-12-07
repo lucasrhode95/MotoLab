@@ -343,8 +343,8 @@ and distinguish synthetic assumptions from imported observations and limits.
 
 The first importer uses OSRM's public OpenStreetMap router for the road path
 and per-segment typical speed, and Open-Meteo for terrain elevation
-(Copernicus DEM) and the hourly forecast of temperature, surface pressure and
-10 m wind. The path is resampled every 50 m. Elevation is smoothed over 200 m
+(Copernicus DEM) and the hourly forecast of temperature, surface pressure,
+precipitation and 10 m wind. The path is resampled every 50 m. Elevation is smoothed over 200 m
 and its grade capped at 15%, because terrain models spike at bridges and
 cuttings. Weather is sampled every 3 km at the hour the motorcycle reaches
 each point, from the router's travel times. Wind is projected onto the travel
@@ -353,6 +353,16 @@ profile over open terrain. The average speed is the distance-weighted OSRM
 routing estimate over roughly 400 m, without quantizing speed. Departure time
 selects the weather forecast and does not affect routing. The route records
 its sources and track, and the raw responses are stored locally.
+
+Road condition is a step series of points, like the speed targets. Each point
+is `dry` or `wet` and holds until the next one; the first also covers the
+start, and a route without points is dry. The importer adds a point wherever
+the forecast condition changes. A wet point carries `rain_age_hours`, the hours
+since the rain stopped; blank means 0, a fully wet road. Grip scales from
+`wet_grip_multiplier` at age 0 linearly back to dry grip at
+`drying_time_hours` (2 h by default). `road_condition_override` replaces the
+points for the whole route, and `rain_age_override_hours` gives a wet override
+its age.
 
 Each consecutive pair of OSRM nodes is matched to an OSM road way from Overpass.
 The numeric speed limit for the travel direction becomes a maximum point at the
@@ -386,7 +396,7 @@ stop are dropped, and stops closer than 20 m to each other or to the endpoints
 are rejected. The API accepts at most 10 stops.
 
 The importer runs as a background job. `POST /api/routes/imports` accepts the
-same endpoints, departure, name, road condition and minimum-speed share, and
+same endpoints, departure, name and minimum-speed share, and
 returns `202` with a job ID. `GET /api/routes/imports/{id}` reports the job's
 status and five ordered steps: `route` (OSRM road path), `map` (traffic controls
 and speed limits), `elevation`, `weather` and `assemble`. Each step reports
@@ -592,7 +602,7 @@ confirmation.
 
 The picker is a page of its own at `/projects/<id>/map`, not a dialog. The left
 column holds the points, the weather switch and departure, and an **Advanced**
-section for the road condition and the minimum-speed share. Only that column
+section for the minimum-speed share. Only that column
 scrolls, and the import progress and actions stay pinned at its foot. The map
 fills the rest. The page edits the draft, so it never redirects to the latest
 run. Leaving with a built but unused route asks first, whether by **Back to
@@ -601,8 +611,13 @@ route**, browser navigation or closing the tab.
 The route editor groups its charts into tabs that share the zoom, the cursor
 and the sidebar map: **Speed** (speed targets), **Events** (traffic controls),
 **Terrain** (altitude, curvature) and **Weather** (temperature, headwind, road
-wetness, road condition overrides). Fewer charts per tab gives each more height
-for editing. **Add point** offers only the open tab's measurements.
+condition). Fewer charts per tab gives each more height for editing. **Add
+point** offers only the open tab's measurements. Each field has a minimum step
+that drags respect; road condition's step of one keeps it at dry or wet. While
+the road condition override is on, its chart is disabled.
+
+Every search-and-select menu uses one shared component that closes on Escape
+or a click outside it.
 
 
 - Stack graphs with a shared horizontal distance axis from zero to the route

@@ -137,7 +137,7 @@ def fake_provider(
     return fetch
 
 
-def test_rain_hours_are_saved_at_route_arrival_times():
+def test_recent_rain_at_arrival_makes_a_wet_point():
     now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     route, raw = import_route(
         START,
@@ -145,8 +145,7 @@ def test_rain_hours_are_saved_at_route_arrival_times():
         departure=now + timedelta(minutes=30),
         fetch=fake_provider(rain=[0.0, 0.2] + [0.0] * 46),
     )
-    assert route.road_condition == "forecast"
-    assert route.points[0].rain_age_hours == 0
+    assert route.points[0].road_condition == "wet"
     assert raw["weather"]
 
 
@@ -292,7 +291,10 @@ def test_mapped_limits_become_minimum_and_maximum_points():
     from motolab.route_import import limit_targets
 
     assert limit_targets(
-        [{"distance_m": 0, "max_speed_mps": 16}, {"distance_m": 125.13, "max_speed_mps": None}],
+        [
+            {"distance_m": 0, "max_speed_mps": 16},
+            {"distance_m": 125.13, "max_speed_mps": None},
+        ],
         0.5,
     ) == {
         0.0: {"max_speed_mps": 16, "min_speed_mps": 8},
@@ -305,7 +307,10 @@ def test_mapped_limits_become_minimum_and_maximum_points():
     }
     # An unknown limit at the start switches the targets off before the first known one.
     assert limit_targets(
-        [{"distance_m": 0, "max_speed_mps": None}, {"distance_m": 50, "max_speed_mps": 16}],
+        [
+            {"distance_m": 0, "max_speed_mps": None},
+            {"distance_m": 50, "max_speed_mps": 16},
+        ],
         0,
     ) == {50.0: {"max_speed_mps": 16, "max_speed_off": "before"}}
 

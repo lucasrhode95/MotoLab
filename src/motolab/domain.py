@@ -18,7 +18,6 @@ ENV_FIELDS = (
     "pressure_pa",
     "sea_level_pressure_pa",
     "curvature_per_m",
-    "rain_age_hours",
 )
 Positive = Annotated[float, Field(gt=0)]
 Fraction = Annotated[float, Field(ge=0, le=1)]
@@ -267,7 +266,6 @@ def parse_vehicle(data) -> Motorcycle | Car:
 
 
 class Conditions(Input):
-    rain_age_hours: Annotated[float, Field(ge=0, le=168)] | None = None
     curvature_per_m: Annotated[float, Field(ge=0, le=1)] | None = None
     elevation_m: Annotated[float, Field(ge=-500, le=5000)] | None = None
     temperature_k: Annotated[float, Field(ge=233.15, le=333.15)] | None = None
@@ -295,12 +293,20 @@ class Point(Conditions):
     min_speed_off: TargetOff = None
     reference_speed_off: TargetOff = None
     max_speed_off: TargetOff = None
+    # Dry or wet from this point until the next one that sets it. The first
+    # value also covers the start; a route without any is dry.
+    road_condition: Literal["dry", "wet"] | None = None
+    # Hours since rain on a wet point. Blank is 0: fully wet. The road dries
+    # over the Simulation drying time.
+    rain_age_hours: Annotated[float, Field(ge=0, le=168)] | None = None
 
     @model_validator(mode="after")
     def check_target_off(self):
         for field in SPEED_FIELDS:
             if getattr(self, off_field(field)) and getattr(self, field) is None:
                 raise ValueError(f"{off_field(field)} needs a {field} value")
+        if self.rain_age_hours is not None and self.road_condition != "wet":
+            raise ValueError("rain_age_hours needs a wet road_condition")
         return self
 
 
@@ -317,22 +323,16 @@ class RouteEvent(Input):
     source: str = Field(default="", max_length=100)
 
 
-class RoadConditionOverride(Input):
-    start_m: Annotated[float, Field(ge=0)]
-    end_m: Annotated[float, Field(gt=0)]
-    condition: Literal["dry", "wet"]
-
-
 class Route(Input):
     schema_version: Literal[1]
     osm_data_status: Literal["live", "cached", "unavailable"] | None = None
     name: Name | None = None
     length_m: Annotated[float, Field(gt=0, le=250000)]
     time_goal_s: Annotated[float, Field(ge=0.06, le=86400)] | None = None
-    road_condition: Literal["forecast", "dry", "wet"] = "dry"
-    road_condition_overrides: list[RoadConditionOverride] = Field(
-        default_factory=list, max_length=200
-    )
+    # Dry or wet for the whole route, in place of the points' road condition.
+    road_condition_override: Literal["dry", "wet"] | None = None
+    # Hours since rain for a wet override. Blank is 0: fully wet.
+    rain_age_override_hours: Annotated[float, Field(ge=0, le=168)] | None = None
     defaults: Conditions = Field(default_factory=Conditions)
     points: list[Point] = Field(default_factory=list, max_length=20000)
     # Provenance and geometry from a route provider; the physics ignores them.
@@ -344,14 +344,13 @@ class Route(Input):
 
     @model_validator(mode="after")
     def check_path(self):
-        self.road_condition_overrides.sort(key=lambda section: section.start_m)
-        previous_end = 0.0
-        for section in self.road_condition_overrides:
-            if not previous_end <= section.start_m < section.end_m <= self.length_m:
-                raise ValueError(
-                    "Road condition sections must be within the route and cannot overlap"
-                )
-            previous_end = section.end_m
+        if (
+            self.rain_age_override_hours is not None
+            and self.road_condition_override != "wet"
+        ):
+            raise ValueError(
+                "rain_age_override_hours needs a wet road_condition_override"
+            )
         distances = [p.distance_m for p in self.points]
         if any(a >= b for a, b in zip(distances, distances[1:])) or (
             distances and distances[-1] > self.length_m
@@ -449,7 +448,11 @@ class RouteLookup:
         self.speed = {}
         for field in SPEED_FIELDS:
             points = [
-                (point.distance_m, getattr(point, field), getattr(point, off_field(field)))
+                (
+                    point.distance_m,
+                    getattr(point, field),
+                    getattr(point, off_field(field)),
+                )
                 for point in route.points
                 if getattr(point, field) is not None
             ]
@@ -461,8 +464,6 @@ class RouteLookup:
             "headwind_mps": 0.0,
             "curvature_per_m": 0.0,
         }
-        if any(point.rain_age_hours is not None for point in route.points):
-            defaults["rain_age_hours"] = 168.0
         authored = route.defaults.model_dump(exclude_none=True)
         values = {field: {} for field in ENV_FIELDS}
         for point in route.points:
@@ -498,20 +499,17 @@ class RouteLookup:
                     f"The minimum speed must not exceed the maximum at {distance:g} m"
                 )
         self.events = route.events
-        self.road_condition = route.road_condition
-        self.road_condition_overrides = route.road_condition_overrides
-        self.condition_starts = [
-            section.start_m for section in self.road_condition_overrides
+        self.road_condition_override = route.road_condition_override
+        self.rain_age_override = route.rain_age_override_hours or 0.0
+        conditions = [point for point in route.points if point.road_condition]
+        self.condition_starts = [point.distance_m for point in conditions]
+        # Rain age in hours on a wet stretch, or None where it is dry.
+        self.conditions = [
+            (point.rain_age_hours or 0.0) if point.road_condition == "wet" else None
+            for point in conditions
         ]
         self.condition_knots = (
-            set(self.series["rain_age_hours"].x)
-            if "rain_age_hours" in self.series
-            else set()
-        )
-        self.condition_knots.update(
-            distance
-            for section in self.road_condition_overrides
-            for distance in (section.start_m, section.end_m)
+            set() if self.road_condition_override else set(self.condition_starts)
         )
         # An event distance is rounded to 6 decimals but a limit change is not,
         # so one OSM node can leave two knots 2e-7 m apart. A sliver interval
@@ -547,18 +545,21 @@ class RouteLookup:
                 else:
                     self.knots.append(knot)
 
-    def wet_at(self, distance: float, lookback: float) -> bool:
-        index = bisect_right(self.condition_starts, distance) - 1
-        if index >= 0:
-            section = self.road_condition_overrides[index]
-            if distance < section.end_m:
-                return section.condition == "wet"
-        rain = self.series.get("rain_age_hours")
-        return self.road_condition == "wet" or (
-            self.road_condition == "forecast"
-            and rain is not None
-            and rain.at(distance, linear=False)[0] <= lookback
-        )
+    def rain_age_at(self, distance: float) -> float | None:
+        """Hours since rain where the road is wet, or None where it is dry.
+
+        The override applies to the whole route, with its own rain age.
+        """
+        if self.road_condition_override:
+            return (
+                self.rain_age_override
+                if self.road_condition_override == "wet"
+                else None
+            )
+        if not self.conditions:
+            return None
+        index = max(0, bisect_right(self.condition_starts, distance) - 1)
+        return self.conditions[index]
 
     def authored_band_at(self, distance: float):
         """The (min, average, max) targets at a distance; None where off or unset."""
@@ -629,7 +630,9 @@ class Settings(Input):
     lug_ceiling_fraction: Fraction | None = None
     lug_load_threshold: Fraction = 0.25
     wet_grip_multiplier: Annotated[float, Field(ge=0.2, le=1)] = 0.8
-    rain_lookback_hours: Annotated[float, Field(ge=0, le=6)] = 1
+    # Hours for a wet road to dry: grip recovers linearly from the wet
+    # multiplier at a rain age of 0 to full dry grip at this age.
+    drying_time_hours: Annotated[float, Field(gt=0, le=48)] = 2
     # Continuous speeds for the graph's gear sequence: automatic when a long
     # route needs a coarser speed grid, always, or never.
     continuous_speeds: Literal["auto", "on", "off"] = "auto"

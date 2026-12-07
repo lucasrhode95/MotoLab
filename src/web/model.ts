@@ -4,14 +4,18 @@ export type SpeedField = "min_speed_mps" | "reference_speed_mps" | "max_speed_mp
 export type Field = SpeedField | "elevation_m" | "temperature_k" | "headwind_mps" | "curvature_per_m";
 export type Conditions = Partial<Record<Field, number | null>> & {
   pressure_pa?: number | null; sea_level_pressure_pa?: number | null;
-  rain_age_hours?: number | null;
 };
-export type RoadCondition = "forecast" | "dry" | "wet";
-export type RoadConditionOverride = { start_m: number; end_m: number; condition: "dry" | "wet" };
+export type RoadCondition = "dry" | "wet";
 /** Where a point switches its speed target off: before it, after it, or nowhere (null). */
 export type TargetOff = "before" | "after";
 export type SpeedOffField = "min_speed_off" | "reference_speed_off" | "max_speed_off";
-export type Point = Conditions & Partial<Record<SpeedOffField, TargetOff | null>> & { distance_m: number };
+export type Point = Conditions & Partial<Record<SpeedOffField, TargetOff | null>> & {
+  distance_m: number;
+  /** Dry or wet from this point until the next one that sets it; the first also covers the start. */
+  road_condition?: RoadCondition | null;
+  /** Hours since rain on a wet point; blank is 0, fully wet. */
+  rain_age_hours?: number | null;
+};
 export type Track = [number, number, number][];
 export type RouteEvent = {
   distance_m: number; kind: "traffic_light" | "stop_sign" | "give_way" | "level_crossing";
@@ -22,8 +26,10 @@ export type RouteEvent = {
 };
 export type Route = {
   osm_data_status?: "live" | "cached" | "unavailable" | null;
-  road_condition?: RoadCondition;
-  road_condition_overrides?: RoadConditionOverride[];
+  /** Dry or wet for the whole route, in place of the points' road condition. */
+  road_condition_override?: RoadCondition | null;
+  /** Hours since rain for a wet override; blank is 0, fully wet. */
+  rain_age_override_hours?: number | null;
   schema_version: 1;
   name?: string | null;
   length_m: number;
@@ -51,7 +57,7 @@ export type Settings = {
   lug_ceiling_fraction: number | null;
   lug_load_threshold: number;
   wet_grip_multiplier: number;
-  rain_lookback_hours: number;
+  drying_time_hours: number;
   continuous_speeds: "auto" | "on" | "off";
   event_visibility_m: number;
   signal_bucket_s: number;

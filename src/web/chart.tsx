@@ -90,13 +90,15 @@ function valueAt(series: Series, position: number) {
 /** Extra labelled values shown in a chart's hover readout. */
 export type Detail = { label: string; value: string };
 
-export function Chart({ title, unit, help, series, range, ticks, length, cursor, move, clear, pointerDown, actions, children, zoom, details, highlight, disabled, headingAction }: {
+export function Chart({ title, unit, help, series, range, ticks, length, cursor, move, clear, pointerDown, actions, children, zoom, details, highlight, disabled, headingAction, tickLabel }: {
   title: string; unit: string; series: Series[]; range: [number, number]; length: number; cursor: number | null;
   help?: string;
   move: (fraction: number) => void; clear: () => void;
   pointerDown?: (event: PointerEvent<HTMLDivElement>) => void; actions?: ReactNode; children?: ReactNode; ticks?: number[];
   zoom?: Zoom;
   disabled?: boolean; headingAction?: ReactNode;
+  /** Text for a tick or readout value, in place of the number. */
+  tickLabel?: (value: number) => string;
   /** Readout rows for the hovered position, after the series values. */
   details?: (position: number) => Detail[];
   /** Span to shade around the hovered position, in axis units. */
@@ -168,7 +170,7 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
       {actions}
     </div>
     <div className="chart-row">
-      <div className="ticks" aria-hidden="true">{labels.map(value => <span key={value} style={{ top: `${svgY(value)}%` }}>{number(value, 1)}</span>)}</div>
+      <div className="ticks" aria-hidden="true">{labels.map(value => <span key={value} style={{ top: `${svgY(value)}%` }}>{tickLabel ? tickLabel(value) : number(value, 1)}</span>)}</div>
       <div ref={plot} className={`plot ${pointerDown ? "editable" : ""} ${selectDown ? "zoomable" : ""}`} aria-label={`${title} chart`} aria-disabled={disabled || undefined}
         onPointerDown={disabled ? undefined : pointerDown ?? selectDown} onPointerMove={disabled ? undefined : event => { move(at(fraction(event))); selectMove(event); }}
         onPointerUp={selectUp} onPointerCancel={() => setBand(null)} onPointerLeave={clear}
@@ -204,7 +206,7 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
             style={{ left: `${percentIn(cursor, view)}%` }} aria-hidden="true">
             {readouts.map(line => <div key={line.key}>
               <span className="readout-dot" style={{ background: line.color }} />
-              <span>{line.label}</span><strong>{number(line.value, 2)}{unit ? ` ${unit}` : ""}</strong>
+              <span>{line.label}</span><strong>{tickLabel ? tickLabel(line.value) : number(line.value, 2)}{unit ? ` ${unit}` : ""}</strong>
             </div>)}
             {extra.map((row, index) => <div key={row.label} className={index === 0 && readouts.length ? "readout-detail first" : "readout-detail"}>
               <span /><span>{row.label}</span><strong>{row.value}</strong>

@@ -34,7 +34,7 @@ def event(kind, distance):
     }
 
 
-def route(events=(), limits=(), points=(), sections=()):
+def route(events=(), limits=(), points=()):
     """A 300 m route with a 8/12/16 m/s band; each limit sets the maximum and half of it the minimum."""
     table = {
         0.0: {
@@ -45,7 +45,9 @@ def route(events=(), limits=(), points=(), sections=()):
         }
     }
     for limit in limits:
-        table.setdefault(limit["distance_m"], {"distance_m": limit["distance_m"]}).update(
+        table.setdefault(
+            limit["distance_m"], {"distance_m": limit["distance_m"]}
+        ).update(
             max_speed_mps=limit["max_speed_mps"],
             min_speed_mps=limit["max_speed_mps"] / 2,
         )
@@ -55,10 +57,13 @@ def route(events=(), limits=(), points=(), sections=()):
         {
             "schema_version": 1,
             "length_m": LENGTH,
-            "defaults": {"elevation_m": 0.0, "temperature_k": 293.15, "headwind_mps": 0.0},
+            "defaults": {
+                "elevation_m": 0.0,
+                "temperature_k": 293.15,
+                "headwind_mps": 0.0,
+            },
             "events": list(events),
             "points": [table[distance] for distance in sorted(table)],
-            "road_condition_overrides": list(sections),
         }
     )
 
@@ -117,12 +122,10 @@ def test_a_road_condition_edge_beside_a_light(vehicle, offset):
         vehicle,
         route(
             events=[event("traffic_light", 100.0)],
-            sections=[
-                {
-                    "start_m": 100.0 + offset,
-                    "end_m": 200.0,
-                    "condition": "wet",
-                }
+            points=[
+                {"distance_m": 0.0, "road_condition": "dry"},
+                {"distance_m": 100.0 + offset, "road_condition": "wet"},
+                {"distance_m": 200.0, "road_condition": "dry"},
             ],
         ),
         window=(70.0, 110.0),

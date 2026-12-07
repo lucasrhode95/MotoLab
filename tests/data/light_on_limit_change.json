@@ -2,12 +2,9 @@
  "schema_version": 1,
  "osm_data_status": "live",
  "length_m": 250.0,
- "road_condition": "dry",
- "road_condition_overrides": [],
  "defaults": {},
  "points": [
   {
-   "rain_age_hours": 0.0,
    "curvature_per_m": 0.0,
    "elevation_m": 924.25,
    "temperature_k": 293.35,
@@ -79,7 +76,6 @@
    "distance_m": 240.0
   },
   {
-   "rain_age_hours": 0.0,
    "curvature_per_m": 0.0,
    "elevation_m": 930.5,
    "temperature_k": 293.35,
