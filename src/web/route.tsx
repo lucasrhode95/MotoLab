@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties, FormEvent, MutableRefObject, PointerEvent } from "react";
+import type { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, MutableRefObject, PointerEvent } from "react";
 import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, zeroBasedTicks, ZoomBar, ZoomControls } from "./chart";
 import type { Series } from "./chart";
 import { Balloon, Check, Field as InputField, Info, Notice, Numeric } from "./inputs";
@@ -383,6 +383,75 @@ function RainAgeInput({ label, value, disabled, change }: {
     help="Hours since the rain stopped. Blank or 0 means the road is fully wet. Grip comes back in a straight line over the drying time in Simulation → Road & weather." />;
 }
 
+/** Amber time from the posted limit, as the solver takes it: 3 s up to 40 km/h, 4 s to 60, 5 s above. */
+const amberFromLimit = (limit: number | null) =>
+  limit == null || limit <= 40 / 3.6 ? 3 : limit <= 60 / 3.6 ? 4 : 5;
+
+/** The three-colour timing bar: drag green and amber, red takes the rest. */
+function LightTiming({ cycle, share, amber, change }: {
+  cycle: number; share: number; amber: number;
+  change: (next: { share?: number; amber?: number }) => void;
+}) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [dragging, setDragging] = useState<"green" | "amber" | null>(null);
+  const green = share * cycle;
+  const red = Math.max(0, cycle - green - amber);
+  const widestGreen = Math.max(5, Math.floor(cycle - amber - 5));
+  const widestAmber = Math.max(3, Math.min(6, cycle - green - 5));
+  const setGreen = (seconds: number) =>
+    change({ share: bounds(Math.round(seconds), 5, widestGreen) / cycle });
+  const setAmber = (seconds: number) =>
+    change({ amber: bounds(Math.round(seconds * 2) / 2, 3, widestAmber) });
+  const secondsAt = (clientX: number) => {
+    const plot = bar.current!.getBoundingClientRect();
+    return bounds((clientX - plot.left) / plot.width, 0, 1) * cycle;
+  };
+  const width = (seconds: number) => (100 * seconds) / cycle + "%";
+  const label = (seconds: number) => (seconds / cycle >= 0.12 ? `${Math.round(seconds)} s` : "");
+  const handle = (which: "green" | "amber") => ({
+    role: "slider" as const,
+    tabIndex: 0,
+    className: "light-handle",
+    "aria-label": which === "green" ? "Green end" : "Amber end",
+    "aria-valuemin": which === "green" ? 5 : 3,
+    "aria-valuemax": which === "green" ? widestGreen : widestAmber,
+    "aria-valuenow": Math.round((which === "green" ? green : amber) * 10) / 10,
+    "aria-valuetext": `${(which === "green" ? green : amber).toFixed(which === "green" ? 0 : 1)} s`,
+    style: { left: width(which === "green" ? green : green + amber) },
+    onPointerDown: (pointer: PointerEvent<HTMLDivElement>) => {
+      if (pointer.button !== 0) return;
+      pointer.preventDefault();
+      pointer.currentTarget.setPointerCapture(pointer.pointerId);
+      setDragging(which);
+    },
+    onPointerMove: (pointer: PointerEvent<HTMLDivElement>) => {
+      if (dragging !== which || !pointer.currentTarget.hasPointerCapture(pointer.pointerId)) return;
+      const seconds = secondsAt(pointer.clientX);
+      if (which === "green") setGreen(seconds); else setAmber(seconds);
+    },
+    onPointerUp: () => setDragging(null),
+    onPointerCancel: () => setDragging(null),
+    onKeyDown: (key: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (key.key !== "ArrowLeft" && key.key !== "ArrowRight") return;
+      key.preventDefault();
+      const step = key.key === "ArrowRight" ? 1 : -1;
+      if (which === "green") setGreen(green + step); else setAmber(amber + step / 2);
+    },
+  });
+  return <>
+    <div className="light-bar" ref={bar}>
+      <div className="light-segment green" style={{ width: width(green) }}>{label(green)}</div>
+      <div className="light-segment amber" style={{ width: width(amber) }}>{label(amber)}</div>
+      <div className="light-segment red" style={{ width: width(red) }}>{label(red)}</div>
+      <div {...handle("green")} />
+      <div {...handle("amber")} />
+    </div>
+    <div className="light-readout">
+      <small>Green {Math.round(green)} s · Amber {Math.round(amber * 10) / 10} s · Red {Math.round(red)} s</small>
+    </div>
+  </>;
+}
+
 function eventLabel(event: RouteEvent) {
   return event.kind === "traffic_light" ? "Traffic light" : event.kind === "stop_sign" ? "Stop sign"
     : event.kind === "give_way" ? "Give way" : "Level crossing";
@@ -425,7 +494,7 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
   const dragMoved = useRef(false);
   const defaultLight = (distance: number): RouteEvent => ({
     distance_m: distance, kind: "traffic_light", mode: "probabilistic",
-    closed_s: settings.traffic_light_closed_s, open_s: settings.traffic_light_open_s, source: "",
+    cycle_s: null, green_share: null, source: "",
   });
   const openNew = (kind: "traffic_light" | "stop_sign", distance: number, place: Anchor) => {
     const at = rounded(bounds(distance, 0, route.length_m));
@@ -449,6 +518,15 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
     if (stopAtEndpoint(form, route.length_m)) {
       setIssue("Place this event between the start and finish so there is room to stop and continue.");
       return;
+    }
+    if (form.kind === "traffic_light" && (form.mode ?? "probabilistic") === "probabilistic") {
+      const cycle = form.cycle_s ?? settings.traffic_light_cycle_s;
+      const share = form.green_share ?? settings.traffic_light_green_share;
+      const amber = form.amber_s ?? amberFromLimit(speedTargetAt(route, "max_speed_mps", form.distance_m));
+      if (share * cycle < 5 || cycle - share * cycle - amber < 5) {
+        setIssue("A light needs at least 5 s of green and 5 s of red.");
+        return;
+      }
     }
     change({ ...route, events });
     setForm(null); setEditingIndex(null); setIssue("");
@@ -542,16 +620,29 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
           <option value="probabilistic">Probabilistic</option><option value="open">Always open</option><option value="closed">Always closed</option>
         </select></InputField>
         {(form.mode ?? "probabilistic") === "probabilistic" && <div className="form-grid">
-          <Numeric label="Closed phase (s)" help="Red time in each cycle. A longer red makes a stop more likely and the wait longer. Arriving at a random moment, the chance of red is red ÷ (green + amber + red)." value={form.closed_s ?? settings.traffic_light_closed_s} min={1} max={600} change={value => value !== null && setForm({ ...form, closed_s: value, probability_closed: null })} />
-          <Numeric label="Open phase (s)" help="Green time in each cycle. The rider passes without stopping." value={form.open_s ?? settings.traffic_light_open_s} min={1} max={600} change={value => value !== null && setForm({ ...form, open_s: value, probability_closed: null })} />
-          <Numeric label="Amber phase (s)" value={form.amber_s ?? null} min={0.1} max={60} dismiss
-            help="Amber time between green and red. On amber the rider stops if the comfortable braking in Simulation → Traffic signals can stop before the line; otherwise the rider goes on only if the line can be crossed before red. Blank uses 3 s up to 40 km/h, 4 s up to 60 km/h and 5 s above, from the maximum speed target here."
-            change={value => setForm({ ...form, amber_s: value })} />
+          <Numeric label="Cycle (s)" help="The whole cycle: green, then amber, then red." value={form.cycle_s ?? settings.traffic_light_cycle_s} min={30} max={300}
+            change={value => value !== null && setForm({ ...form, cycle_s: value, probability_closed: null })} />
           <Check label="Countdown display" checked={form.countdown ?? false}
             help="The light shows the seconds left in its colour. The rider then knows exactly when it will change and can time the arrival. Without it the rider sees only the colour."
             change={countdown => setForm({ ...form, countdown })} />
         </div>}
-        {form.mode === "closed" && <Numeric label="Wait if closed (s)" help="Seconds the rider waits at this light before riding on. The default is half the red time." value={form.wait_s ?? (form.closed_s != null ? form.closed_s / 2 : settings.traffic_light_wait_s)} min={0} max={600} change={value => value !== null && setForm({ ...form, wait_s: value })} />}
+        {(form.mode ?? "probabilistic") === "probabilistic" && <>
+          <InputField label="Timing" help="Drag the two handles to set how long the light is green and amber. Red is the rest of the cycle. Amber blank follows the speed limit. Arriving at a random moment, the chance of red is the share that is not green.">
+            <LightTiming
+              cycle={form.cycle_s ?? settings.traffic_light_cycle_s}
+              share={form.green_share ?? settings.traffic_light_green_share}
+              amber={form.amber_s ?? amberFromLimit(speedTargetAt(route, "max_speed_mps", form.distance_m))}
+              change={next => setForm({
+                ...form,
+                ...(next.share !== undefined ? { green_share: next.share } : { amber_s: next.amber }),
+                probability_closed: null,
+              })} />
+          </InputField>
+          {form.amber_s != null && <div className="light-action">
+            <button type="button" onClick={() => setForm({ ...form, amber_s: null })}>Auto amber</button>
+          </div>}
+        </>}
+        {form.mode === "closed" && <Numeric label="Wait if closed (s)" help="Seconds the rider waits at this light before riding on. The default is half of the time that is not green." value={form.wait_s ?? (form.cycle_s != null ? form.cycle_s * (1 - (form.green_share ?? settings.traffic_light_green_share)) / 2 : settings.traffic_light_wait_s)} min={0} max={600} change={value => value !== null && setForm({ ...form, wait_s: value })} />}
       </>}
       {form.kind === "stop_sign" && <Numeric label="Wait (s)" help="Seconds stopped at this sign before riding on." value={form.wait_s ?? settings.stop_sign_wait_s} min={0} max={600}
         change={value => value !== null && setForm({ ...form, wait_s: value })} />}

@@ -8,7 +8,7 @@ export const simulationGroups = {
   Trip: ["objective", "fuel_weight", "start_speed_mps", "finish", "payload_kg", "initial_fuel_l"],
   Rider: ["launch_release_time_s", "launch_max_accel_mps2", "clutch_penalty_ml", "brake_threshold", "corner_threshold", "high_rpm_threshold", "lug_ceiling_fraction", "lug_load_threshold", "below_weight", "above_weight", "reference_weight", "reference_deadband"],
   "Road & weather": ["wet_grip_multiplier", "drying_time_hours"],
-  "Traffic signals": ["event_visibility_m", "stop_deceleration_mps2", "traffic_light_closed_s", "traffic_light_open_s", "traffic_light_probability_closed", "traffic_light_wait_s", "stop_sign_wait_s"],
+  "Traffic signals": ["event_visibility_m", "stop_deceleration_mps2", "traffic_light_cycle_s", "traffic_light_green_share", "traffic_light_wait_s", "stop_sign_wait_s"],
   Solver: ["step_min_m", "step_max_m", "interval_budget", "speed_step_mps", "continuous_speeds", "signal_bucket_s", "signal_state_limit", "signal_draws"],
 } as const satisfies Record<string, readonly (keyof Settings)[]>;
 
@@ -97,10 +97,9 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
       {section === "Traffic signals" && <div className="form-grid">
         {numeric("event_visibility_m", "Traffic signal visibility (m)", 20, 1000, { help: "How far before a traffic light the rider sees its colour. From there the plan reacts to what it shows: keep going, coast or brake. Longer distances let the plan adapt earlier but take longer to solve." })}
         {numeric("stop_deceleration_mps2", "Comfortable braking at amber (m/s²)", 0.1, 10, { help: "Braking the rider accepts when a light turns amber. If the motorcycle can stop before the line at this rate, it stops. If not, it goes on only if it can cross before red. 3 m/s² is firm but calm." })}
-        {numeric("traffic_light_closed_s", "Signal closed phase (s)", 1, 600, { help: "Default red time of a traffic light, for lights that set none. A light cycles green, amber, red." })}
-        {numeric("traffic_light_open_s", "Signal open phase (s)", 1, 600, { help: "Default green time of a traffic light, for lights that set none." })}
-        {numeric("traffic_light_probability_closed", "Binary fallback closed probability", 0, 1, { help: "Chance a light is red, from 0 to 1, in the solver's simpler model: on arrival the light is either green or red, with no timing. The solver uses it when too many lights are in sight at once. Lights with red and green times use red ÷ (red + green) instead." })}
-        {numeric("traffic_light_wait_s", "Fixed closed signal wait (s)", 0, 600, { help: "Seconds stopped at a red light in the simpler model, and at lights set to Always closed, when the light sets no wait and no red time. With a red time, the wait is half of it." })}
+        {numeric("traffic_light_cycle_s", "Signal cycle (s)", 30, 300, { help: "Default cycle of a traffic light (green + amber + red), for lights that set none." })}
+        {numeric("traffic_light_green_share", "Signal green share (%)", 1, 99, { scale: 100, help: "Default share of the cycle that is green, for lights that set none. Red is what is left after green and amber." })}
+        {numeric("traffic_light_wait_s", "Fixed closed signal wait (s)", 0, 600, { help: "Seconds stopped at a light set to Always closed, or a red light in the simpler model, when the light sets no wait and no cycle. With a cycle, the wait is half of the time that is not green." })}
         {numeric("stop_sign_wait_s", "Stop sign wait (s)", 0, 600, { help: "Default seconds stopped at a stop sign, for signs that set none." })}
       </div>}
       {section === "Solver" && <>

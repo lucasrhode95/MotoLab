@@ -143,6 +143,17 @@ button.drag-handle:active { cursor: grabbing; }
 .route-event-marker:hover, .route-event-marker:focus-visible { box-shadow: 0 0 0 3px var(--event-color); }
 .route-event-marker.selected { box-shadow: 0 0 0 3px var(--event-color); z-index: 5; }
 .event-editor { position: fixed; z-index: 6; top: var(--event-top, 10rem); right: 1rem; width: min(19rem, calc(100vw - 16px)); max-height: calc(100dvh - var(--event-top, 10rem) - 8px); overflow: auto; box-shadow: 0 12px 40px var(--shadow); border-color: var(--accent); }
+.light-bar { position: relative; display: flex; height: 28px; border-radius: .35rem; overflow: visible; }
+.light-segment { display: grid; place-items: center; min-width: 0; overflow: hidden; font-size: .72rem; font-weight: 600; color: #102028; white-space: nowrap; }
+.light-segment:first-child { border-radius: .35rem 0 0 .35rem; }
+.light-segment:last-of-type { border-radius: 0 .35rem .35rem 0; }
+.light-segment.green { background: #39bd8b; }
+.light-segment.amber { background: #f2b84b; }
+.light-segment.red { background: #ef6868; }
+.light-handle { position: absolute; top: -3px; bottom: -3px; width: 10px; transform: translateX(-50%); border: 1px solid var(--accent); border-radius: 3px; background: var(--panel); cursor: ew-resize; touch-action: none; }
+.light-handle:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); }
+.light-readout { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.light-action { display: flex; justify-content: flex-end; margin-top: -.2rem; }
 .stop-row { display: grid; gap: .4rem; align-items: end; grid-template-columns: minmax(0, 1fr) 5.6rem auto; }
 .address-search { min-width: 0; align-self: start; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .4rem; }
 .address-search :is(ul, small) { grid-column: 1 / -1; }
