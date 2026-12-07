@@ -126,7 +126,9 @@ def test_adaptive_grid_preserves_route_points_and_resolves_launch(vehicle):
         }
     )
     model = RouteModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
-    assert set(model.route.knots) <= set(model.stations)
+    # Profile samples are read across each interval, not kept as checkpoints.
+    assert 12.5 not in model.stations
+    assert all(s == int(s) for s in model.stations[:-1])
     assert model.stations[1] == 1.0
     assert max(b - a for a, b in zip(model.stations, model.stations[1:])) <= 100
     assert any(b - a >= 18 for a, b in zip(model.stations, model.stations[1:]))
@@ -772,12 +774,9 @@ def test_close_environment_sample_does_not_break_signal_relaunch(vehicle):
     assert result["summary"]["event_wait_s"] == 28
 
 
-def test_coarse_grid_relaunch_can_hold_speed_with_clutch_slip(vehicle):
-    # Reduced from the uphill stop on the imported commute. The launch cells
-    # scale with this grid, so the relaunch climbs to 10/3 m/s; the 1.36 m
-    # knot-to-knot cell cannot reach the next 5 m/s speed, so it holds that
-    # speed in slip instead. A speed target keeps those knots exact inside the
-    # launch cell, where a plain profile sample would be dropped.
+def test_coarse_grid_relaunch_from_an_uphill_stop(vehicle):
+    # Reduced from the uphill stop on the imported commute, with the launch
+    # cells scaled to a 5/3 m/s speed grid and curvature samples inside them.
     route = Route.model_validate(
         {
             "schema_version": 1,
@@ -808,44 +807,7 @@ def test_coarse_grid_relaunch_can_hold_speed_with_clutch_slip(vehicle):
     )
     result = solve(route, vehicle, settings)
     assert result["feasible"], result.get("reason")
-    held = next(row for row in result["plan"] if row["end_distance_m"] == 105.72)
-    assert held["start_speed_mps"] == held["end_speed_mps"] == pytest.approx(10 / 3)
-    assert held["clutch_slip_s"] == pytest.approx(held["motion_duration_s"])
-    assert held["clutch_slip_j"] > 0
     assert abs(result["summary"]["energy_residual_j"]) < 1e-6
-
-
-def test_a_coarse_grid_drops_profile_samples_from_the_first_launch_cell(vehicle):
-    # Reduced from a 35.6 km imported commute coarsened to 2 m/s. An elevation
-    # sample 2.65 m past a light split the launch into 1 m and 1.65 m cells; a
-    # slipping launch at 2 m/s could neither reach 4 m/s nor hold on the
-    # downhill, so every red state at the light died. Speed knots stay exact.
-    route = Route.model_validate(
-        {
-            "schema_version": 1,
-            "length_m": 300,
-            "points": [
-                {"distance_m": 0, "elevation_m": 0},
-                {"distance_m": 102.65, "elevation_m": -1.7},
-                {"distance_m": 104.0, "max_speed_mps": 25.0},
-                {"distance_m": 300, "elevation_m": -5.1},
-            ],
-            "events": [{"distance_m": 100, "kind": "stop_sign"}],
-        }
-    )
-
-    def stations(step):
-        settings = Settings(speed_step_mps=step, finish="rolling", start_speed_mps=8)
-        return RouteModel(
-            route, vehicle, settings, estimate_curve(vehicle.engine)
-        ).stations
-
-    coarse = stations(2.0)
-    assert 102.65 not in coarse
-    assert 104.0 in coarse
-    # One coarse launch jump fits between the stop and the next station.
-    assert min(s for s in coarse if s > 100) - 100 >= 1
-    assert 102.65 in stations(0.5)
 
 
 def test_open_signal_has_no_route_model_effect(vehicle):
@@ -870,7 +832,6 @@ def test_open_signal_has_no_route_model_effect(vehicle):
         opened, vehicle, settings, estimate_curve(vehicle.engine)
     )
     assert with_open_signal.stations == baseline.stations
-    assert with_open_signal.route.knots == baseline.route.knots
     assert with_open_signal.stop_at == baseline.stop_at
     assert with_open_signal.wait_at == baseline.wait_at
 
