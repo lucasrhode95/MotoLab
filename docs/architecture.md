@@ -550,11 +550,18 @@ visual emphasis next to Route, Vehicle, and Simulation. Select
 the latest run by default, or open a specific run through its link. With no
 runs, show the empty state and leave the draft active.
 
+Keep project controls in the single top bar to leave the height to the
+workspace. The project name replaces the MotoLab title and opens a searchable
+project menu; the logo returns to the project list. On the right, a status dot
+reads Saved, Unsaved or Read-only run, followed by the run selector, a save
+icon and **Run simulation**. On narrow screens the status keeps only its dot
+and the run button reads **Run**.
+
 Use one project-wide selector for **Draft settings** and individual runs.
 Sort runs newest first and search by run number, objective, date, or status.
 Keep the selection while switching tabs. Route, Vehicle, and Simulation show
 the snapshot when a saved run is selected. Mark that mode read-only and
-disable **Run simulation**. **Use settings as draft** copies that snapshot
+disable **Run simulation**. **Use as draft** copies that snapshot
 into the editable draft. Confirm before replacing draft edits. Browsing runs
 preserves the draft.
 

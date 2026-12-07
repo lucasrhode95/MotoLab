@@ -645,6 +645,20 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
 
   return <div className="workspace split">
     <aside className="workspace-sidebar">
+      <section className="panel map-panel">
+        <div className="heading"><h2>Map</h2>
+          {mapped && !readonly && <button type="button" onClick={openMap}>Change from map</button>}
+        </div>
+        {mapped ? <RouteMap track={route.track} distance={cursor} events={route.events} />
+          : readonly ? <p>This route has no map path.</p>
+          : <button type="button" className="map-cta" onClick={openMap}>
+            <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M10 52c14 0 8-20 22-20s8-20 22-20" fill="none" stroke="currentColor" strokeWidth="4" strokeDasharray="1 7" strokeLinecap="round" />
+              <circle cx="10" cy="52" r="6" fill="currentColor" /><circle cx="54" cy="12" r="6" fill="none" stroke="currentColor" strokeWidth="4" /></svg>
+            <strong>Route from map</strong>
+            <span>Pick a start, a destination and any stops. MotoLab adds the roads, elevation, weather and traffic controls.</span>
+            <small>Or skip this and enter the route by hand with the charts.</small>
+          </button>}
+      </section>
       <section className="panel controls">
         <div className="heading"><h2>Route</h2>
           <Balloon label="Route actions" trigger="⋯" className="icon-button" dismissOnAction>
@@ -673,20 +687,6 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
         <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={e => {
           const file = e.target.files?.[0]; e.target.value = ""; if (file) importRoute(file);
         }} />
-      </section>
-      <section className="panel map-panel">
-        <div className="heading"><h2>Map</h2>
-          {mapped && !readonly && <button type="button" onClick={openMap}>Change from map</button>}
-        </div>
-        {mapped ? <RouteMap track={route.track} distance={cursor} events={route.events} />
-          : readonly ? <p>This route has no map path.</p>
-          : <button type="button" className="map-cta" onClick={openMap}>
-            <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M10 52c14 0 8-20 22-20s8-20 22-20" fill="none" stroke="currentColor" strokeWidth="4" strokeDasharray="1 7" strokeLinecap="round" />
-              <circle cx="10" cy="52" r="6" fill="currentColor" /><circle cx="54" cy="12" r="6" fill="none" stroke="currentColor" strokeWidth="4" /></svg>
-            <strong>Route from map</strong>
-            <span>Pick a start, a destination and any stops. MotoLab adds the roads, elevation, weather and traffic controls.</span>
-            <small>Or skip this and enter the route by hand with the charts.</small>
-          </button>}
       </section>
     </aside>
     <div className="panel charts-panel" onKeyDown={event => {

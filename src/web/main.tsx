@@ -32,17 +32,57 @@ function PlayIcon() {
   return <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5l9 5.5-9 5.5z" fill="currentColor" /></svg>;
 }
 
-function Layout({ children, navigate, tab, setTab, action }: {
+function SaveIcon() {
+  return <svg width="17" height="17" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <path d="M4 3.5h9.5l3 3V16a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+    <path d="M6.5 3.5v4h6v-4M6.5 16.5v-5h7v5" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+  </svg>;
+}
+
+/** The project name as a menu that searches and opens other projects. */
+function ProjectSwitcher({ project, navigate }: { project: Project; navigate: Navigate }) {
+  const [projects, setProjects] = useState<Project[]>();
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
+  const details = useRef<HTMLDetailsElement>(null);
+  const close = () => { details.current?.removeAttribute("open"); setQuery(""); };
+  const open = (path: string) => { close(); navigate(path); };
+  const shown = (projects ?? []).filter(item => item.name.toLowerCase().includes(query.toLowerCase().trim()));
+  return <details className="project-switcher" ref={details} onToggle={event => {
+    if (!event.currentTarget.open) return;
+    event.currentTarget.querySelector("input")?.focus();
+    setError("");
+    api<Project[]>("/projects").then(setProjects).catch(problem => setError((problem as Error).message));
+  }} onKeyDown={event => { if (event.key === "Escape") close(); }}>
+    <summary aria-label={`Project: ${project.name}. Switch project`}><h1>{project.name}</h1><span aria-hidden="true" className="caret">▾</span></summary>
+    <div className="picker-menu panel">
+      <label>Find a project<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Project name" /></label>
+      {error && <small className="error">{error}</small>}
+      {!projects && !error && <small role="status">Loading projects…</small>}
+      <ul>{shown.map(item => <li key={item.id}><button aria-current={item.id === project.id ? "true" : undefined}
+        onClick={() => item.id === project.id ? close() : open(projectPath(item.id))}>
+        <span>{item.name}<small>{item.vehicle_name ?? "Vehicle unavailable"}</small></span>
+      </button></li>)}</ul>
+      {projects && !shown.length && <small>No matching projects</small>}
+      <button className="draft-choice" onClick={() => open("/")}>All projects</button>
+    </div>
+  </details>;
+}
+
+function Layout({ children, navigate, tab, setTab, action, project }: {
   children: React.ReactNode; navigate: Navigate; tab?: Tab; setTab?: (tab: Tab) => void; action?: React.ReactNode;
+  /** Inside a project, its name replaces the MotoLab title and switches projects. */
+  project?: Project;
 }) {
   const home = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!event.metaKey && !event.ctrlKey && !event.shiftKey && event.button === 0) { event.preventDefault(); navigate("/"); }
   };
   return <div className="shell">
     <header className="site-header">
-      <a className="brand" href="/" onClick={home}><span aria-hidden="true" className="brand-mark">
+      <a className="brand" href="/" onClick={home} aria-label={project ? "MotoLab projects" : undefined}><span aria-hidden="true" className="brand-mark">
         <svg width="19" height="19" viewBox="0 0 22 22" fill="none"><path d="M3 14.5a8 8 0 1 1 16 0M11 13.5l4-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /><circle cx="11" cy="14" r="1.5" fill="currentColor" /></svg>
-      </span>MotoLab</a>
+      </span>{!project && "MotoLab"}</a>
+      {project && <ProjectSwitcher project={project} navigate={navigate} />}
       {tab && <nav aria-label="Project workspace" className="tabs">
         {tabs.map(next => <button key={next} className={next === "Results" ? "results-tab" : undefined} aria-current={tab === next ? "page" : undefined}
           onClick={() => setTab?.(next)}>{next === "Results" && <ChartIcon />}{next}</button>)}
@@ -291,7 +331,7 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef, mapPendingRe
   }
 
   const draftUrl = `${projectPath(id)}?view=draft`;
-  if (detail && draft && location.map) return <Layout navigate={navigate}>
+  if (detail && draft && location.map) return <Layout navigate={navigate} project={detail.project}>
     <MapPage track={draft.route.track} events={draft.route.events}
       building={pending => { mapPendingRef.current = pending; }}
       leave={() => navigate(draftUrl)}
@@ -303,25 +343,20 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef, mapPendingRe
       }} />
   </Layout>;
   if (!detail) return <Layout navigate={navigate}><main className="landing"><p role={error ? "alert" : "status"} className={error ? "error" : undefined}>{error || "Loading project…"}</p></main></Layout>;
-  return <Layout navigate={navigate} tab={tab} setTab={selectTab} action={
-    <button className="primary run-button" onClick={() => void submit()} disabled={!!runId || busy || activeRun || vehicleDirty}>
-      <PlayIcon />Run simulation
+  const state = runId ? { key: "readonly", label: "Read-only run", help: "A saved run's settings. Use them as the draft to edit them." }
+    : editableDirty ? { key: "unsaved", label: "Unsaved", help: "The draft has changes that are not saved yet." }
+    : vehicleDirty ? { key: "unsaved", label: "Unsaved vehicle", help: "Save or discard the vehicle profile changes in the Vehicle tab." }
+    : { key: "saved", label: "Saved", help: "The draft matches what is saved." };
+  return <Layout navigate={navigate} tab={tab} setTab={selectTab} project={detail.project} action={<>
+    <span className={`draft-state ${state.key}`} title={state.help}>{state.label}</span>
+    <RunPicker runs={detail.runs} run={run} pick={pick} />
+    {runId ? <button disabled={!current || busy} title="Replace the draft with this run's settings" onClick={() => void copy()}>Use as draft</button>
+      : <button className="icon-button save-button" disabled={!editableDirty || busy} aria-label="Save draft" title="Save draft"
+        onClick={() => void saveDraft()}><SaveIcon /></button>}
+    <button className="primary run-button" aria-label="Run simulation" onClick={() => void submit()} disabled={!!runId || busy || activeRun || vehicleDirty}>
+      <PlayIcon />Run<span className="wide-only">&nbsp;simulation</span>
     </button>
-  }>
-    <div className="project-bar">
-      <div className="project-name">
-        <a href="/" onClick={event => {
-          if (!event.ctrlKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); navigate("/"); }
-        }}>Projects</a>
-        <h1>{detail.project.name}</h1>
-      </div>
-      <div className="context">
-        <span className="muted context-status">{runId ? "Read-only snapshot" : editableDirty || vehicleDirty ? "Unsaved changes" : "Editable draft"}</span>
-        <RunPicker runs={detail.runs} run={run} pick={pick} />
-        {runId ? <button disabled={!current || busy} onClick={() => void copy()}>Use settings as draft</button>
-          : <button disabled={!editableDirty || busy} onClick={() => void saveDraft()}>Save draft</button>}
-      </div>
-    </div>
+  </>}>
     {error && <p className="error top-error" role="alert">{error}</p>}
     {runId && runError && <p className="error top-error" role="alert">{runError}</p>}
     <main className="project-main" aria-busy={busy}>
