@@ -132,22 +132,28 @@ def test_a_road_condition_edge_beside_a_light(vehicle, offset):
     )
 
 
-@pytest.mark.parametrize("distance", [0.001, 0.01, 1.0])
-def test_a_light_just_after_the_start(vehicle, distance):
+def test_a_light_one_metre_from_either_end(vehicle):
     probe(
         vehicle,
-        route(events=[event("traffic_light", distance)]),
+        route(events=[event("traffic_light", 1.0)]),
         window=(0.0, 5.0),
     )
-
-
-@pytest.mark.parametrize("distance", [0.001, 1.0])
-def test_a_light_just_before_the_end(vehicle, distance):
     probe(
         vehicle,
-        route(events=[event("traffic_light", LENGTH - distance)]),
+        route(events=[event("traffic_light", LENGTH - 1.0)]),
         window=(270.0, 300.0),
     )
+
+
+@pytest.mark.parametrize("distance", [0.001, 0.01, LENGTH - 0.001])
+def test_a_light_a_hair_from_either_end_is_refused(vehicle, distance):
+    # It would snap onto the start or the end, where no light can stop a car.
+    with pytest.raises(ValueError, match="minimum distance step"):
+        solve(
+            route(events=[event("traffic_light", distance)]),
+            vehicle,
+            Settings(event_visibility_m=20.0),
+        )
 
 
 @pytest.mark.parametrize("distance", [0.001, 299.999])
@@ -176,18 +182,3 @@ def test_the_closest_two_events_still_have_a_plan(vehicle):
         ),
         window=(70.0, 110.0),
     )
-
-
-def test_a_short_blocking_interval_is_named_exactly(vehicle):
-    # A light a millimetre from the start cannot be launched to, and the
-    # reason has to tell the blocked station apart from the one before it.
-    result = solve(
-        route(events=[event("traffic_light", 0.001)]),
-        vehicle,
-        Settings(event_visibility_m=20.0),
-    )
-    assert not result["feasible"]
-    match = re.search(
-        r"Station ([0-9.]+) m is unreachable from ([0-9.]+) m", result["reason"]
-    )
-    assert match and match.group(1) != match.group(2), result["reason"]

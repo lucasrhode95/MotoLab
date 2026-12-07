@@ -22,10 +22,6 @@ ENV_FIELDS = (
 Positive = Annotated[float, Field(gt=0)]
 Fraction = Annotated[float, Field(ge=0, le=1)]
 Name = Annotated[str, Field(min_length=1, max_length=80)]
-# Mesh knots closer than this collapse into one station. A sliver interval
-# admits no speed transition, so a car cannot stop inside one in front of a
-# light. An event moved in the editor can land millimetres from a point.
-KNOT_SLIVER_M = 1e-2
 
 
 class Input(BaseModel):
@@ -355,6 +351,9 @@ class Route(Input):
     events: list[RouteEvent] = Field(default_factory=list, max_length=20000)
     # The map stops in route order, with their distance along the track.
     waypoints: list[Waypoint] = Field(default_factory=list, max_length=10)
+    # The share of each mapped limit that became a minimum speed target. The
+    # map page reopens with it; the physics reads the points it produced.
+    min_speed_fraction: Fraction | None = None
 
     @model_validator(mode="after")
     def check_path(self):
@@ -463,7 +462,6 @@ class RouteLookup:
     def __init__(self, route: Route):
         self.length = route.length_m
         self.series = {}
-        self.knots = []
         self.speed = {}
         for field in SPEED_FIELDS:
             points = [
@@ -530,38 +528,6 @@ class RouteLookup:
         self.condition_knots = (
             set() if self.road_condition_override else set(self.condition_starts)
         )
-        # An authored event or point can sit millimetres from another knot.
-        # A sliver interval that short admits no speed transition, so knots
-        # closer than KNOT_SLIVER_M collapse into one station. An event and the route end
-        # keep their exact positions; the neighbouring knot is dropped. Two
-        # events are never this close (the route requires 5 m between events),
-        # and both would be kept rather than silently moving a stop.
-        pinned = {
-            event.distance_m
-            for event in self.events
-            if event.distance_m > 0
-            and (
-                event.kind == "stop_sign"
-                or event.kind == "traffic_light"
-                and (event.mode or "probabilistic") != "open"
-            )
-        } | {self.length}
-        self.knots = []
-        for knot in sorted(
-            {x for series in self.series.values() for x in series.x if x > 0}
-            | {x for x in self.speed_knots if x > 0}
-            | {x for x in self.condition_knots if x > 0}
-            | pinned
-        ):
-            if not self.knots or knot - self.knots[-1] >= KNOT_SLIVER_M:
-                self.knots.append(knot)
-            elif knot in pinned:
-                # The pinned knot keeps its exact station; a pinned neighbour
-                # this close cannot be collapsed, so both stay.
-                if self.knots[-1] not in pinned:
-                    self.knots[-1] = knot
-                else:
-                    self.knots.append(knot)
 
     def rain_age_at(self, distance: float) -> float | None:
         """Hours since rain where the road is wet, or None where it is dry.

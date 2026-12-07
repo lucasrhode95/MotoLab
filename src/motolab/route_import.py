@@ -1073,6 +1073,7 @@ def import_route(
                 for at, stop in zip(boundaries, stops)
             ],
             "osm_data_status": osm_status,
+            "min_speed_fraction": min_speed_fraction,
         }
     )
     raw["request"] = {

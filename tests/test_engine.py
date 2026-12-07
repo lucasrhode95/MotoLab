@@ -126,7 +126,9 @@ def test_adaptive_grid_preserves_route_points_and_resolves_launch(vehicle):
         }
     )
     model = RouteModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
-    assert set(model.route.knots) <= set(model.stations)
+    # Profile samples are read across each interval, not kept as checkpoints.
+    assert 12.5 not in model.stations
+    assert all(s == int(s) for s in model.stations[:-1])
     assert model.stations[1] == 1.0
     assert max(b - a for a, b in zip(model.stations, model.stations[1:])) <= 100
     assert any(b - a >= 18 for a, b in zip(model.stations, model.stations[1:]))
@@ -586,13 +588,14 @@ def test_road_condition_points_and_override(vehicle):
             **route.model_dump(),
             "points": [
                 *route.model_dump()["points"],
-                {"distance_m": 701.5, "road_condition": "wet"},
-                {"distance_m": 799.3, "road_condition": "dry"},
+                {"distance_m": 701.3, "road_condition": "wet"},
+                {"distance_m": 799.5, "road_condition": "dry"},
             ],
         }
     )
     adjusted = RouteModel(corrected, vehicle, settings, curve)
-    start, end = (adjusted.stations.index(distance) for distance in (701.5, 799.3))
+    # Condition edges move to the nearest grid point; a tie goes to the farther.
+    start, end = (adjusted.stations.index(distance) for distance in (701.0, 800.0))
     assert all(adjusted.wet_road[start:end]) and not adjusted.wet_road[end]
     for condition, wet in (("dry", False), ("wet", True)):
         override = RouteModel(
@@ -772,11 +775,9 @@ def test_close_environment_sample_does_not_break_signal_relaunch(vehicle):
     assert result["summary"]["event_wait_s"] == 28
 
 
-def test_coarse_grid_relaunch_can_hold_speed_with_clutch_slip(vehicle):
-    # Reduced from the uphill stop on the imported commute. The launch cells
-    # scale with this grid, so the relaunch climbs to 10/3 m/s; the 1.36 m
-    # knot-to-knot cell cannot reach the next 5 m/s speed, so it holds that
-    # speed in slip instead.
+def test_coarse_grid_relaunch_from_an_uphill_stop(vehicle):
+    # Reduced from the uphill stop on the imported commute, with the launch
+    # cells scaled to a 5/3 m/s speed grid and curvature samples inside them.
     route = Route.model_validate(
         {
             "schema_version": 1,
@@ -786,8 +787,16 @@ def test_coarse_grid_relaunch_can_hold_speed_with_clutch_slip(vehicle):
                 {"distance_m": 0, "elevation_m": 800},
                 {"distance_m": 90, "curvature_per_m": 0.1179},
                 {"distance_m": 99.45, "curvature_per_m": 0.0259},
-                {"distance_m": 104.36, "curvature_per_m": 0.01668},
-                {"distance_m": 105.72, "curvature_per_m": 0.01317},
+                {
+                    "distance_m": 104.36,
+                    "curvature_per_m": 0.01668,
+                    "max_speed_mps": 25.0,
+                },
+                {
+                    "distance_m": 105.72,
+                    "curvature_per_m": 0.01317,
+                    "max_speed_mps": 25.0,
+                },
                 {"distance_m": 109.45, "curvature_per_m": 0},
                 {"distance_m": 300, "elevation_m": 810.5},
             ],
@@ -799,10 +808,6 @@ def test_coarse_grid_relaunch_can_hold_speed_with_clutch_slip(vehicle):
     )
     result = solve(route, vehicle, settings)
     assert result["feasible"], result.get("reason")
-    held = next(row for row in result["plan"] if row["end_distance_m"] == 105.72)
-    assert held["start_speed_mps"] == held["end_speed_mps"] == pytest.approx(10 / 3)
-    assert held["clutch_slip_s"] == pytest.approx(held["motion_duration_s"])
-    assert held["clutch_slip_j"] > 0
     assert abs(result["summary"]["energy_residual_j"]) < 1e-6
 
 
@@ -828,7 +833,6 @@ def test_open_signal_has_no_route_model_effect(vehicle):
         opened, vehicle, settings, estimate_curve(vehicle.engine)
     )
     assert with_open_signal.stations == baseline.stations
-    assert with_open_signal.route.knots == baseline.route.knots
     assert with_open_signal.stop_at == baseline.stop_at
     assert with_open_signal.wait_at == baseline.wait_at
 

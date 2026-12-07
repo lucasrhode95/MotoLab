@@ -146,19 +146,18 @@ cold that narrowed when warm.
   work cost of `J·ω·(ω − ω₀)`. Slip heat is `½J·(ω − ω₀)²`.
 - Speed and RPM traces include stationary spin-up, slip, lock and the two
   sides of a shift boundary. Engine load is a held interval estimate.
-- The adaptive grid preserves route breakpoints exactly. A bisection chooses
+- The adaptive grid places its checkpoints on one distance grid. A bisection chooses
   the time scale `τ`, and the regular step is expected speed times `τ`,
   bounded by the selected minimum, maximum and interval budget. Expected
   speed follows the reference pace with acceleration and stopping envelopes.
   Extra caps resolve standing starts, stopped finishes and the 120 m around
   speed-band and grade changes. Regular step lengths are rounded down to a
-  small set to reuse calculations. Authored points and zone boundaries can
-  create shorter remainders. Knots closer than a centimetre — an event moved
-  a hair away from a point — collapse into one station so no sliver interval
-  is built; a car cannot stop inside one in front of a light. The importer
-  stores points, events and waypoints to the centimetre, so a point and an
-  event from the same OSM node share one distance. An
-  event keeps its exact position and the neighbouring knot is dropped. The
+  small set to reuse calculations. Every checkpoint is a multiple of the
+  minimum step; only the route end is off this grid. Events, speed-target
+  changes and road-condition changes move to the nearest grid point, so an
+  interval never ends a hair from an event. Elevation, curvature and weather
+  samples are not checkpoints: each interval takes its grade from the elevation
+  at its two ends and its curvature from the sharpest sample inside it. The
   launch and slow-departure cells widen with the speed lattice, because one
   lattice jump of a slipping launch must fit inside a single cell; approach
   cells keep their size, since braking and natural deceleration round to the

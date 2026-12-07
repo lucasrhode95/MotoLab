@@ -14,7 +14,7 @@ import numpy as np
 
 from .cycle_policy import CyclePolicy, TimedSignal, choose_cycles
 from .domain import RPM_TO_RAD_S, Route, RouteLookup, Settings, Vehicle
-from .mesh import distance_mesh
+from .mesh import distance_mesh, grid_point, grid_route
 from .physics import (
     EngineModel,
     G,
@@ -239,6 +239,17 @@ class RouteModel:
         grid_scale: float = 1.0,
         signals=(),
     ):
+        route = grid_route(route, settings.step_min_m)
+        signals = tuple(
+            event.model_copy(
+                update={
+                    "distance_m": grid_point(
+                        event.distance_m, settings.step_min_m, route.length_m
+                    )
+                }
+            )
+            for event in signals
+        )
         self.route = RouteLookup(route)
         self.vehicle = vehicle
         self.settings = settings
@@ -269,17 +280,6 @@ class RouteModel:
             )
         )
         self.targets = settings.use_speed_targets and self.route.has_speed
-        self.finish_band = (
-            self.route.band_at(self.route.knots[-2] if len(self.route.knots) > 1 else 0)
-            if self.targets
-            else None
-        )
-        self.finish_min = max(
-            self.finish_band[0]
-            if self.finish_band and self.finish_band[0] > 0
-            else 1.0,
-            settings.start_speed_mps if settings.finish == "start_speed" else 0.0,
-        )
         # Optional soft arrival target, in every objective. Arriving later adds a
         # dimensionless penalty of 5 * (lateness / target)^2; it is never a limit.
         self.goal = route.time_goal_s
@@ -344,6 +344,17 @@ class RouteModel:
         station_by_distance = {distance: i for i, distance in enumerate(self.stations)}
         signal_stations = [station_by_distance[event.distance_m] for event in signals]
         self.signal_stations = set(signal_stations)
+        self.finish_band = (
+            self.route.band_at((self.stations[-2] + self.stations[-1]) / 2)
+            if self.targets
+            else None
+        )
+        self.finish_min = max(
+            self.finish_band[0]
+            if self.finish_band and self.finish_band[0] > 0
+            else 1.0,
+            settings.start_speed_mps if settings.finish == "start_speed" else 0.0,
+        )
         # The powered region ends at the highest gear's redline. Add an
         # unpowered region where downhill and wind can carry speed above it.
         coast_limit = powered_limit
@@ -372,7 +383,6 @@ class RouteModel:
         self.submeter_launch = (
             self.settings.start_speed_mps == 0
             and self.settings.step_min_m == 0.5
-            and self.route.knots[0] >= 1
             and self.stations[:3] == [0, 0.5, 1]
         )
         if self.submeter_launch:
@@ -2388,6 +2398,7 @@ def signal_events(route):
 
 def solve(route, vehicle, settings, *, effective=None, curve=None, progress=None):
     effective = effective if effective is not None else route
+    effective = grid_route(effective, settings.step_min_m)
     curve = curve if curve is not None else estimate_curve(vehicle.engine)
     signals = signal_events(effective)
     if not signals:

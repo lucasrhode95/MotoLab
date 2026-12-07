@@ -102,8 +102,10 @@ function CogIcon() {
  * Full-page picker: choose a start, stops and a destination, then build a route from them.
  * It starts from the current route's endpoints and stops when the route has a map path.
  */
-export function MapPage({ track, waypoints = [], leave, imported, building }: {
+export function MapPage({ track, waypoints = [], minSpeedFraction, leave, imported, building }: {
   track?: Track; waypoints?: Waypoint[];
+  /** The minimum speed share the current route was built with. */
+  minSpeedFraction?: number | null;
   /** Go back to the route editor. */
   leave: () => void;
   imported: (route: Route) => void;
@@ -135,7 +137,7 @@ export function MapPage({ track, waypoints = [], leave, imported, building }: {
   const [locationStatus, setLocationStatus] = useState("");
   const [departure, setDeparture] = useState(localNow);
   const [weather, setWeather] = useState(true);
-  const [minShare, setMinShare] = useState(50);
+  const [minShare, setMinShare] = useState(() => Math.round((minSpeedFraction ?? 0.5) * 100));
   // The current route stands in for the preview until the router answers for the same points.
   const [preview, setPreview] = useState<Track | undefined>(track);
   const firstPreview = useRef(true);
