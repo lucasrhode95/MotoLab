@@ -42,6 +42,13 @@ charts. Once a route has a map path, **Change from map** on the same card
 reopens the picker with that route's start, stops and destination, and you
 confirm before the new route replaces the draft.
 
+**Rebuild route** runs the whole import again for the same points, as on the
+first build. Use it to fill in data that a provider outage left out. When
+traffic controls and speed limits were unavailable, or came from a previous
+lookup, a yellow warning on the map page and in the **Route** card says so and
+offers the rebuild. Close a warning with its × button. Warnings use yellow
+throughout MotoLab; errors stay red.
+
 The picker is its own page, at `/projects/<id>/map`: the points and options on
 the left, the map on the right. **Back to route** or the browser's back button
 returns to the editor and asks first if you built a route without using it.

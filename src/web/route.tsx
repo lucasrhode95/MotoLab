@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, PointerEvent } from "react";
 import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Series } from "./chart";
-import { Balloon, Check, Field as InputField, Numeric } from "./inputs";
+import { Balloon, Check, Field as InputField, Notice, Numeric } from "./inputs";
 import { RouteMap } from "./routemap";
 import { api, bounds, downloadRoute, isSpeedField, number, offField, speedFields, speedTargetAt, speedTargetValues } from "./model";
 import type { Draft, Field, Point, RoadCondition, Route, RouteEvent, Settings, SpeedField, TargetOff } from "./model";
@@ -776,13 +776,19 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
           </Balloon>
         </div>
         <Numeric label="Route length (km)" help={mapped ? "The distance follows the mapped road path." : "Total distance along the route. Editing this value moves the endpoint."}
-          value={route.length_m / 1000} min={1} max={250} disabled={readonly || mapped} change={v => { if (v !== null) setDistance(rounded(v * 1000)); }} />
+          value={rounded(route.length_m / 1000)} min={1} max={250} disabled={readonly || mapped} change={v => { if (v !== null) setDistance(rounded(v * 1000)); }} />
         <Numeric label="Arrival target (min)"
           help="Optional. Arriving later than this adds a penalty in every objective. Leave blank to let the objective decide."
           value={route.time_goal_s == null ? null : route.time_goal_s / 60} min={0.001} max={1440} disabled={readonly}
           dismiss change={value => change({ ...draft, route: { ...route, time_goal_s: value === null ? null : value * 60 } })} />
-        {route.osm_data_status === "unavailable" && <small className="error">OpenStreetMap traffic controls and speed limits were unavailable at import.</small>}
-        {route.osm_data_status === "cached" && <small>Traffic controls and speed limits came from a previous lookup for this route.</small>}
+        {route.osm_data_status === "unavailable" && <Notice title="Traffic controls and speed limits unavailable"
+          action={!readonly && <button type="button" onClick={openMap}>Rebuild from map</button>}>
+          <small>OpenStreetMap could not be reached at import.</small>
+        </Notice>}
+        {route.osm_data_status === "cached" && <Notice title="Traffic controls and speed limits from a previous lookup"
+          action={!readonly && <button type="button" onClick={openMap}>Rebuild from map</button>}>
+          <small>OpenStreetMap could not be reached at import, so a saved lookup for this route was used.</small>
+        </Notice>}
         <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={e => {
           const file = e.target.files?.[0]; e.target.value = ""; if (file) importRoute(file);
         }} />

@@ -59,7 +59,7 @@ function ProjectSwitcher({ project, navigate }: { project: Project; navigate: Na
         {!projects && !error && <small role="status">Loading projects…</small>}
         <ul>{shown.map(item => <li key={item.id}><button aria-current={item.id === project.id ? "true" : undefined}
           onClick={() => item.id === project.id ? close() : open(projectPath(item.id))}>
-          <span>{item.name}<small>{item.vehicle_name ?? "Vehicle unavailable"}</small></span>
+          <span>{item.name}{item.vehicle_name ? <small>{item.vehicle_name}</small> : <small className="warning">Vehicle unavailable</small>}</span>
         </button></li>)}</ul>
         {projects && !shown.length && <small>No matching projects</small>}
         <button className="draft-choice" onClick={() => open("/")}>All projects</button>
@@ -141,7 +141,7 @@ function Landing({ navigate }: { navigate: Navigate }) {
             <div className="project-card-title"><h2>{project.name}</h2><time dateTime={project.created_at}>
               {new Date(project.created_at).toLocaleDateString()}
             </time></div>
-            <small>{project.vehicle_name ?? "Vehicle unavailable"}</small>
+            {project.vehicle_name ? <small>{project.vehicle_name}</small> : <small className="warning">Vehicle unavailable</small>}
           </a>
           <button type="button" className="icon-button delete-project" aria-label={`Delete ${project.name}`}
             disabled={busy} onClick={() => void remove(project)}>×</button>

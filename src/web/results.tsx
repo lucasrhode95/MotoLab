@@ -383,7 +383,7 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
             <Numeric label="Sampled trips" value={draws} min={1} max={bankSize} step={1} disabled={drawing}
               change={value => { if (value !== null) setSampleCount(value); }} />
             <small>This run saved {bankSize} consecutive seeds starting at {firstSeed}.</small>
-            {selectedIndex >= bankSize && <small className="error">That seed is outside this run's saved bank.</small>}
+            {selectedIndex >= bankSize && <small className="warning">That seed is outside this run's saved bank.</small>}
             <button type="submit" disabled={drawing || selectedIndex >= bankSize}>Apply sampling</button>
           </form>
         </Balloon>}
