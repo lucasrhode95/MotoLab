@@ -64,6 +64,14 @@ export function chartRange(series: Series[], padding: number): [number, number] 
   return [low - margin, high + margin];
 }
 
+/** Five to seven round ticks from 0 up past ``top``: steps of 1, 2 or 5 times a power of ten. */
+export function zeroBasedTicks(top: number): number[] {
+  const raw = Math.max(top, 1) / 6;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map(multiple => multiple * power).find(candidate => candidate >= raw)!;
+  return Array.from({ length: Math.ceil(Math.max(top, 1) / step - 1e-9) + 1 }, (_, i) => i * step);
+}
+
 export function fraction(event: PointerEvent, element = event.currentTarget) {
   const box = element.getBoundingClientRect();
   return bounds((event.clientX - box.left) / box.width, 0, 1);

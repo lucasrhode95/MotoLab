@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, MutableRefObject, PointerEvent } from "react";
-import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
+import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, zeroBasedTicks, ZoomBar, ZoomControls } from "./chart";
 import type { Series } from "./chart";
 import { Balloon, Check, Field as InputField, Info, Notice, Numeric } from "./inputs";
 import { RouteMap } from "./routemap";
@@ -26,7 +26,6 @@ const speedFieldGroup = (index: number): Group => ({ ...groups[0], fields: [spee
 const speedFieldGroups: Record<SpeedField, Group> = {
   min_speed_mps: speedFieldGroup(0), reference_speed_mps: speedFieldGroup(1), max_speed_mps: speedFieldGroup(2),
 };
-const emptySpeedRange: [number, number] = [0, 100];
 const fieldBounds: Record<Field, [number, number]> = {
   min_speed_mps: [0, 300], reference_speed_mps: [0.00001, 300], max_speed_mps: [0.00001, 500],
   elevation_m: [-500, 5000], temperature_k: [233.15, 333.15], headwind_mps: [-60, 60],
@@ -413,7 +412,7 @@ const eventCharts = [
 function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, zoom, change, toggle, adder }: {
   route: Route; settings: Settings; readonly: boolean; cursor: number | null; move: (distance: number) => void; clear: () => void;
   zoom: ReturnType<typeof useZoom>; change: (route: Route) => void; toggle: () => void;
-  adder: MutableRefObject<((anchorY: number) => void) | null>;
+  adder: MutableRefObject<((anchor: Anchor) => void) | null>;
 }) {
   const enabled = settings.use_events;
   // Switched-off events keep their values but cannot be edited.
@@ -421,21 +420,21 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [form, setForm] = useState<RouteEvent | null>(null);
   const [issue, setIssue] = useState("");
-  const [anchorY, setAnchorY] = useState(8);
+  const [anchor, setAnchor] = useState<Anchor>({ x: 8, y: 8 });
   const [drag, setDrag] = useState<{ index: number; distance: number } | null>(null);
   const dragMoved = useRef(false);
   const defaultLight = (distance: number): RouteEvent => ({
     distance_m: distance, kind: "traffic_light", mode: "probabilistic",
     closed_s: settings.traffic_light_closed_s, open_s: settings.traffic_light_open_s, source: "",
   });
-  const openNew = (kind: "traffic_light" | "stop_sign", distance: number, anchor: number) => {
+  const openNew = (kind: "traffic_light" | "stop_sign", distance: number, place: Anchor) => {
     const at = rounded(bounds(distance, 0, route.length_m));
     setEditingIndex(null);
     setForm(kind === "traffic_light" ? defaultLight(at) : { distance_m: at, kind, wait_s: settings.stop_sign_wait_s, source: "" });
     setIssue("");
-    setAnchorY(anchor);
+    setAnchor(place);
   };
-  adder.current = readonly ? null : (anchor: number) => openNew("stop_sign", cursor ?? (zoom.view[0] + zoom.view[1]) / 2, anchor);
+  adder.current = readonly ? null : (place: Anchor) => openNew("stop_sign", cursor ?? (zoom.view[0] + zoom.view[1]) / 2, place);
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!form) return;
@@ -486,7 +485,7 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
       cursor={cursor} move={move} clear={() => { if (!drag) clear(); }} zoom={zoom}
       pointerDown={readonly ? undefined : event => {
         if (event.button !== 0 || !event.isPrimary) return;
-        openNew(chart.add, distanceAt(event.clientX, event.currentTarget.getBoundingClientRect()), event.clientY);
+        openNew(chart.add, distanceAt(event.clientX, event.currentTarget.getBoundingClientRect()), { x: event.clientX, y: event.clientY });
       }}
       headingAction={chartIndex === 0 ? <button type="button" role="switch" aria-label="Use events" aria-checked={enabled} disabled={locked}
         className="speed-switch" onClick={() => { setForm(null); setEditingIndex(null); setIssue(""); toggle(); }} /> : undefined}>
@@ -515,14 +514,18 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
             if (drag?.index === index) { if (dragMoved.current) moveEvent(index, drag.distance); setDrag(null); }
           }} onPointerCancel={() => setDrag(null)} onClick={click => {
             if (readonly || dragMoved.current) { dragMoved.current = false; return; }
-            setEditingIndex(index); setForm({ ...item }); setIssue(""); setAnchorY(click.clientY);
+            setEditingIndex(index); setForm({ ...item }); setIssue(""); setAnchor({ x: click.clientX, y: click.clientY });
           }}>
           {eventSymbol(item)}
         </button>;
       })}
     </Chart>)}
     {form && <form className="panel controls event-editor" onSubmit={save}
-      style={{ "--event-top": `${Math.max(8, Math.min(anchorY + 10, window.innerHeight - 480))}px` } as CSSProperties}>
+      style={{
+        // Open beside the click, like the point editor, and stay on screen.
+        left: Math.max(8, Math.min(anchor.x + 12, window.innerWidth - 320)),
+        "--event-top": `${Math.max(8, Math.min(anchor.y + 10, window.innerHeight - 480))}px`,
+      } as CSSProperties}>
       <div className="heading"><h3>{editingIndex === null ? "Add route event" : eventLabel(form)}</h3>
         <button type="button" className="icon-button" aria-label="Close event editor" onClick={() => { setForm(null); setIssue(""); }}>×</button></div>
       <Numeric label="Distance (m)" value={form.distance_m} min={0} max={route.length_m} help="Where the event sits, in metres from the start of the route." change={value => {
@@ -585,7 +588,7 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
   const fileInput = useRef<HTMLInputElement>(null);
   const pointForm = useRef<HTMLFormElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
-  const eventAdder = useRef<((anchorY: number) => void) | null>(null);
+  const eventAdder = useRef<((anchor: Anchor) => void) | null>(null);
   const routeRef = useRef(route);
   routeRef.current = route;
   const speedEnabled = settings.use_speed_targets;
@@ -851,7 +854,7 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
         </div></div>
         {!readonly && <button ref={addButton} disabled={tab === "Events" ? !settings.use_events : !editableGroups.length} onClick={event => {
           const box = event.currentTarget.getBoundingClientRect();
-          if (tab === "Events") { eventAdder.current?.(box.bottom); return; }
+          if (tab === "Events") { eventAdder.current?.({ x: box.left, y: box.bottom }); return; }
           addPoint(rounded(cursor ?? (zoom.view[0] + zoom.view[1]) / 2), { x: box.left, y: box.bottom });
         }}>Add point</button>}
         <ZoomControls zoom={zoom} select={false} />
@@ -868,10 +871,12 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
             color: isSpeed ? chartColors[i === 1 ? 0 : i === 0 ? 1 : 2] : chartColors[0], dash: isSpeed && i !== 1,
             step: isSpeed, values: isSpeedField(field) ? speedTargetValues(route, field) : fieldSamples(route, field).map(([x, y]) => [x, ui(field, y)]),
           }));
-          const empty = isSpeed && !series.some(line => line.values.some(([, value]) => Number.isFinite(value)));
-          const range = empty ? emptySpeedRange : chartRange(series, group.padding);
+          // Speed starts at 0 with round ticks; an empty chart shows 0–100 km/h.
+          const speeds = series.flatMap(line => line.values.map(([, value]) => value)).filter(Number.isFinite);
+          const speedTicks = isSpeed ? zeroBasedTicks(speeds.length ? Math.max(...speeds) * 1.08 : 100) : undefined;
+          const range: [number, number] = speedTicks ? [0, speedTicks.at(-1)!] : chartRange(series, group.padding);
           return <Chart key={group.title} title={group.title} unit={group.unit} series={series} range={range} length={route.length_m}
-            ticks={empty ? [0, 50, 100] : undefined}
+            ticks={speedTicks}
             help={group.fields[0] === "curvature_per_m" ? "How sharply the road turns, estimated from the map at import. Tighter turns limit cornering speed. Click a point to set its radius in metres." : isSpeed
               ? speedHelp : chartHelp[group.fields[0]]} disabled={disabled}
             headingAction={isSpeed ? <button type="button" role="switch" aria-label="Use speed targets"
