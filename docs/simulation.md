@@ -162,7 +162,10 @@ cold that narrowed when warm.
   launch and slow-departure cells widen with the speed lattice, because one
   lattice jump of a slipping launch must fit inside a single cell; approach
   cells keep their size, since braking and natural deceleration round to the
-  grid only once per glide, whatever the grid is.
+  grid only once per glide, whatever the grid is. On a coarse lattice, plain
+  profile samples (elevation, weather, curvature) inside the first widened
+  launch cell are dropped and interpolated across, so they cannot split it
+  again; stops, speed targets and road conditions stay exact.
 - The speed lattice is normally 0.5 m/s. At the first half meter, the model
   adds speeds that split the initial constant-acceleration 1 m command.
   Short cells at high speed would hide gentle speed changes on a discrete

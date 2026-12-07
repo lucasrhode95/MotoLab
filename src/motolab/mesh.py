@@ -39,16 +39,16 @@ def distance_mesh(
         | ({route.length} if settings.finish == "stop" else set())
         | signal_stops
     )
+    # Keep stops and speed band boundaries exact. The environmental profile is
+    # interpolated across any nearby control station we omit.
+    protected = {
+        0.0,
+        route.length,
+        *stops,
+        *route.speed_knots,
+        *route.condition_knots,
+    }
     if stops:
-        # Keep stops and speed band boundaries exact. The environmental
-        # profile is interpolated across any nearby control station we omit.
-        protected = {
-            0.0,
-            route.length,
-            *stops,
-            *route.speed_knots,
-            *route.condition_knots,
-        }
         knots = [
             point
             for point in knots
@@ -63,6 +63,17 @@ def distance_mesh(
     launch_origins = ([0.0] if settings.start_speed_mps == 0 else []) + [
         distance for distance in stops if distance < route.length
     ]
+    if resolve > 1:
+        # A profile sample inside the first widened launch cell would split
+        # it again, too short for one coarse speed jump from rest.
+        knots = [
+            point
+            for point in knots
+            if point in protected
+            or not launch_origins
+            or (before := bisect_left(launch_origins, point)) == 0
+            or point - launch_origins[before - 1] >= 2 * resolve
+        ]
     anchors = []
     for origin in launch_origins:
         offsets = (1, 8, 20) if origin in signal_stops else (1, 20, 50, 100)
