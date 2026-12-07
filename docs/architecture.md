@@ -378,6 +378,15 @@ stores raw Overpass data alongside OSRM and Open-Meteo responses. OpenStreetMap
 coverage is incomplete; an unavailable Overpass service leaves a usable route
 and returns a warning. The importer does not currently use Mapillary.
 
+Intermediate stops are OSRM waypoints. OSRM returns one leg per waypoint pair,
+and each leg's annotations repeat the road segment that holds the waypoint, so
+`join_legs` merges the legs into one annotation list before everything else
+runs. The result is one route and one run. Each stop becomes a `stop_sign`
+event at its position along the route, with the stop's `wait_s`, so the
+optimizer halts and waits without a solver change. OSM events within 20 m of a
+stop are dropped, and stops closer than 20 m to each other or to the endpoints
+are rejected. The API accepts at most 10 stops.
+
 The importer runs as a background job. `POST /api/routes/imports` accepts the
 same endpoints, departure, name, road condition and minimum-speed share, and
 returns `202` with a job ID. `GET /api/routes/imports/{id}` reports the job's
@@ -541,11 +550,18 @@ visual emphasis next to Route, Vehicle, and Simulation. Select
 the latest run by default, or open a specific run through its link. With no
 runs, show the empty state and leave the draft active.
 
+Keep project controls in the single top bar to leave the height to the
+workspace. The project name replaces the MotoLab title and opens a searchable
+project menu; the logo returns to the project list. On the right, a status dot
+reads Saved, Unsaved or Read-only run, followed by the run selector, a save
+icon and **Run simulation**. On narrow screens the status keeps only its dot
+and the run button reads **Run**.
+
 Use one project-wide selector for **Draft settings** and individual runs.
 Sort runs newest first and search by run number, objective, date, or status.
 Keep the selection while switching tabs. Route, Vehicle, and Simulation show
 the snapshot when a saved run is selected. Mark that mode read-only and
-disable **Run simulation**. **Use settings as draft** copies that snapshot
+disable **Run simulation**. **Use as draft** copies that snapshot
 into the editable draft. Confirm before replacing draft edits. Browsing runs
 preserves the draft.
 
@@ -556,7 +572,7 @@ on narrow screens and keep chart rows tall enough to read and edit.
 
 | Area | Controls and data |
 | --- | --- |
-| Vehicle | Select or edit a profile by part. Each profile can include a free-text description and sources. |
+| Vehicle | Select or edit a profile by part. Each profile can include a free-text description and sources; a **Sources** link after the description opens them in a dialog. The drawing keeps its height and stays in view while the form scrolls. |
 | Route | Set a manual distance or preview a road path, edit conditions, minimum-speed and road-condition sections and stop/signal events, toggle speed targets, set an optional arrival target, and transfer route JSON through the actions menu. |
 | Simulation | Configure Trip, Rider, Road & weather, Traffic signals, and Solver settings. |
 | Results | Show the saved plan, let the chart cursor locate it on the map, and export its route or result. |
@@ -568,6 +584,27 @@ JSON and run snapshots carry distance-indexed map coordinates independently
 of the environmental sampling. Hovering a route chart moves a marker along
 that track. Results with a time axis first convert the hover time to distance
 using the saved plan. Manual routes can omit the track.
+
+A route without a track shows a large **Route from map** call to action in
+the map card, and the manual editor stays fully usable. A route with a track
+shows its map and a **Change from map** button. The picker then starts from the
+track's first and last point and from the `stop_sign` events whose source reads
+`stop N`, with their waits. Applying the result replaces the draft only after
+confirmation.
+
+The picker is a page of its own at `/projects/<id>/map`, not a dialog. The left
+column holds the points, the weather switch and departure, and an **Advanced**
+section for the road condition and the minimum-speed share. Only that column
+scrolls, and the import progress and actions stay pinned at its foot. The map
+fills the rest. The page edits the draft, so it never redirects to the latest
+run. Leaving with a built but unused route asks first, whether by **Back to
+route**, browser navigation or closing the tab.
+
+The route editor groups its charts into tabs that share the zoom, the cursor
+and the sidebar map: **Speed** (speed targets, events, minimum speed sections),
+**Terrain** (altitude, curvature) and **Weather** (temperature, headwind, road
+wetness, road condition overrides). Fewer charts per tab gives each more height
+for editing. **Add point** offers only the open tab's measurements.
 
 
 - Stack graphs with a shared horizontal distance axis from zero to the route
@@ -585,8 +622,12 @@ using the saved plan. Manual routes can omit the track.
   other measurements on their existing curves. Click an existing marker
   to edit or delete its chart's values. Escape closes the point editor
   and discards unapplied changes.
-- Hold and drag an existing point to move it. Clamp movement to the route
-  and keep endpoint points anchored. Left and right arrow keys nudge the
+- Hold and drag an existing point to move it in both directions: along the
+  route for its distance and up or down for its value. Hold Shift to move only
+  in the direction the pointer travelled further. Each direction needs 4 px
+  before it counts. Clamp the distance to the route and the value to its
+  allowed range, and keep endpoint points at their distance while letting
+  their value change. Left and right arrow keys nudge the
   selected point by the configured minimum distance step. Keep authored positions
   at their entered precision. Provide an explicit add or edit action for
   touch and keyboard users.

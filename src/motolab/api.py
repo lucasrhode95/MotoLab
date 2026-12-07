@@ -14,7 +14,7 @@ from pydantic import AwareDatetime, Field, StringConstraints, ValidationError
 
 from .domain import Draft, Fraction, Input, Name, Route, Settings, Vehicle
 from .optimizer import replay_cycle_draw
-from .route_import import Place, import_route, preview_route, search_places
+from .route_import import Place, Stop, import_route, preview_route, search_places
 from .storage import Store, Worker, read_json, resolved_inputs, route_data
 
 
@@ -27,13 +27,23 @@ class Coordinates(Input):
     longitude: Annotated[float, Field(ge=-180, le=180)]
 
 
+class StopPoint(Coordinates):
+    wait_s: Annotated[float, Field(ge=0, le=3600)] = 60
+
+
 class RouteEndpoints(Input):
     start: Coordinates
     end: Coordinates
+    stops: list[StopPoint] = Field(default_factory=list, max_length=10)
 
     def places(self):
         return Place(self.start.latitude, self.start.longitude), Place(
             self.end.latitude, self.end.longitude
+        )
+
+    def stop_places(self):
+        return tuple(
+            Stop(stop.latitude, stop.longitude, stop.wait_s) for stop in self.stops
         )
 
 
@@ -134,6 +144,7 @@ class ImportJobs:
         try:
             route, raw = import_route(
                 *request.places(),
+                stops=request.stop_places(),
                 departure=request.departure,
                 name=request.name,
                 road_condition=request.road_condition,
@@ -306,7 +317,7 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
 
     @app.post("/api/routes/preview")
     def preview(request: RouteEndpoints):
-        return {"track": preview_route(*request.places())}
+        return {"track": preview_route(*request.places(), request.stop_places())}
 
     @app.post("/api/routes/imports", status_code=202)
     def start_import(body: RouteImport, request: Request):
@@ -337,6 +348,7 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
 
         @app.get("/", include_in_schema=False)
         @app.get("/projects/{project}", include_in_schema=False)
+        @app.get("/projects/{project}/map", include_in_schema=False)
         @app.get("/projects/{project}/runs/{run}", include_in_schema=False)
         def ui():
             return FileResponse(frontend / "index.html")

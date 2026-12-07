@@ -62,9 +62,28 @@ details > p, details > ul { font-size: .86rem; color: var(--muted); margin: .55r
 details > ul { padding-left: 1.25rem; }
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--divider); border-radius: .75rem; box-shadow: 0 20px 70px var(--shadow); width: min(29rem, 94vw); padding: 1.2rem; }
 dialog::backdrop { background: #080e14a3; }
-dialog.map-dialog[open] { width: min(60rem, 96vw); display: grid; gap: .7rem; }
 .map-holder { height: min(60vh, 34rem); border-radius: .5rem; border: 1px solid var(--divider); }
-.map-dialog .actions { justify-content: flex-end; }
+.shell:has(> .map-page) { height: 100vh; height: 100dvh; }
+.map-page { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(21rem, 30vw, 28rem) minmax(0, 1fr); gap: clamp(.65rem, 1.2vw, 1.12rem); padding: clamp(.7rem, 1.6vw, 1.35rem) clamp(.75rem, 2vw, 1.6rem); }
+.map-page-form { min-height: 0; display: flex; flex-direction: column; gap: .7rem; }
+.map-page-head { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; }
+.map-page-head h1 { font-size: 1.15rem; margin: 0; }
+.map-page-scroll { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: .9rem; padding-right: .2rem; }
+.map-points { display: grid; gap: .55rem; }
+.map-options { display: grid; gap: .6rem; padding-top: .75rem; border-top: 1px solid var(--divider); }
+.map-options .departure { display: grid; gap: .25rem; }
+.map-advanced summary { display: flex; align-items: center; gap: .4rem; cursor: pointer; color: var(--muted); }
+.map-advanced[open] summary { color: var(--text); }
+.map-advanced > .controls { margin-top: .6rem; }
+.map-page-foot { display: grid; gap: .55rem; padding-top: .7rem; border-top: 1px solid var(--divider); }
+.map-page-foot .actions { justify-content: flex-end; align-items: center; }
+.map-page-foot .actions > :first-child { margin-right: auto; }
+button.link-button { min-height: 0; padding: 0; border: 0; background: transparent; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+button.link-button:hover:not(:disabled) { color: var(--accent); }
+.map-page-map { position: relative; min-height: 20rem; }
+.map-page-map .map-holder { height: 100%; }
+.map-locate { position: absolute; top: .7rem; right: .7rem; z-index: 500; box-shadow: 0 4px 14px var(--shadow); }
+.map-status { position: absolute; bottom: 1.8rem; left: .7rem; right: .7rem; z-index: 500; padding: .4rem .6rem; border-radius: .4rem; background: var(--panel); }
 .route-event-summary { display: grid; gap: .25rem; padding: .65rem .8rem; border: 1px solid var(--divider); border-radius: .45rem; }
 .route-event-summary small { color: var(--muted); }
 .route-event-pin { display: grid; place-items: center; background: transparent; border: 0; font-size: 1.3rem; text-shadow: 0 1px 3px #fff, 0 1px 4px #000; }
@@ -72,6 +91,7 @@ dialog.map-dialog[open] { width: min(60rem, 96vw); display: grid; gap: .7rem; }
 .route-event-marker { position: absolute; z-index: 4; transform: translate(-50%, -50%); min-width: 1.8rem; min-height: 1.8rem; padding: 0; border: 1px solid var(--event-color); background: var(--panel); border-radius: 50%; line-height: 1; box-shadow: 0 0 0 2px #13202a; touch-action: none; }
 .route-event-marker:hover, .route-event-marker:focus-visible { box-shadow: 0 0 0 3px var(--event-color); }
 .event-editor { position: fixed; z-index: 6; top: var(--event-top, 10rem); right: 1rem; width: min(19rem, calc(100vw - 16px)); max-height: calc(100dvh - var(--event-top, 10rem) - 8px); overflow: auto; box-shadow: 0 12px 40px var(--shadow); border-color: var(--accent); }
+.stop-row { display: grid; gap: .4rem; align-items: end; grid-template-columns: minmax(0, 1fr) 5.6rem auto; }
 .address-search { min-width: 0; align-self: start; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .4rem; }
 .address-search :is(ul, small) { grid-column: 1 / -1; }
 .address-search ul { display: grid; gap: .25rem; margin: 0; padding: 0; list-style: none; max-height: 10rem; overflow: auto; }
@@ -97,16 +117,24 @@ dialog.map-dialog[open] { width: min(60rem, 96vw); display: grid; gap: .7rem; }
 .solver-reset { justify-self: start; }
 .run-configuration { margin: 0 0 .65rem; }
 .road-overrides > .controls { margin-top: .55rem; }
-.header-action { margin-left: auto; }
-.run-button { white-space: nowrap; }
-.project-bar { display: flex; align-items: center; justify-content: space-between; gap: .65rem; flex-wrap: wrap; padding: .78rem clamp(.75rem, 2vw, 1.6rem); border-bottom: 1px solid var(--divider); }
-.project-name { display: flex; flex-wrap: wrap; align-items: center; gap: .85rem; min-width: 0; }
-.project-name h1 { overflow-wrap: anywhere; }
-.project-name a { font-size: .86rem; }
-.context, .actions { display: flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
-.context { justify-content: flex-end; }
+.header-action { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .5rem; }
+/* Segoe UI leaves more room above the capitals than below the baseline, so a label with no descenders sits low. */
+.run-button { white-space: nowrap; padding-block: calc(.44rem - 1px) calc(.44rem + 1px); }
+.project-switcher { position: relative; z-index: 3; min-width: 0; }
+.project-switcher > summary { display: flex; align-items: center; gap: .4rem; padding: .3rem .5rem; margin-left: -.35rem; border: 1px solid transparent; border-radius: .42rem; cursor: pointer; list-style: none; }
+.project-switcher > summary::-webkit-details-marker { display: none; }
+.project-switcher > summary:hover, .project-switcher[open] > summary { border-color: var(--divider); background: var(--panel); }
+.project-switcher h1 { margin: 0; font-size: 1.15rem; font-weight: 750; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-switcher .caret { color: var(--muted); font-size: .8rem; }
+.project-switcher .picker-menu { left: 0; right: auto; }
+.draft-state { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; color: var(--muted); white-space: nowrap; }
+.draft-state::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
+.draft-state.saved::before { background: var(--accent); }
+.draft-state.unsaved { color: #fbb36a; }
+.save-button { padding-inline: .5rem; }
+.actions { display: flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
 .run-picker { z-index: 3; position: relative; }
-.run-picker > summary { border: 1px solid var(--divider); padding: .5rem .63rem; border-radius: .42rem; background: var(--field); font-size: .9rem; }
+.run-picker > summary { white-space: nowrap; border: 1px solid var(--divider); padding: .5rem .63rem; border-radius: .42rem; background: var(--field); font-size: .9rem; }
 .picker-menu { position: absolute; width: min(24rem, 91vw); right: 0; top: calc(100% + .4rem); z-index: 4; box-shadow: 0 14px 32px var(--shadow); padding: .65rem !important; }
 .picker-menu ul { padding: 0; list-style: none; margin: .35rem 0 0; max-height: 18rem; overflow-y: auto; }
 .picker-menu li + li { margin-top: .3rem; }
@@ -142,12 +170,27 @@ button.delete-project { position: absolute; top: .4rem; right: .4rem; width: 1.8
 button.delete-project:hover { color: var(--danger); }
 .split { display: grid; grid-template-columns: clamp(13.5rem, 21%, 21rem) minmax(0, 1fr); gap: clamp(.65rem, 1.2vw, 1.12rem); }
 .workspace-sidebar { display: flex; flex-direction: column; gap: .65rem; min-width: 0; }
+.workspace-sidebar > .controls { align-self: stretch; }
 .map-panel { flex: 1; min-height: 13rem; display: flex; flex-direction: column; gap: .55rem; }
 .map-panel .map-holder { flex: 1; min-height: 12rem; height: auto; }
 .results-sidebar .map-panel { flex: none; }
+button.map-cta { flex: 1; min-height: 12rem; flex-direction: column; gap: .5rem; padding: 1.2rem 1rem; text-align: center; border: 2px dashed var(--accent); background: var(--field); }
+button.map-cta svg { width: 4.5rem; height: 4.5rem; color: var(--accent); }
+button.map-cta strong { font-size: 1.25rem; color: var(--accent); }
+button.map-cta span { max-width: 17rem; color: var(--text); font-size: .88rem; }
+button.map-cta small { max-width: 17rem; color: var(--muted); }
+button.map-cta:hover:not(:disabled) { background: var(--accent-muted); }
 .riding-plan summary h2 { display: inline; margin-inline-start: .2rem; }
 .riding-plan .controls { margin-top: .82rem; }
 .charts-panel { display: flex; flex-direction: column; gap: .55rem; }
+.profile-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; }
+.profile-tabs { display: flex; gap: .24rem; padding: .18rem; border: 1px solid var(--divider); border-radius: .5rem; background: var(--field); }
+.profile-tabs button { min-height: 2rem; border-color: transparent; background: transparent; color: var(--muted); }
+.profile-tabs button[aria-selected="true"] { border-color: var(--accent); background: var(--accent-muted); color: var(--accent); }
+.profile-tools { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.profile-tools > details { flex: 0 1 34rem; }
+/* The events strip keeps its own height, so the speed chart takes the rest. */
+.graph-stack:has(> .route-events-editor) { grid-template-rows: minmax(5.55rem, 1fr) auto; }
 .chart-toolbar label { display: flex; flex-wrap: wrap; align-items: center; }
 .chart-toolbar select { width: auto; }
 .graph-stack { flex: 1; display: grid; grid-auto-rows: minmax(5.55rem, 1fr); gap: .57rem; min-width: 0; }
@@ -209,6 +252,11 @@ button.marker:hover, button.marker.selected { background: var(--marker); }
 .check { display: flex; gap: .43rem; align-items: center; }
 .vehicle-layout { display: grid; grid-template-columns: minmax(18rem, 42%) minmax(0, 1fr); gap: 1rem; }
 .diagram { display: flex; flex-direction: column; gap: .75rem; }
+/* The drawing keeps its own height and stays in view while the longer form scrolls. */
+.vehicle-layout > .diagram { align-self: start; position: sticky; top: .8rem; }
+.sources-link { grid-column: 1 / -1; margin-top: -.45rem; text-align: right; }
+dialog.sources-dialog { width: min(44rem, 94vw); max-height: 85dvh; overflow: auto; }
+.sources-dialog .heading { margin-bottom: .6rem; }
 .bike { min-height: 16rem; flex: 1 1 auto; display: grid; place-items: center; }
 .bike img { width: 100%; max-height: min(55dvh, 32rem); }
 .part-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
@@ -272,15 +320,22 @@ button.marker:hover, button.marker.selected { background: var(--marker); }
   .site-header .tabs { order: 3; flex-basis: 100%; overflow-x: auto; padding-bottom: 2px; }
   .tabs button { white-space: nowrap; font-size: .83rem; }
   .split, .vehicle-layout { grid-template-columns: minmax(0, 1fr); }
+  .vehicle-layout > .diagram { position: static; }
   .graph-stack { grid-auto-rows: minmax(6.8rem, 1fr); }
-  .context { justify-content: flex-start; }
-  .picker-menu { right: auto; left: 0; }
-  .context-status { flex-basis: 100%; }
+  .shell:has(> .map-page) { height: auto; }
+  .map-page { grid-template-columns: minmax(0, 1fr); }
+  .map-page-map { order: -1; height: 45vh; }
+  .map-page-scroll { overflow: visible; }
+  .header-action { flex-basis: 100%; justify-content: flex-end; order: 4; }
 }
 @media (max-width: 410px) {
   .chart-row { grid-template-columns: 2.6rem minmax(0, 1fr); gap: .25rem; }
   .axis { padding-left: 2.85rem; }
   .zoom-bar { margin-left: 2.85rem; }
   .peak-row { grid-template-columns: 1fr 1fr; }
-  .project-bar, .page-heading { align-items: flex-start; }
+  .page-heading { align-items: flex-start; }
+  /* Only the dot remains; the label stays readable to screen readers and in the tooltip. */
+  .draft-state { font-size: 0; }
+  .draft-state::before { width: .6rem; height: .6rem; }
+  .wide-only { display: none; }
 }

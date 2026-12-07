@@ -484,3 +484,105 @@ def test_provider_errors_are_reported():
 
     with pytest.raises(ImportFailed, match="limit exceeded"):
         import_route(START, END, fetch=refusing)
+
+
+@pytest.mark.parametrize(
+    "pasted",
+    [
+        "-25.59629, -49.40125",
+        "-25.59629,-49.40125",
+        " -25.59629   -49.40125 ",
+        "(-25.59629, -49.40125)",
+        "-25.59629; -49.40125",
+    ],
+)
+def test_address_search_accepts_pasted_coordinates_without_a_lookup(
+    tmp_path, monkeypatch, pasted
+):
+    def fetch(url, params):
+        raise AssertionError("A coordinate pair needs no geocoder")
+
+    monkeypatch.setattr("motolab.route_import.fetch_json", fetch)
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.post("/api/routes/search", json={"query": pasted})
+    assert response.status_code == 200
+    assert response.json()["matches"] == [
+        {"label": "-25.59629, -49.40125", "lat": -25.59629, "lng": -49.40125}
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Rua 25, 49",  # house numbers, not a position
+        "-25, -49",  # Google Maps always gives decimals
+        "95.1, 20.2",  # latitude beyond the poles
+        "10.5, 190.5",  # longitude beyond the date line
+        "Rua Alfredo Mattioli, 100.5",
+    ],
+)
+def test_address_search_still_looks_up_text_that_is_not_a_coordinate_pair(
+    tmp_path, monkeypatch, text
+):
+    asked = []
+
+    def fetch(url, params):
+        asked.append(params["q"])
+        return {"features": []}
+
+    monkeypatch.setattr("motolab.route_import.fetch_json", fetch)
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.post("/api/routes/search", json={"query": text})
+    assert response.json()["matches"] == []
+    assert asked == [text]
+
+
+@pytest.mark.parametrize(
+    "pasted",
+    [
+        "25°34'39.3\"S 49°23'43.4\"W",
+        "25°34'39.3\"S, 49°23'43.4\"W",
+        "25° 34′ 39.3″ S, 49° 23′ 43.4″ W",
+        "25°34'39.3\"s 49°23'43.4\"w",
+        "49°23'43.4\"W 25°34'39.3\"S",
+    ],
+)
+def test_address_search_accepts_pasted_degrees_minutes_seconds(
+    tmp_path, monkeypatch, pasted
+):
+    def fetch(url, params):
+        raise AssertionError("A coordinate pair needs no geocoder")
+
+    monkeypatch.setattr("motolab.route_import.fetch_json", fetch)
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.post("/api/routes/search", json={"query": pasted})
+    (match,) = response.json()["matches"]
+    assert match["label"] == "-25.57758, -49.39539"
+    assert match["lat"] == pytest.approx(-(25 + 34 / 60 + 39.3 / 3600))
+    assert match["lng"] == pytest.approx(-(49 + 23 / 60 + 43.4 / 3600))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "25°34'39.3\"S",  # one half of a pair
+        "25°34'39.3\"S 49°23'43.4\"N",  # two latitudes
+        "25°75'39.3\"S 49°23'43.4\"W",  # minutes beyond 59
+        "95°34'39.3\"S 49°23'43.4\"W",  # latitude beyond the poles
+        "25°34'39.3\" 49°23'43.4\"",  # no hemisphere
+    ],
+)
+def test_address_search_still_looks_up_unusable_degrees_text(
+    tmp_path, monkeypatch, text
+):
+    asked = []
+
+    def fetch(url, params):
+        asked.append(params["q"])
+        return {"features": []}
+
+    monkeypatch.setattr("motolab.route_import.fetch_json", fetch)
+    with TestClient(create_app(tmp_path)) as client:
+        response = client.post("/api/routes/search", json={"query": text})
+    assert response.json()["matches"] == []
+    assert asked == [text]

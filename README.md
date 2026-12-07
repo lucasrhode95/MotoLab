@@ -23,8 +23,10 @@ uv run --locked python -m motolab
 
 Open [MotoLab](http://127.0.0.1:8000) and choose **New project**. The default
 1 km route is ready to simulate. The project retains one draft and a history of
-read-only runs. **Use settings as draft** restores the inputs of a selected run
-for editing. **Route** has a switch for the speed graph. Set an optional arrival
+read-only runs. Everything sits in one top bar: the project name, which opens a
+menu to search and switch projects, the tabs, the draft status, the run picker,
+the save icon and **Run simulation**. The icon on the far left returns to the
+project list. **Use as draft** restores the inputs of a selected run for editing. **Route** has a switch for the speed graph. Set an optional arrival
 target to penalize late arrival in any objective, or leave it blank. Starting fuel is optional.
 New drafts request 10 L and use up to the selected vehicle's tank capacity.
 Deleting a project moves its draft and saved runs to `outputs/deleted-projects/`.
@@ -34,19 +36,48 @@ loopback, and simulations use the bundled local solvers.
 
 ## Build a route from the map
 
-In **Route**, choose **Route from map**. Search for an address or place in the
+In **Route**, the **Map** card shows a large **Route from map** button until the
+route has a map path. You can ignore it and enter a route by hand with the
+charts. Once a route has a map path, **Change from map** on the same card
+reopens the picker with that route's start, stops and destination, and you
+confirm before the new route replaces the draft.
+
+The picker is its own page, at `/projects/<id>/map`: the points and options on
+the left, the map on the right. **Back to route** or the browser's back button
+returns to the editor and asks first if you built a route without using it.
+
+Search for an address or place in the
 **Start** and **Destination** fields, or click the map to pick each endpoint.
 The picker can center on your device with browser permission. Without it, the
 picker opens on the current route, the last area you chose on this browser, or a
 world view. Address searches go to [Photon](https://github.com/komoot/photon)
-when submitted, with an approximate area when available.
+when submitted, with an approximate area when available. A pasted coordinate pair, as Google Maps copies it
+(`-25.59629, -49.40125` or `25°34'39.3"S 49°23'43.4"W`), picks that point
+directly and is not sent to Photon.
+
+Choose **Add stop** to route through intermediate places, up to 10. Each stop
+has its own wait in seconds (60 by default). The trip halts there for that
+time, then continues, and the stop is added to the route as a stop-sign event.
+Map traffic controls within 20 m of a stop are replaced by it. A stop closer
+than 20 m to another stop, the start or the destination is rejected.
 
 Review the road path preview and set a departure time for a weather forecast,
-or turn it off. MotoLab uses OSRM for roads and typical speeds and Open-Meteo
+or turn it off. **Advanced** holds the road condition and the minimum speed as a
+share of each road's limit. **Sources** lists the data providers. MotoLab uses OSRM for roads and typical speeds and Open-Meteo
 for elevation and weather. Map import needs an internet connection.
 The route and raw provider responses are kept in `outputs/imports/`. Hover
 over a chart in **Route** or **Results** to mark that location on the map.
 Use **Route actions** to import or export route JSON.
+
+The route editor splits its charts into three tabs that share one zoom and
+cursor:
+
+- **Speed**: speed targets, traffic controls and minimum speed sections.
+- **Terrain**: altitude and curvature.
+- **Weather**: temperature, headwind, road wetness and road condition
+  overrides.
+
+**Add point** offers only the measurements of the open tab.
 
 Map imports also match the route's OpenStreetMap node IDs against Overpass to
 find traffic lights, stop signs, and give-way signs. Stops affect the simulated
@@ -55,7 +86,7 @@ OSM coverage varies, especially for stop signs, and you can edit imported events
 in the route editor. MotoLab tries a second Overpass server after a transient
 failure, then checks for a saved lookup on the exact same directed route.
 If map data is unavailable, the route still imports and
-the map dialog shows a warning. Mapillary detection is not enabled.
+the map page shows a warning. Mapillary detection is not enabled.
 
 The maximum comes from OpenStreetMap's mapped speed limit for that road and
 direction. The minimum is half that limit. Both are blank where the limit is

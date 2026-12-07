@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AddressSearch } from "./addresssearch";
 import type { Endpoint } from "./addresssearch";
-import { Check, Field, Numeric, RoadConditionInput } from "./inputs";
+import { Balloon, Check, Numeric, RoadConditionInput } from "./inputs";
 import { api, bounds } from "./model";
 import type { ImportJob, ImportStepKey, ImportStepState, RoadCondition, Route, RouteEvent, Track } from "./model";
-import { RouteMap } from "./routemap";
-import type { MapView, Spot } from "./routemap";
+import { RouteMap, valueOnTrack } from "./routemap";
+import type { MapView } from "./routemap";
 
 const locationKey = "motolab.recentRouteArea";
+const maxStops = 10;
+const defaultWait = 60;
+
+type StopPick = { point: Endpoint | null; wait: number };
 
 const importSteps: { key: ImportStepKey; label: string }[] = [
   { key: "route", label: "Road route" },
@@ -63,13 +67,38 @@ const localNow = () => {
   return now.toISOString().slice(0, 16);
 };
 
-/** Pick a start and a destination on the map and build a route from them. */
-export function MapImport({ open, track, close, imported }: {
-  open: boolean; track?: Track; close: () => void; imported: (route: Route) => void;
+function CogIcon() {
+  return <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+    <circle cx="10" cy="10" r="2.6" stroke="currentColor" strokeWidth="1.6" />
+    <path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M4.7 15.3l1.6-1.6M13.7 6.3l1.6-1.6"
+      stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+  </svg>;
+}
+
+/**
+ * Full-page picker: choose a start, stops and a destination, then build a route from them.
+ * It starts from the current route's endpoints and stops when the route has a map path.
+ */
+export function MapPage({ track, events = [], leave, imported, building }: {
+  track?: Track; events?: RouteEvent[];
+  /** Go back to the route editor. */
+  leave: () => void;
+  imported: (route: Route) => void;
+  /** Reports whether a built route is waiting to be used, so leaving can ask first. */
+  building: (pending: boolean) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [start, setStart] = useState<Endpoint | null>(null);
-  const [end, setEnd] = useState<Endpoint | null>(null);
+  const hasTrack = !!track?.length;
+  const fromRoute = (distance: number): Endpoint => {
+    const spot = valueOnTrack(track!, distance);
+    return { ...spot, label: `${spot.lat.toFixed(5)}, ${spot.lng.toFixed(5)}` };
+  };
+  const [start, setStart] = useState<Endpoint | null>(() => hasTrack ? fromRoute(track![0][0]) : null);
+  const [end, setEnd] = useState<Endpoint | null>(() => hasTrack ? fromRoute(track![track!.length - 1][0]) : null);
+  const [stops, setStops] = useState<StopPick[]>(() => hasTrack
+    ? events.filter(event => event.kind === "stop_sign" && /^stop \d+$/.test(event.source ?? ""))
+      .sort((a, b) => a.distance_m - b.distance_m)
+      .map(event => ({ point: fromRoute(event.distance_m), wait: event.wait_s ?? defaultWait }))
+    : []);
   const [center, setCenter] = useState<MapView | null>(recentArea);
   const pendingLocation = useRef<AbortController | null>(null);
   const [locationStatus, setLocationStatus] = useState("");
@@ -78,7 +107,9 @@ export function MapImport({ open, track, close, imported }: {
   const [roadCondition, setRoadCondition] = useState<RoadCondition>("forecast");
   const condition = !weather && roadCondition === "forecast" ? "dry" : roadCondition;
   const [minShare, setMinShare] = useState(50);
-  const [preview, setPreview] = useState<Track>();
+  // The current route stands in for the preview until the router answers for the same points.
+  const [preview, setPreview] = useState<Track | undefined>(track);
+  const firstPreview = useRef(true);
   const [built, setBuilt] = useState<{ route: Route; warning?: string | null }>();
   const [previewError, setPreviewError] = useState("");
   const buildRequest = useRef<AbortController | null>(null);
@@ -86,11 +117,16 @@ export function MapImport({ open, track, close, imported }: {
   const [starting, setStarting] = useState(false);
   const busy = starting || job?.status === "running";
   const [error, setError] = useState("");
-  const endpoints = start && end ? {
+  const stopPoints = useMemo(() => stops.flatMap(stop => stop.point ? [stop.point] : []), [stops]);
+  const stopsReady = stopPoints.length === stops.length;
+  const stopKey = stopPoints.map(point => `${point.lat},${point.lng}`).join("|");
+  const endpoints = start && end && stopsReady ? {
     start: { latitude: start.lat, longitude: start.lng },
     end: { latitude: end.lat, longitude: end.lng },
+    stops: stops.map(({ point, wait }) => ({ latitude: point!.lat, longitude: point!.lng, wait_s: wait })),
   } : null;
-  const hasTrack = !!track?.length;
+
+  useEffect(() => building(!!built), [built]);
 
   function locate(automatic = false) {
     pendingLocation.current?.abort();
@@ -111,38 +147,33 @@ export function MapImport({ open, track, close, imported }: {
   }
 
   useEffect(() => {
-    if (open) {
-      dialog.current?.showModal();
-      setError(""); setLocationStatus("");
-      if (!hasTrack && !start && !end) locate(true);
-    }
+    if (!hasTrack) locate(true);
     return () => {
       buildRequest.current?.abort();
       pendingLocation.current?.abort();
+      building(false);
     };
-  }, [open]); // Only center automatically when the picker opens.
+  }, []); // Only center automatically when the page opens.
 
   useEffect(() => {
-    setPreview(undefined);
+    if (!firstPreview.current) setPreview(undefined);
+    firstPreview.current = false;
     setBuilt(undefined);
     setPreviewError("");
-    if (!open || !start || !end) return;
+    if (!start || !end || !stopsReady) return;
     const request = new AbortController();
     api<{ track: Track }>("/routes/preview", "POST", {
       start: { latitude: start.lat, longitude: start.lng },
       end: { latitude: end.lat, longitude: end.lng },
+      stops: stopPoints.map(point => ({ latitude: point.lat, longitude: point.lng })),
     }, request.signal)
       .then(reply => { if (!request.signal.aborted) setPreview(reply.track); })
       .catch(problem => { if (!request.signal.aborted) setPreviewError(problem.message); });
     return () => request.abort();
-  }, [open, start, end]);
+  }, [start, end, stopKey, stops.length]);
 
   useEffect(() => {
-    if (!open) setJob(undefined);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open || job?.status !== "running" || !job.id) return;
+    if (job?.status !== "running" || !job.id) return;
     const controller = new AbortController();
     let timer = 0;
     const poll = async () => {
@@ -157,7 +188,7 @@ export function MapImport({ open, track, close, imported }: {
     };
     timer = window.setTimeout(poll, 500);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [open, job?.id, job?.status]);
+  }, [job?.id, job?.status]);
 
   useEffect(() => {
     if (job?.status === "completed" && job.result)
@@ -193,6 +224,31 @@ export function MapImport({ open, track, close, imported }: {
     }
   }
 
+  function pickStop(index: number, endpoint: Endpoint, focus: boolean) {
+    pendingLocation.current?.abort();
+    setLocationStatus("");
+    setPreview(undefined);
+    setStops(previous => previous.map((stop, at) => at === index ? { ...stop, point: endpoint } : stop));
+    if (focus) setCenter({ ...endpoint, zoom: 15 });
+  }
+
+  function changeStops(change: (previous: StopPick[]) => StopPick[]) {
+    setPreview(undefined); setBuilt(undefined); setJob(undefined);
+    setStops(change);
+  }
+
+  // The road path does not depend on the wait, so only a built route goes stale.
+  function changeWait(index: number, wait: number) {
+    setBuilt(undefined); setJob(undefined);
+    setStops(previous => previous.map((stop, at) => at === index ? { ...stop, wait } : stop));
+  }
+
+  // Weather and the other options change the built route, not the road path.
+  function changeOption(apply: () => void) {
+    setBuilt(undefined); setJob(undefined);
+    apply();
+  }
+
   function pickEndpoint(which: "start" | "end", endpoint: Endpoint, focus: boolean) {
     pendingLocation.current?.abort();
     setLocationStatus("");
@@ -207,63 +263,97 @@ export function MapImport({ open, track, close, imported }: {
     } catch { /* Storage can be unavailable. */ }
   }
 
-  const near = start ?? end ?? (track?.[0] ? { lat: track[0][1], lng: track[0][2] } : center);
+  const near = start ?? stopPoints[0] ?? end ?? (track?.[0] ? { lat: track[0][1], lng: track[0][2] } : center);
   const eventCount = (kind: RouteEvent["kind"]) => built?.route.events.filter(event => event.kind === kind).length ?? 0;
   const knownLimitDistance = built?.route.speed_limits?.reduce((total, entry, index, entries) =>
     total + (entry.max_speed_mps == null ? 0 : (entries[index + 1]?.distance_m ?? built.route.length_m) - entry.distance_m), 0) ?? 0;
-  return <dialog ref={dialog} className="map-dialog" onClose={close}>
-    <div className="heading"><h2>Route from the map</h2>
-      <button type="button" className="icon-button" aria-label="Close" onClick={() => dialog.current?.close()}>×</button></div>
-    {open && <div className="address-fields form-grid">
-      <AddressSearch label="Start" selected={start} near={near} disabled={busy} pick={point => pickEndpoint("start", point, true)} />
-      <AddressSearch label="Destination" selected={end} near={near} disabled={busy} pick={point => pickEndpoint("end", point, true)} />
-    </div>}
-    <div className="heading">
-      <p className="muted">You can also click the map to choose each point.</p>
-      <button type="button" disabled={busy} onClick={() => locate()}>Use my location</button>
+  return <main className="map-page">
+    <section className="map-page-form panel" aria-labelledby="map-page-title">
+      <div className="map-page-head">
+        <button type="button" onClick={leave}>← Back to route</button>
+        <h1 id="map-page-title">Route from the map</h1>
+      </div>
+      <div className="map-page-scroll">
+        <div className="map-points">
+          <AddressSearch label="Start" selected={start} near={near} disabled={busy} pick={point => pickEndpoint("start", point, true)} />
+          {stops.map((stop, index) => <div className="stop-row" key={index}>
+            <AddressSearch label={`Stop ${index + 1}`} selected={stop.point} near={near} disabled={busy}
+              pick={point => pickStop(index, point, true)} />
+            <Numeric label="Wait (s)" min={0} max={3600} step={1} value={stop.wait} disabled={busy}
+              help="How long the trip halts here before it drives on."
+              change={value => { if (value !== null) changeWait(index, value); }} />
+            <button type="button" className="icon-button" disabled={busy} aria-label={`Remove stop ${index + 1}`}
+              onClick={() => changeStops(previous => previous.filter((_, at) => at !== index))}>×</button>
+          </div>)}
+          <AddressSearch label="Destination" selected={end} near={near} disabled={busy} pick={point => pickEndpoint("end", point, true)} />
+          {stops.length < maxStops && <button type="button" disabled={busy}
+            onClick={() => changeStops(previous => [...previous, { point: null, wait: defaultWait }])}>＋ Add stop</button>}
+          <small className="muted">You can also click the map to choose each point. A stop halts the trip for its wait time.</small>
+        </div>
+        <div className="map-options">
+          <Check label="Include weather forecast" help="Temperature, air pressure, wind, and rain along the route. Without it, the route uses standard air and no wind."
+            checked={weather} change={value => changeOption(() => setWeather(value))} />
+          {weather && <label className="departure">Departure
+            <input type="datetime-local" value={departure} disabled={busy}
+              onChange={e => { const value = e.target.value; changeOption(() => setDeparture(value)); }} />
+          </label>}
+          <details className="map-advanced">
+            <summary><CogIcon />Advanced</summary>
+            <div className="controls">
+              <RoadConditionInput value={condition} forecast={weather} disabled={busy}
+                change={value => {
+                  // The importer only records the condition, so a built route takes it without a rebuild.
+                  setRoadCondition(value);
+                  setBuilt(previous => previous && { ...previous, route: { ...previous.route, road_condition: value } });
+                }} />
+              <Numeric label="Minimum speed (% of the limit)" min={0} max={100} step={1} value={minShare} disabled={busy}
+                help="Slowest pace you expect in traffic, as a share of each road's speed limit. The route uses it as the minimum speed wherever the map gives a limit."
+                change={value => { if (value !== null) changeOption(() => setMinShare(value)); }} />
+            </div>
+          </details>
+        </div>
+      </div>
+      <div className="map-page-foot">
+        {start && end && !stopsReady && <small role="status">Choose every stop, or remove it.</small>}
+        {start && end && stopsReady && !preview && !previewError && <small role="status">Finding the road path…</small>}
+        {previewError && <p className="error" role="alert">{previewError}</p>}
+        {job && job.status !== "completed" && <ImportChecklist job={job} />}
+        {built && <div className="route-event-summary" role="status">
+          {built.route.osm_data_status === "unavailable" ? <strong>Traffic controls and speed limits unavailable</strong> : <>
+            <strong>{eventCount("traffic_light")} traffic lights, {eventCount("stop_sign")} stop signs</strong>
+            {eventCount("give_way") > 0 && <small>{eventCount("give_way")} give-way signs recorded for reference.</small>}
+            <small>{Math.round(100 * knownLimitDistance / built.route.length_m)}% of the route has a mapped speed limit.</small>
+          </>}
+          {built.warning && <small>{built.warning}</small>}
+        </div>}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions">
+          <Balloon label="Data sources" trigger="Sources" className="link-button">
+            <p>Address search: <a href="https://github.com/komoot/photon" target="_blank" rel="noreferrer">Photon</a> with OpenStreetMap data.
+              Road path and typical speeds: OpenStreetMap via OSRM. Elevation and weather: Open-Meteo (CC BY 4.0).
+              Average speeds use routing estimates. Speed limits and traffic controls come from OpenStreetMap.</p>
+          </Balloon>
+          <button type="button" onClick={leave}>Cancel</button>
+          {built
+            ? <button type="button" className="primary" onClick={() => imported(built.route)}>Use this route</button>
+            : <button type="button" className="primary" disabled={!preview || busy} onClick={() => void build()}>
+              {starting ? "Starting import…" : busy ? "Building route…" : "Build route"}</button>}
+        </div>
+      </div>
+    </section>
+    <div className="map-page-map">
+      <RouteMap label="Pick route points" track={built?.route.track ?? (start || end ? preview : track)} events={built?.route.events} start={start} end={end} stops={stopPoints}
+        center={center} onDrag={() => { pendingLocation.current?.abort(); setLocationStatus(""); }}
+        pick={spot => {
+          if (busy) return;
+          const endpoint = { ...spot, label: `${spot.lat.toFixed(5)}, ${spot.lng.toFixed(5)}` };
+          const empty = stops.findIndex(stop => !stop.point);
+          if (start && end && empty >= 0) { pickStop(empty, endpoint, false); return; }
+          if (start && end) setEnd(null);
+          pickEndpoint(start && !end ? "end" : "start", endpoint, false);
+        }} />
+      <button type="button" className="map-locate" disabled={busy} onClick={() => locate()}>Use my location</button>
+      {locationStatus && <small className="map-status" role="status">{locationStatus}</small>}
     </div>
-    {locationStatus && <small role="status">{locationStatus}</small>}
-    {open && <RouteMap label="Pick route endpoints" track={built?.route.track ?? (start || end ? preview : track)} events={built?.route.events} start={start} end={end}
-      center={center} onDrag={() => { pendingLocation.current?.abort(); setLocationStatus(""); }}
-      pick={spot => {
-        if (busy) return;
-        const endpoint = { ...spot, label: `${spot.lat.toFixed(5)}, ${spot.lng.toFixed(5)}` };
-        if (start && end) setEnd(null);
-        pickEndpoint(start && !end ? "end" : "start", endpoint, false);
-      }} />}
-    {start && end && !preview && !previewError && <small role="status">Finding the road path…</small>}
-    {previewError && <p className="error" role="alert">{previewError}</p>}
-    {job && job.status !== "completed" && <ImportChecklist job={job} />}
-    {built && <div className="route-event-summary" role="status">
-      {built.route.osm_data_status === "unavailable" ? <strong>Traffic controls and speed limits unavailable</strong> : <>
-        <strong>{eventCount("traffic_light")} traffic lights, {eventCount("stop_sign")} stop signs from OpenStreetMap</strong>
-        {eventCount("give_way") > 0 && <small>{eventCount("give_way")} give-way signs recorded for reference.</small>}
-        <small>{Math.round(100 * knownLimitDistance / built.route.length_m)}% of the route has a mapped speed limit.</small>
-      </>}
-      {built.warning && <small>{built.warning}</small>}
-    </div>}
-      <Field label="Departure for weather" help="Selects the weather forecast along the route. OSRM uses a static driving profile to choose the path, regardless of departure time.">
-        <input type="datetime-local" value={departure} disabled={!weather} onChange={e => setDeparture(e.target.value)} /></Field>
-    <Check label="Include weather forecast" help="Temperature, air pressure, wind, and rain along the route. Without it, the route uses standard air and no wind."
-      checked={weather} change={setWeather} />
-    <RoadConditionInput value={condition} forecast={weather} disabled={busy} change={value => {
-      setRoadCondition(value);
-      setBuilt(previous => previous && { ...previous, route: { ...previous.route, road_condition: value } });
-    }} />
-    <Numeric label="Minimum speed (% of the limit)" min={0} max={100} step={1} value={minShare} disabled={busy}
-      help="Slowest pace you expect in traffic, as a share of each road's speed limit. The route uses it as the minimum speed wherever the map gives a limit."
-      change={value => { if (value !== null) setMinShare(value); }} />
-    <small>Address search: <a href="https://github.com/komoot/photon" target="_blank" rel="noreferrer">Photon</a> with OpenStreetMap data.
-      Road path and typical speeds: OpenStreetMap via OSRM. Elevation and weather: Open-Meteo (CC BY 4.0).
-      Average speeds use routing estimates. Speed limits and traffic controls come from OpenStreetMap.</small>
-    {error && <p className="error" role="alert">{error}</p>}
-    <div className="actions">
-      <button type="button" onClick={() => dialog.current?.close()}>Cancel</button>
-      {built ? <>
-        <button type="button" disabled={busy} onClick={() => { setBuilt(undefined); setJob(undefined); }}>Change route</button>
-        <button type="button" className="primary" onClick={() => { imported(built.route); dialog.current?.close(); }}>Use this route</button>
-      </> : <button type="button" className="primary" disabled={!preview || busy} onClick={() => void build()}>
-        {starting ? "Starting import…" : busy ? "Building route…" : "Build route"}</button>}
-    </div>
-  </dialog>;
+  </main>;
 }

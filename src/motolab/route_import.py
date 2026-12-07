@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from math import atan2, ceil, cos, degrees, radians, sin
-from re import fullmatch
+from re import IGNORECASE, fullmatch
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -34,6 +34,9 @@ ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODER_URL = "https://photon.komoot.io/api/"
 USER_AGENT = "MotoLab route import"
+# Stops and route events this close are one place, and a stop this close to an
+# end of the route or to another stop leaves no road to drive between them.
+MIN_STOP_SPACING_M = 20.0
 EARTH_RADIUS_M = 6_371_000.0
 ELEVATION_BATCH = 100  # Open-Meteo accepts up to 100 points per elevation call.
 WEATHER_SPACING_M = 3000.0
@@ -84,9 +87,67 @@ class Place:
     longitude: float
 
 
+@dataclass(frozen=True)
+class Stop(Place):
+    """An intermediate stop: the trip halts here for ``wait_s`` and drives on."""
+
+    wait_s: float
+
+
+# Decimal degrees as Google Maps copies them: "-25.59629, -49.40125". Both
+# numbers need decimals, so "Rua 25, 49" stays an address.
+COORDINATE_PAIR = r"\(?\s*([+-]?\d{1,3}\.\d+)\s*[,;\s]\s*([+-]?\d{1,3}\.\d+)\s*\)?"
+# Degrees, minutes and seconds as a Google Maps place page shows them:
+# 25°34'39.3"S 49°23'43.4"W. The hemisphere letter is required.
+DEGREES = r"(\d{1,3})\s*°\s*(\d{1,2})\s*['′]\s*(\d{1,2}(?:\.\d+)?)\s*[\"″]\s*([NSEW])"
+DEGREES_PAIR = rf"{DEGREES}\s*[,;\s]\s*{DEGREES}"
+
+
+def degrees_to_decimal(degrees, minutes, seconds, hemisphere):
+    """Signed decimal degrees, or ``None`` when minutes or seconds reach 60."""
+    if int(minutes) >= 60 or float(seconds) >= 60:
+        return None
+    value = int(degrees) + int(minutes) / 60 + float(seconds) / 3600
+    return -value if hemisphere.upper() in "SW" else value
+
+
+def pasted_coordinates(query: str):
+    """The position in a pasted latitude, longitude pair, or ``None``."""
+    text = query.strip()
+    pair = fullmatch(COORDINATE_PAIR, text)
+    if pair is not None:
+        latitude, longitude = float(pair[1]), float(pair[2])
+    else:
+        dms = fullmatch(DEGREES_PAIR, text, IGNORECASE)
+        if dms is None:
+            return None
+        first, second = dms.groups()[:4], dms.groups()[4:]
+        # The hemisphere letters say which half is the latitude.
+        if first[3].upper() in "EW" and second[3].upper() in "NS":
+            first, second = second, first
+        if first[3].upper() not in "NS" or second[3].upper() not in "EW":
+            return None
+        latitude, longitude = degrees_to_decimal(*first), degrees_to_decimal(*second)
+        if latitude is None or longitude is None:
+            return None
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        return None
+    return {
+        "label": f"{latitude:.5f}, {longitude:.5f}",
+        "lat": latitude,
+        "lng": longitude,
+    }
+
+
 @lru_cache(maxsize=128)
 def search_places(query: str, near: Place | None):
-    """Return readable addresses from Photon in MotoLab coordinate order."""
+    """Return readable addresses from Photon in MotoLab coordinate order.
+
+    A pasted coordinate pair is its own answer and never reaches the geocoder.
+    """
+    pasted = pasted_coordinates(query)
+    if pasted is not None:
+        return [pasted]
     params = {"q": query, "limit": 5}
     if near is not None:
         params.update(lat=near.latitude, lon=near.longitude)
@@ -233,8 +294,54 @@ def speed_bands(distances, speeds):
     return bands
 
 
-def osrm_route(start, end, fetch):
-    coordinates = f"{start.longitude},{start.latitude};{end.longitude},{end.latitude}"
+def join_legs(legs):
+    """One annotation for the legs of a route through stops.
+
+    OSRM ends a leg at the stop and starts the next one there, repeating the
+    road segment that holds it. A repeated segment is merged into one, so the
+    node ids stay one chain with a distance between each pair.
+    """
+    annotations = [leg["annotation"] for leg in legs]
+    fields = ("distance", "duration", "speed")
+    with_nodes = all(item.get("nodes") for item in annotations)
+    joined = {field: list(annotations[0][field]) for field in fields}
+    if with_nodes:
+        joined["nodes"] = list(annotations[0]["nodes"])
+    for item in annotations[1:]:
+        shared = 0
+        if with_nodes:
+            shared = next(
+                (
+                    size
+                    for size in (2, 1)
+                    if joined["nodes"][-size:] == item["nodes"][:size]
+                ),
+                0,
+            )
+            if not shared:
+                # No common node: bridge the two chains with a zero-length segment.
+                for field in fields:
+                    joined[field].append(0.0)
+        first = 0
+        if shared == 2:
+            distance = joined["distance"][-1] + item["distance"][0]
+            duration = joined["duration"][-1] + item["duration"][0]
+            joined["distance"][-1] = distance
+            joined["duration"][-1] = duration
+            if duration > 0:
+                joined["speed"][-1] = round(distance / duration, 1)
+            first = 1
+        for field in fields:
+            joined[field].extend(item[field][first:])
+        if with_nodes:
+            joined["nodes"].extend(item["nodes"][shared:])
+    return joined
+
+
+def osrm_route(start, end, fetch, via=()):
+    coordinates = ";".join(
+        f"{place.longitude},{place.latitude}" for place in (start, *via, end)
+    )
     response = fetch(
         OSRM_URL + coordinates,
         {
@@ -486,8 +593,8 @@ def mapped_speed_limits(annotation, overpass):
 
 
 @lru_cache(maxsize=12)
-def requested_path(start, end):
-    return osrm_route(start, end, fetch_json)
+def requested_path(start, end, via=()):
+    return osrm_route(start, end, fetch_json, via)
 
 
 def route_track(path, total):
@@ -537,16 +644,55 @@ def estimate_curvature(track):
     return zip(sample[keep].tolist(), curvature[keep].tolist(), strict=True)
 
 
-def preview_route(start, end):
-    route = requested_path(start, end)["routes"][0]
+def stop_places(stops):
+    """The stops as plain places, which is all the router needs."""
+    return tuple(Place(stop.latitude, stop.longitude) for stop in stops)
+
+
+def preview_route(start, end, stops=()):
+    route = requested_path(start, end, stop_places(stops))["routes"][0]
     path = [(lat, lon) for lon, lat in route["geometry"]["coordinates"]]
-    return route_track(path, round(sum(route["legs"][0]["annotation"]["distance"]), 2))
+    return route_track(path, round(sum(join_legs(route["legs"])["distance"]), 2))
+
+
+def with_stops(events, boundaries, stops):
+    """Replace route events next to a stop with the stop itself."""
+    kept = [
+        event
+        for event in events
+        if all(abs(event["distance_m"] - at) > MIN_STOP_SPACING_M for at in boundaries)
+    ]
+    halts = [
+        {
+            "distance_m": round(float(at), 6),
+            "kind": "stop_sign",
+            "wait_s": stop.wait_s,
+            "source": f"stop {number}",
+        }
+        for number, (at, stop) in enumerate(zip(boundaries, stops), 1)
+    ]
+    return sorted(kept + halts, key=lambda event: event["distance_m"])
+
+
+def check_stop_spacing(boundaries, total):
+    """Refuse stops too close to each other or to an end of the route."""
+    marks = [0.0, *map(float, boundaries), total]
+    names = ["the start", *(f"stop {n}" for n in range(1, len(boundaries) + 1))]
+    names.append("the destination")
+    for number in range(1, len(marks) - 1):
+        for other in (number - 1, number + 1):
+            if abs(marks[number] - marks[other]) < MIN_STOP_SPACING_M:
+                raise ImportFailed(
+                    f"Stop {number} is less than {MIN_STOP_SPACING_M:g} m "
+                    f"from {names[other]}."
+                )
 
 
 def import_route(
     start,
     end,
     *,
+    stops=(),
     departure=None,
     name=None,
     road_condition=None,
@@ -563,7 +709,8 @@ def import_route(
     along the route; weather is skipped when it is None. ``min_speed_fraction``
     is saved on the route as the share of a mapped limit used as its minimum.
     ``progress`` receives each step's key, completed and total work and an
-    optional note.
+    optional note. The trip halts at each of ``stops`` for its ``wait_s`` and
+    drives on.
     """
     report = progress or _ignore_progress
     raw = {
@@ -571,18 +718,25 @@ def import_route(
         "fetched_at": datetime.now(timezone.utc).isoformat(),
     }
     report("route")
+    via = stop_places(stops)
     osrm = (
-        requested_path(start, end)
+        requested_path(start, end, via)
         if fetch is fetch_json
-        else osrm_route(start, end, fetch)
+        else osrm_route(start, end, fetch, via)
     )
     raw["osrm"] = osrm
     best = osrm["routes"][0]
     path = [(lat, lon) for lon, lat in best["geometry"]["coordinates"]]
-    annotation = best["legs"][0]["annotation"]
+    if len(best["legs"]) != len(stops) + 1:
+        raise ImportFailed("OSRM did not return one leg per stop.")
+    annotation = join_legs(best["legs"])
     segment_ends = np.r_[0.0, np.cumsum(annotation["distance"])]
     segment_speeds = np.asarray(annotation["speed"], dtype=float)
     segment_times = np.r_[0.0, np.cumsum(annotation["duration"])]
+    boundaries = np.cumsum(
+        [sum(leg["annotation"]["distance"]) for leg in best["legs"]]
+    )[:-1]
+    check_stop_spacing(boundaries, float(segment_ends[-1]))
     events = []
     speed_limits = [{"distance_m": 0.0}]
     osm_status = "unavailable"
@@ -636,6 +790,7 @@ def import_route(
             "OSRM did not provide enough node IDs to import route events or speed limits."
         )
 
+    events = with_stops(events, boundaries, stops)
     track = route_track(path, round(float(segment_ends[-1]), 2))
 
     distances, latitudes, longitudes = resample(path, spacing_m)
@@ -776,6 +931,7 @@ def import_route(
     raw["request"] = {
         "start": [start.latitude, start.longitude],
         "end": [end.latitude, end.longitude],
+        "stops": [[stop.latitude, stop.longitude, stop.wait_s] for stop in stops],
         "departure": departure.isoformat() if departure else None,
         "road_condition": route.road_condition,
         "min_speed_fraction": min_speed_fraction,

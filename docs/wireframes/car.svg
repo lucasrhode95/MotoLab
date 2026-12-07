@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="car" width="500" height="250" viewBox="0 0 500 250"
+     role="img" aria-labelledby="car-title">
+  <title id="car-title">See-through side view of a hatchback</title>
+  <style>
+    svg.car { color-scheme: light dark; }
+    .car-part {
+      --edge: light-dark(#424d52, #b0b9bd);
+      --body: light-dark(#dbe2e1, #3b454a);
+      --metal: light-dark(#f1f4f3, #262e33);
+      --rubber: light-dark(#626c70, #434d52);
+      fill: none;
+      stroke: var(--edge);
+      stroke-width: 2.3;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    /* The fragment names the area and, optionally, the driven axle: #engine, #rear-drivetrain, #all-chassis. */
+    [id$="engine"]:target ~ .engine,
+    [id$="drivetrain"]:target ~ .drivetrain,
+    [id$="chassis"]:target ~ .chassis,
+    [data-highlight="engine"] > .engine,
+    [data-highlight="drivetrain"] > .drivetrain,
+    [data-highlight="chassis"] > .chassis {
+      --edge: light-dark(#086b5d, #81dfc2);
+      --body: light-dark(#a9dfcf, #24574d);
+      --metal: light-dark(#e4f5ed, #293e3c);
+      --rubber: light-dark(#668c84, #375a52);
+    }
+    /* Front drive by default. Rear drive swaps the front shafts for a propeller shaft; all-wheel drive shows both. */
+    .rear-drive { display: none; }
+    [id^="rear-"]:target ~ .drivetrain .rear-drive,
+    [id^="all-"]:target ~ .drivetrain .rear-drive { display: inline; }
+    [id^="rear-"]:target ~ .drivetrain .front-drive { display: none; }
+    .car-part .body { fill: var(--body); }
+    .car-part .metal { fill: var(--metal); }
+    .car-part .rubber { fill: var(--rubber); }
+    .car-part .detail { stroke-width: 1.6; }
+    /* The shell is see-through so the parts inside stay visible. */
+    .car-part .shell { fill: var(--body); fill-opacity: .28; }
+    .car-part .glass { fill: var(--metal); fill-opacity: .45; stroke-width: 1.6; }
+    .car-part .caliper { stroke-width: 5; }
+    .interior { fill: none; stroke: light-dark(#9aa4a8, #5d686d); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+
+  <!-- Fragment identifiers expose standalone highlighted views, with the driven axle as an optional prefix. -->
+  <g id="engine"/>
+  <g id="drivetrain"/>
+  <g id="chassis"/>
+  <g id="front-engine"/>
+  <g id="front-drivetrain"/>
+  <g id="front-chassis"/>
+  <g id="rear-engine"/>
+  <g id="rear-drivetrain"/>
+  <g id="rear-chassis"/>
+  <g id="all-engine"/>
+  <g id="all-drivetrain"/>
+  <g id="all-chassis"/>
+
+  <g class="car-part chassis">
+    <!-- Body shell with wheel arches, windows, doors and lights. -->
+    <path class="shell" d="M44 186L38 158Q36 130 52 118L86 82Q98 70 124 68L268 66Q290 66 306 78L346 104L420 112Q456 118 466 136L468 168Q468 184 452 186L424 186A42.8 42.8 0 1 0 340 186L162 186A42.8 42.8 0 1 0 78 186Z"/>
+    <path class="glass" d="M96 106L118 78Q124 74 134 74L264 73Q282 73 294 84L322 104L96 106Z"/>
+    <path class="detail" d="M204 74L204 106M204 106L206 172M318 106Q314 140 320 170M110 108Q104 140 112 170"/>
+    <path class="detail" d="M320 104l10-6 6 4-4 6z"/>
+    <path class="metal detail" d="M440 124l18 4 4 10-18-2z"/>
+    <path class="metal detail" d="M40 132l10-4 2 14-11 2z"/>
+  </g>
+
+  <g class="interior">
+    <!-- Seats, dashboard and steering wheel, never highlighted. -->
+    <path d="M262 150L254 104Q254 98 260 98L266 100L272 146M262 150L300 150L300 142L270 142"/>
+    <path d="M160 150L154 106Q154 100 160 100L166 102L172 146M162 150L200 150L200 142L170 142"/>
+    <path d="M304 110Q322 108 338 114L340 124L314 126"/>
+    <ellipse cx="302" cy="118" rx="3" ry="11" transform="rotate(-20 302 118)"/>
+    <path d="M304 122L328 128M150 166L336 166"/>
+  </g>
+
+  <g class="car-part chassis">
+    <!-- Wheels, brakes, suspension and fuel tank. -->
+    <circle class="rubber" cx="120" cy="178" r="34"/>
+    <circle class="metal" cx="120" cy="178" r="24"/>
+    <circle class="detail" cx="120" cy="178" r="15"/>
+    <path class="detail" d="M120 171L120 159M126.7 175.8L138.1 172.1M124.1 183.7L131.2 193.4M115.9 183.7L108.8 193.4M113.3 175.8L101.9 172.1"/>
+    <path class="caliper" d="M108 168a16 16 0 0 1 9-6"/>
+    <circle class="body" cx="120" cy="178" r="5"/>
+    <circle class="rubber" cx="382" cy="178" r="34"/>
+    <circle class="metal" cx="382" cy="178" r="24"/>
+    <circle class="detail" cx="382" cy="178" r="15"/>
+    <path class="detail" d="M382 171L382 159M388.7 175.8L400.1 172.1M386.1 183.7L393.2 193.4M377.9 183.7L370.8 193.4M375.3 175.8L363.9 172.1"/>
+    <path class="caliper" d="M370 168a16 16 0 0 1 9-6"/>
+    <circle class="body" cx="382" cy="178" r="5"/>
+    <path d="M384 172L374 122M366 122L382 122M384 182L352 184"/>
+    <path class="detail" d="M377 156L384 152L370 148L384 144L370 140L384 136L377 132"/>
+    <path d="M116 172L106 128M98 128L114 128M120 180L170 174"/>
+    <path class="detail" d="M110 158L117 154L103 150L117 146L103 142L117 138L110 134"/>
+    <rect class="body" x="150" y="168" width="50" height="14" rx="3"/>
+  </g>
+
+  <g class="car-part drivetrain">
+    <!-- Transaxle beside the engine, with the shafts to the driven wheels. -->
+    <path class="body" d="M362 128L344 132Q336 134 336 144L338 158Q340 164 348 164L362 160Z"/>
+    <circle class="detail" cx="349" cy="146" r="6"/>
+    <g class="front-drive">
+      <path d="M354 162L382 178"/>
+      <circle class="metal" cx="360" cy="165.5" r="3.5"/>
+      <circle class="metal" cx="376" cy="174.5" r="3.5"/>
+    </g>
+    <g class="rear-drive">
+      <path d="M340 162L137 174"/>
+      <circle class="metal" cx="336" cy="162" r="3.5"/>
+      <circle class="metal" cx="142" cy="173.7" r="3.5"/>
+      <circle class="body" cx="128" cy="175" r="9"/>
+    </g>
+  </g>
+
+  <g class="car-part engine">
+    <!-- Transverse engine, radiator, intake and exhaust. -->
+    <rect class="body" x="362" y="122" width="64" height="34" rx="3"/>
+    <rect class="metal" x="366" y="116" width="56" height="6" rx="2"/>
+    <path class="detail" d="M378 125V152M392 125V152M406 125V152"/>
+    <path class="metal" d="M368 156L372 164H414L420 156Z"/>
+    <path class="detail" d="M362 128Q346 128 346 140"/>
+    <rect class="metal" x="434" y="120" width="8" height="40" rx="1"/>
+    <path class="detail" d="M368 154Q352 160 344 192H226M168 192H56Q48 192 46 186"/>
+    <rect class="metal" x="168" y="186" width="58" height="12" rx="5"/>
+  </g>
+</svg>

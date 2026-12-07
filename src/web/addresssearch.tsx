@@ -40,7 +40,7 @@ export function AddressSearch({ label, selected, near, pick, disabled }: {
       } : null }, lookup.signal);
       if (lookup.signal.aborted) return;
       setMatches(reply.matches);
-      if (!reply.matches.length) setMessage("No matches. Try adding a city or postcode.");
+      if (!reply.matches.length) setMessage("No matches. Try adding a city or postcode, or paste coordinates like -25.59629, -49.40125.");
     } catch (problem) {
       if (!lookup.signal.aborted) setMessage((problem as Error).message);
     } finally {
@@ -50,7 +50,7 @@ export function AddressSearch({ label, selected, near, pick, disabled }: {
 
   return <form className="address-search" onSubmit={event => { event.preventDefault(); void search(); }}>
     <label>{label}
-      <input type="search" placeholder="Address or place" value={query} maxLength={200} disabled={disabled}
+      <input type="search" placeholder="Address, place or coordinates" value={query} maxLength={200} disabled={disabled}
         onChange={event => { reset(); setQuery(event.target.value); }} />
     </label>
     <button type="submit" aria-label={`Search ${label.toLowerCase()}`}
