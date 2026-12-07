@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from math import atan2, ceil, cos, degrees, radians, sin
-from re import fullmatch
+from re import IGNORECASE, fullmatch
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -87,14 +87,39 @@ class Place:
 # Decimal degrees as Google Maps copies them: "-25.59629, -49.40125". Both
 # numbers need decimals, so "Rua 25, 49" stays an address.
 COORDINATE_PAIR = r"\(?\s*([+-]?\d{1,3}\.\d+)\s*[,;\s]\s*([+-]?\d{1,3}\.\d+)\s*\)?"
+# Degrees, minutes and seconds as a Google Maps place page shows them:
+# 25°34'39.3"S 49°23'43.4"W. The hemisphere letter is required.
+DEGREES = r"(\d{1,3})\s*°\s*(\d{1,2})\s*['′]\s*(\d{1,2}(?:\.\d+)?)\s*[\"″]\s*([NSEW])"
+DEGREES_PAIR = rf"{DEGREES}\s*[,;\s]\s*{DEGREES}"
+
+
+def degrees_to_decimal(degrees, minutes, seconds, hemisphere):
+    """Signed decimal degrees, or ``None`` when minutes or seconds reach 60."""
+    if int(minutes) >= 60 or float(seconds) >= 60:
+        return None
+    value = int(degrees) + int(minutes) / 60 + float(seconds) / 3600
+    return -value if hemisphere.upper() in "SW" else value
 
 
 def pasted_coordinates(query: str):
     """The position in a pasted latitude, longitude pair, or ``None``."""
-    pair = fullmatch(COORDINATE_PAIR, query.strip())
-    if pair is None:
-        return None
-    latitude, longitude = float(pair[1]), float(pair[2])
+    text = query.strip()
+    pair = fullmatch(COORDINATE_PAIR, text)
+    if pair is not None:
+        latitude, longitude = float(pair[1]), float(pair[2])
+    else:
+        dms = fullmatch(DEGREES_PAIR, text, IGNORECASE)
+        if dms is None:
+            return None
+        first, second = dms.groups()[:4], dms.groups()[4:]
+        # The hemisphere letters say which half is the latitude.
+        if first[3].upper() in "EW" and second[3].upper() in "NS":
+            first, second = second, first
+        if first[3].upper() not in "NS" or second[3].upper() not in "EW":
+            return None
+        latitude, longitude = degrees_to_decimal(*first), degrees_to_decimal(*second)
+        if latitude is None or longitude is None:
+            return None
     if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
         return None
     return {
