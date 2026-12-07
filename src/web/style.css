@@ -252,10 +252,11 @@ button.marker:hover, button.marker.selected { background: var(--marker); }
 .check { display: flex; gap: .43rem; align-items: center; }
 .vehicle-layout { display: grid; grid-template-columns: minmax(18rem, 42%) minmax(0, 1fr); gap: 1rem; }
 .diagram { display: flex; flex-direction: column; gap: .75rem; }
-.vehicle-sources { margin-top: 1rem; }
-.vehicle-sources summary { cursor: pointer; }
-.vehicle-sources summary h3 { display: inline; margin: 0 0 0 .2rem; font-size: 1rem; }
-.vehicle-sources[open] summary { margin-bottom: .6rem; }
+/* The drawing keeps its own height and stays in view while the longer form scrolls. */
+.vehicle-layout > .diagram { align-self: start; position: sticky; top: .8rem; }
+.sources-link { grid-column: 1 / -1; margin-top: -.45rem; text-align: right; }
+dialog.sources-dialog { width: min(44rem, 94vw); max-height: 85dvh; overflow: auto; }
+.sources-dialog .heading { margin-bottom: .6rem; }
 .bike { min-height: 16rem; flex: 1 1 auto; display: grid; place-items: center; }
 .bike img { width: 100%; max-height: min(55dvh, 32rem); }
 .part-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
@@ -319,6 +320,7 @@ button.marker:hover, button.marker.selected { background: var(--marker); }
   .site-header .tabs { order: 3; flex-basis: 100%; overflow-x: auto; padding-bottom: 2px; }
   .tabs button { white-space: nowrap; font-size: .83rem; }
   .split, .vehicle-layout { grid-template-columns: minmax(0, 1fr); }
+  .vehicle-layout > .diagram { position: static; }
   .graph-stack { grid-auto-rows: minmax(6.8rem, 1fr); }
   .shell:has(> .map-page) { height: auto; }
   .map-page { grid-template-columns: minmax(0, 1fr); }

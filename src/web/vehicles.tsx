@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import car from "../../docs/wireframes/car.svg?no-inline";
 import motorcycle from "../../docs/wireframes/motorcycle.svg?no-inline";
 import { Check, Field, Numeric } from "./inputs";
@@ -114,6 +114,10 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
     finally { setBusy(false); }
   }
 
+  const sourcesDialog = useRef<HTMLDialogElement>(null);
+  const sourcesLink = vehicle && (vehicle.sources || !readOnly) && <button type="button" className="link-button"
+    onClick={() => sourcesDialog.current?.showModal()}>Sources</button>;
+
   return <div className="workspace vehicle-workspace">
     <div className="page-heading"><h2>Vehicle profiles</h2>
       {!snapshot && <div className="actions"><button onClick={() => begin(false)}>New profile</button>
@@ -130,7 +134,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
             <option key={record.id} value={record.id}>{"vehicle" in record ? record.vehicle.name : "Profile with invalid YAML"}</option>)}
           {creating && <option value="new" disabled>Unsaved profile</option>}
         </select></Field>
-        {readOnly && vehicle?.description && <small className="free-text">{vehicle.description}</small>}
+        {readOnly && vehicle && (vehicle.description || sourcesLink) && <small className="free-text">{vehicle.description}{vehicle.description && " "}{sourcesLink}</small>}
         <div className="bike">{vehicle?.kind === "car"
           ? <img src={`${car}#${vehicle.chassis.drive_axle}-${area}`} alt={`See-through car highlighting its ${area}`} />
           : <img src={`${motorcycle}#${area}`} alt={`Motorcycle schematic highlighting its ${area}`} />}</div>
@@ -146,6 +150,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
           <Field label="Description"><textarea rows={2} maxLength={2000} value={vehicle.description} onChange={e => {
             setForm({ ...vehicle, description: e.target.value }); edit(true);
           }} /></Field>
+          <div className="sources-link">{sourcesLink}</div>
         </div>}
         {area === "engine" && <>
           <div className="peak-row">
@@ -269,14 +274,16 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
       {error && <p className="error" role="alert">{error}</p>}
       </section>
     </div>
-    {vehicle && (vehicle.sources || !readOnly) && <details className="panel vehicle-sources">
-      <summary><h3>Sources</h3></summary>
+    {vehicle && (vehicle.sources || !readOnly) && <dialog ref={sourcesDialog} className="sources-dialog"
+      onClick={event => { if (event.target === event.currentTarget) sourcesDialog.current?.close(); }}>
+      <div className="heading"><h2>Sources</h2>
+        <button type="button" className="icon-button" aria-label="Close" onClick={() => sourcesDialog.current?.close()}>×</button></div>
       {readOnly
         ? <p className="free-text">{vehicle.sources.split(/(https?:\/\/[^\s<>"']+)/g).map((part, index) => index % 2
           ? <a key={index} href={part} target="_blank" rel="noreferrer">{part}</a> : part)}</p>
-        : <Field label="Where these values come from"><textarea rows={6} maxLength={20000} value={vehicle.sources} onChange={e => {
+        : <Field label="Where these values come from"><textarea rows={12} maxLength={20000} value={vehicle.sources} onChange={e => {
           setForm({ ...vehicle, sources: e.target.value }); edit(true);
         }} /></Field>}
-    </details>}
+    </dialog>}
   </div>;
 }
