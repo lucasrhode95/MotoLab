@@ -657,6 +657,8 @@ class Settings(Input):
     payload_kg: Annotated[float, Field(ge=0, le=600)] = 80
     initial_fuel_l: Annotated[float, Field(gt=0, le=80)] | None = 10
     use_speed_targets: bool = True
+    # Off: the run ignores the route's traffic lights, stop signs and give-way signs.
+    use_events: bool = True
     fuel_weight: Fraction = 0.5
     below_weight: Annotated[float, Field(ge=0, le=10000)] = 22
     above_weight: Annotated[float, Field(ge=0, le=10000)] = 55

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Balloon, Numeric } from "./inputs";
+import { Balloon, Info, Numeric } from "./inputs";
 import { customized, simulationGroups } from "./advanced";
 import { RouteMap } from "./routemap";
 import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
@@ -178,6 +178,9 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
     if (bankSize < 2) return;
     return openSample(((activeDraw?.index ?? 0) + 1 + Math.floor(Math.random() * (bankSize - 1))) % bankSize);
   };
+  const signalHelp = cycleRun
+    ? "Which trip to show. Sampled trip: one replay with random light timings; Draw again picks another. All green on arrival: a replay that met every light on green. Worst sampled: the costliest of the saved replays."
+    : "Which signal outcome to show. Most likely: each light is red if its chance of red is 50% or more, green otherwise. All open: every light green. All closed: every light red.";
   const signalLabel = (key: typeof scenario) => cycleRun
     ? key === "all_open" ? "All green on arrival" : key === "all_closed" ? "Worst sampled" : "Sampled trip"
     : key === "all_open" ? "All open" : key === "all_closed" ? "All closed" : "Most likely";
@@ -186,6 +189,7 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
     <label>Traffic signal scenario<select value={scenario} onChange={event => setScenario(event.target.value as typeof scenario)}>
       {(["most_likely", "all_open", "all_closed"] as const).map(key => <option key={key} value={key}>{signalLabel(key)}</option>)}
     </select></label>
+    <Info label="Traffic signal scenario" help={signalHelp} />
     <p>{scenarioResult.reason ?? "The selected outcome does not meet the current hard limits."}</p>
   </div></div>;
   if (!scenarioResult.summary || !scenarioResult.telemetry) return <div className="workspace empty-state"><div className="panel" role="status"><h2>Loading saved result</h2></div></div>;
@@ -375,12 +379,13 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
         {result.scenarios && <label>Signal outcome<select value={scenario} onChange={event => { setScenario(event.target.value as typeof scenario); setCursor(null); }}>
           {(["most_likely", "all_open", "all_closed"] as const).map(key => <option key={key} value={key}>{signalLabel(key)}</option>)}
         </select></label>}
+        {result.scenarios && <Info label="Signal outcome" help={signalHelp} />}
         {cycleRun && "signal_seed" in scenarioResult && <small>Seed {scenarioResult.signal_seed}</small>}
         {cycleRun && scenario === "most_likely" && <Balloon label="Sampling settings" trigger="Sampling settings">
           <form className="controls" onSubmit={event => { event.preventDefault(); void openSample(selectedIndex); }}>
-            <Numeric label="Seed" value={selectedSeed} min={0} max={4294967295} step={1} disabled={drawing}
+            <Numeric label="Seed" help="Picks which saved trip to show. The same seed always gives the same light timings." value={selectedSeed} min={0} max={4294967295} step={1} disabled={drawing}
               change={value => { if (value !== null) setSampleSeed(value); }} />
-            <Numeric label="Sampled trips" value={draws} min={1} max={bankSize} step={1} disabled={drawing}
+            <Numeric label="Sampled trips" help="How many saved trips the spread and Draw again use, starting at the seed. Fewer trips give a rougher spread." value={draws} min={1} max={bankSize} step={1} disabled={drawing}
               change={value => { if (value !== null) setSampleCount(value); }} />
             <small>This run saved {bankSize} consecutive seeds starting at {firstSeed}.</small>
             {selectedIndex >= bankSize && <small className="warning">That seed is outside this run's saved bank.</small>}

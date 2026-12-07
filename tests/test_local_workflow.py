@@ -170,3 +170,25 @@ def test_deleting_a_project_archives_its_data(tmp_path):
         assert api.get(path).status_code == 404
         assert api.get("/api/projects").json() == []
         assert (tmp_path / "deleted-projects" / project["id"] / "draft.json").is_file()
+
+
+def test_switched_off_events_are_left_out_of_the_run(tmp_path):
+    from motolab.domain import RouteEvent
+    from motolab.storage import BUILTIN, make_request, simulated_route
+
+    draft = default_draft()
+    light = RouteEvent(distance_m=500, kind="traffic_light", closed_s=50, open_s=40)
+    draft = draft.model_copy(
+        update={"route": draft.route.model_copy(update={"events": [light]})}
+    )
+    assert simulated_route(draft).events == [light]
+    off = draft.model_copy(
+        update={"settings": draft.settings.model_copy(update={"use_events": False})}
+    )
+    assert simulated_route(off).events == []
+    request = make_request(off, Store(tmp_path).vehicle(BUILTIN), "p", "r")
+    assert request["effective_route"]["events"] == []
+    # The draft keeps its events for when the switch is turned back on.
+    assert [event["distance_m"] for event in request["draft"]["route"]["events"]] == [
+        500
+    ]

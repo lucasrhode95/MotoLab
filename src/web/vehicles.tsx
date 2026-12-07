@@ -147,7 +147,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
           <span className="muted">{snapshot ? "Saved snapshot" : profile?.builtin && !creating ? "Built-in profile" : "Custom profile"}</span></div>
         {!readOnly && <div className="form-grid">
           <Field label="Profile name" help="The motorcycle name shown in the profile list and saved with the run."><input value={vehicle.name} maxLength={80} onChange={e => { setForm({ ...vehicle, name: e.target.value }); edit(true); }} /></Field>
-          <Field label="Description"><textarea rows={2} maxLength={2000} value={vehicle.description} onChange={e => {
+          <Field label="Description" help="Free notes about this motorcycle, such as model year or modifications. The simulation does not use it."><textarea rows={2} maxLength={2000} value={vehicle.description} onChange={e => {
             setForm({ ...vehicle, description: e.target.value }); edit(true);
           }} /></Field>
           <div className="sources-link">{sourcesLink}</div>
@@ -206,7 +206,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
           <Check label="Automatic engine stop at long waits" help="Turns the engine off during a qualifying stop, then adds an estimated restart fuel cost. The Haojue Chopper Road 150 has no factory start-stop system, so this is off by default." checked={vehicle.start_stop.enabled} disabled={readOnly}
             change={enabled => { setForm({ ...vehicle, start_stop: { ...vehicle.start_stop, enabled } }); edit(true); }} />
           {vehicle.start_stop.enabled && <div className="form-grid">
-            <Numeric label="Minimum stop before shutdown (s)" value={vehicle.start_stop.minimum_stop_s} min={0} max={60} disabled={readOnly}
+            <Numeric label="Minimum stop before shutdown (s)" help="The engine turns off only at stops at least this long. Shorter stops keep it idling." value={vehicle.start_stop.minimum_stop_s} min={0} max={60} disabled={readOnly}
               change={value => { if (value !== null) setForm({ ...vehicle, start_stop: { ...vehicle.start_stop, minimum_stop_s: value } }); edit(true); }} />
             <Numeric label="Restart fuel (idle seconds)" help="Estimated restart fuel expressed as the equivalent seconds of warm-idle fuel flow." value={vehicle.start_stop.restart_fuel_idle_s} min={0} max={60} disabled={readOnly}
               change={value => { if (value !== null) setForm({ ...vehicle, start_stop: { ...vehicle.start_stop, restart_fuel_idle_s: value } }); edit(true); }} />
@@ -281,7 +281,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
       {readOnly
         ? <p className="free-text">{vehicle.sources.split(/(https?:\/\/[^\s<>"']+)/g).map((part, index) => index % 2
           ? <a key={index} href={part} target="_blank" rel="noreferrer">{part}</a> : part)}</p>
-        : <Field label="Where these values come from"><textarea rows={12} maxLength={20000} value={vehicle.sources} onChange={e => {
+        : <Field label="Where these values come from" help="Sources for this profile's numbers: spec sheets, manuals, measurements. Links become clickable. The simulation does not use it."><textarea rows={12} maxLength={20000} value={vehicle.sources} onChange={e => {
           setForm({ ...vehicle, sources: e.target.value }); edit(true);
         }} /></Field>}
     </dialog>}

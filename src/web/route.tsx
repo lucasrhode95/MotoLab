@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties, FormEvent, PointerEvent } from "react";
-import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
+import type { CSSProperties, FormEvent, MutableRefObject, PointerEvent } from "react";
+import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, zeroBasedTicks, ZoomBar, ZoomControls } from "./chart";
 import type { Series } from "./chart";
-import { Balloon, Check, Field as InputField, Notice, Numeric } from "./inputs";
+import { Balloon, Check, Field as InputField, Info, Notice, Numeric } from "./inputs";
 import { RouteMap } from "./routemap";
 import { api, bounds, downloadRoute, isSpeedField, number, offField, speedFields, speedTargetAt, speedTargetValues } from "./model";
 import type { Draft, Field, Point, RoadCondition, Route, RouteEvent, Settings, SpeedField, TargetOff } from "./model";
@@ -26,7 +26,6 @@ const speedFieldGroup = (index: number): Group => ({ ...groups[0], fields: [spee
 const speedFieldGroups: Record<SpeedField, Group> = {
   min_speed_mps: speedFieldGroup(0), reference_speed_mps: speedFieldGroup(1), max_speed_mps: speedFieldGroup(2),
 };
-const emptySpeedRange: [number, number] = [0, 100];
 const fieldBounds: Record<Field, [number, number]> = {
   min_speed_mps: [0, 300], reference_speed_mps: [0.00001, 300], max_speed_mps: [0.00001, 500],
   elevation_m: [-500, 5000], temperature_k: [233.15, 333.15], headwind_mps: [-60, 60],
@@ -40,6 +39,11 @@ const measurementHelp: Record<Field, string> = {
   temperature_k: "Outside air temperature. It affects air density, aerodynamic drag, and the engine's available torque.",
   headwind_mps: "Wind along the route. Positive values blow against the motorcycle. Negative values are a tailwind.",
   curvature_per_m: "Radius in metres. Smaller radii mean tighter turns. Enter 0 for a straight road. Curvature blends between adjacent points.",
+};
+const chartHelp: Partial<Record<Field, string>> = {
+  elevation_m: "Height along the route, from the terrain model at import. Climbs and descents set the road slope. Click the chart or use Add point to change it.",
+  temperature_k: "Air temperature along the route, from the weather forecast at import. Without a forecast it is 20 °C. Click the chart or use Add point to change it.",
+  headwind_mps: "Wind against the rider, from the weather forecast at import. Negative values are a tailwind. Click the chart or use Add point to change it.",
 };
 const speedHelp = "Minimum, average and maximum are separate lines. Each value holds until that line's next point; the first value also covers the start. A gap means no target there, so no penalty. Turn the switch off to keep the values and ignore them during simulation.";
 const offOptions: [TargetOff | null, string, string][] = [
@@ -319,6 +323,7 @@ function RoadConditionChart({ route, readonly, cursor, move, clear, zoom, change
     <label>Override:<select value={override ?? "off"} disabled={readonly} onChange={event => setOverride(event.target.value)}>
       <option value="off">Off</option><option value="dry">Dry</option><option value="wet">Wet</option>
     </select></label>
+    <Info label="Override" help="One road condition for the whole route, in place of the points on the chart. Off uses the points. Wet can add a rain age." />
     <RainAgeInput label="Rain age (h)" value={route.rain_age_override_hours ?? null} disabled={readonly || override !== "wet"}
       change={value => change({ ...route, rain_age_override_hours: value })} />
   </div>;
@@ -355,8 +360,9 @@ function RoadConditionChart({ route, readonly, cursor, move, clear, zoom, change
       <div className="heading"><h3>{form.original === null ? "Add road condition" : "Edit road condition"}</h3>
         <button type="button" className="icon-button" aria-label="Close road condition editor" onClick={() => { setForm(null); setIssue(""); }}>×</button></div>
       <Numeric label="Distance (m)" value={form.distance} min={0} max={route.length_m} disabled={form.original === 0}
+        help="Where this road condition starts, in metres from the start of the route. It holds until the next point. The first point is always at 0."
         change={distance => { if (distance !== null) setForm({ ...form, distance }); }} />
-      <InputField label="Road condition"><select value={form.condition} onChange={event => {
+      <InputField label="Road condition" help="Dry or wet from this point on. A wet road lowers grip, which limits braking and cornering. Set the wet grip in Simulation → Road & weather."><select value={form.condition} onChange={event => {
         const condition = event.target.value as RoadCondition;
         setForm({ ...form, condition, age: condition === "wet" ? form.age : null });
       }}><option value="dry">Dry</option><option value="wet">Wet</option></select></InputField>
@@ -374,7 +380,7 @@ function RainAgeInput({ label, value, disabled, change }: {
   label: string; value: number | null; disabled: boolean; change: (value: number | null) => void;
 }) {
   return <Numeric label={label} value={value} min={0} max={168} dismiss disabled={disabled} change={change}
-    help="Hours since the rain stopped. Blank or 0 means the road is fully wet. It dries linearly over the drying time in Simulation → Road & weather." />;
+    help="Hours since the rain stopped. Blank or 0 means the road is fully wet. Grip comes back in a straight line over the drying time in Simulation → Road & weather." />;
 }
 
 function eventLabel(event: RouteEvent) {
@@ -392,29 +398,43 @@ function stopAtEndpoint(event: RouteEvent, length: number) {
     (event.kind === "stop_sign" || event.kind === "traffic_light" && event.mode !== "open");
 }
 
-function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, change }: {
+const eventCharts = [
+  {
+    title: "Traffic lights", add: "traffic_light",
+    help: "Traffic lights along the route, mostly from OpenStreetMap at import. Yellow lights change colour, green ones are always open and red ones always stop the rider. The switch turns all events off for the simulation and keeps them in the route.",
+  },
+  {
+    title: "Signs", add: "stop_sign",
+    help: "Stop and give-way signs along the route, mostly from OpenStreetMap at import. The rider always stops at a stop sign. Give-way signs are kept for reference; the plan does not slow down for them yet.",
+  },
+] as const;
+
+function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, zoom, change, toggle, adder }: {
   route: Route; settings: Settings; readonly: boolean; cursor: number | null; move: (distance: number) => void; clear: () => void;
-  zoom: ReturnType<typeof useZoom>; change: (route: Route) => void;
+  zoom: ReturnType<typeof useZoom>; change: (route: Route) => void; toggle: () => void;
+  adder: MutableRefObject<((anchor: Anchor) => void) | null>;
 }) {
+  const enabled = settings.use_events;
+  // Switched-off events keep their values but cannot be edited.
+  const readonly = locked || !enabled;
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [form, setForm] = useState<RouteEvent | null>(null);
   const [issue, setIssue] = useState("");
-  const [anchorY, setAnchorY] = useState(8);
+  const [anchor, setAnchor] = useState<Anchor>({ x: 8, y: 8 });
   const [drag, setDrag] = useState<{ index: number; distance: number } | null>(null);
   const dragMoved = useRef(false);
   const defaultLight = (distance: number): RouteEvent => ({
     distance_m: distance, kind: "traffic_light", mode: "probabilistic",
-    closed_s: settings.traffic_light_closed_s, open_s: settings.traffic_light_open_s,
-    probability_closed: settings.traffic_light_probability_closed,
-    wait_s: settings.traffic_light_wait_s, source: "",
+    closed_s: settings.traffic_light_closed_s, open_s: settings.traffic_light_open_s, source: "",
   });
-  const addEvent = (anchor: number) => {
-    const distance = rounded(bounds(cursor ?? (zoom.view[0] + zoom.view[1]) / 2, 0, route.length_m));
+  const openNew = (kind: "traffic_light" | "stop_sign", distance: number, place: Anchor) => {
+    const at = rounded(bounds(distance, 0, route.length_m));
     setEditingIndex(null);
-    setForm({ distance_m: distance, kind: "stop_sign", wait_s: settings.stop_sign_wait_s, source: "" });
+    setForm(kind === "traffic_light" ? defaultLight(at) : { distance_m: at, kind, wait_s: settings.stop_sign_wait_s, source: "" });
     setIssue("");
-    setAnchorY(anchor);
+    setAnchor(place);
   };
+  adder.current = readonly ? null : (place: Anchor) => openNew("stop_sign", cursor ?? (zoom.view[0] + zoom.view[1]) / 2, place);
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!form) return;
@@ -438,77 +458,102 @@ function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, cha
     change({ ...route, events: route.events.filter((_, index) => index !== editingIndex) });
     setForm(null); setEditingIndex(null); setIssue("");
   };
+  /** Move an event; the event being edited follows to its new place in the sorted list. */
   const moveEvent = (index: number, distance: number) => {
-    const events = route.events.map((event, i) => i === index ? { ...event, distance_m: rounded(distance) } : event)
+    const moved = { ...route.events[index], distance_m: rounded(distance) };
+    const events = route.events.map((event, i) => i === index ? moved : event)
       .sort((left, right) => left.distance_m - right.distance_m);
     if (events.some((event, i) => stopAtEndpoint(event, route.length_m) ||
         i > 0 && event.distance_m - events[i - 1].distance_m < 5)) return;
     change({ ...route, events });
+    if (editingIndex === index) {
+      setEditingIndex(events.indexOf(moved));
+      setForm(previous => previous && { ...previous, distance_m: moved.distance_m });
+    }
   };
-  return <div className="route-events-editor">
-    <Chart title="Events" unit="" series={[]} range={[0, 1]} ticks={[0, 0.5, 1]} length={route.length_m}
+  const distanceAt = (clientX: number, plot: DOMRect) =>
+    zoom.view[0] + bounds((clientX - plot.left) / plot.width, 0, 1) * (zoom.view[1] - zoom.view[0]);
+  return <div className="route-events-editor" onKeyDown={event => {
+    if (readonly || editingIndex === null || !["ArrowLeft", "ArrowRight"].includes(event.key) ||
+        (event.target as HTMLElement).matches("input,select,textarea")) return;
+    event.preventDefault();
+    const step = (event.key === "ArrowRight" ? 1 : -1) * settings.step_min_m;
+    moveEvent(editingIndex, bounds(route.events[editingIndex].distance_m + step, 0, route.length_m));
+  }}>
+    {eventCharts.map((chart, chartIndex) => <Chart key={chart.title} title={chart.title} unit="" series={[]} range={[0, 1]} ticks={[]}
+      length={route.length_m} help={chart.help} disabled={!enabled}
       cursor={cursor} move={move} clear={() => { if (!drag) clear(); }} zoom={zoom}
-      headingAction={!readonly ? <button type="button" onClick={event => addEvent(event.currentTarget.getBoundingClientRect().bottom)}>Add event</button> : undefined}>
+      pointerDown={readonly ? undefined : event => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        openNew(chart.add, distanceAt(event.clientX, event.currentTarget.getBoundingClientRect()), { x: event.clientX, y: event.clientY });
+      }}
+      headingAction={chartIndex === 0 ? <button type="button" role="switch" aria-label="Use events" aria-checked={enabled} disabled={locked}
+        className="speed-switch" onClick={() => { setForm(null); setEditingIndex(null); setIssue(""); toggle(); }} /> : undefined}>
       {route.events.map((item, index) => {
+        if ((item.kind === "traffic_light") !== (chart.add === "traffic_light")) return null;
         const distance = drag?.index === index ? drag.distance : item.distance_m;
         if (!visibleIn(distance, zoom.view)) return null;
         const color = item.kind === "traffic_light" ? item.mode === "open" ? "#39bd8b" : item.mode === "closed" ? "#ef6868" : "#f2b84b"
           : item.kind === "stop_sign" ? "#ef6868" : "#a7b4c0";
-        return <button key={item.source + ":" + index} type="button" className="route-event-marker"
+        return <button key={item.source + ":" + index} type="button" className={`route-event-marker${editingIndex === index ? " selected" : ""}`}
           style={{ left: percentIn(distance, zoom.view) + "%", top: "50%", "--event-color": color } as CSSProperties}
           aria-label={eventLabel(item) + " at " + number(distance) + " m" + (item.source ? ", " + item.source : "")}
           onPointerDown={eventPointer => {
             if (readonly || eventPointer.button !== 0) return;
             eventPointer.preventDefault(); eventPointer.stopPropagation();
             eventPointer.currentTarget.setPointerCapture(eventPointer.pointerId);
+            eventPointer.currentTarget.focus();
             dragMoved.current = false; setDrag({ index, distance });
           }} onPointerMove={eventPointer => {
             if (drag?.index !== index || !eventPointer.currentTarget.hasPointerCapture(eventPointer.pointerId)) return;
             eventPointer.stopPropagation();
-            const plot = eventPointer.currentTarget.parentElement!.getBoundingClientRect();
-            const next = bounds((eventPointer.clientX - plot.left) / plot.width, 0, 1) * route.length_m;
+            const next = distanceAt(eventPointer.clientX, eventPointer.currentTarget.parentElement!.getBoundingClientRect());
             if (Math.abs(next - item.distance_m) > 1) dragMoved.current = true;
             setDrag({ index, distance: next }); move(next);
           }} onPointerUp={() => {
-            if (drag?.index === index) { moveEvent(index, drag.distance); setDrag(null); }
+            if (drag?.index === index) { if (dragMoved.current) moveEvent(index, drag.distance); setDrag(null); }
           }} onPointerCancel={() => setDrag(null)} onClick={click => {
             if (readonly || dragMoved.current) { dragMoved.current = false; return; }
-            setEditingIndex(index); setForm({ ...item }); setIssue(""); setAnchorY(click.clientY);
+            setEditingIndex(index); setForm({ ...item }); setIssue(""); setAnchor({ x: click.clientX, y: click.clientY });
           }}>
           {eventSymbol(item)}
         </button>;
       })}
-    </Chart>
+    </Chart>)}
     {form && <form className="panel controls event-editor" onSubmit={save}
-      style={{ "--event-top": `${Math.max(8, Math.min(anchorY + 10, window.innerHeight - 480))}px` } as CSSProperties}>
+      style={{
+        // Open beside the click, like the point editor, and stay on screen.
+        left: Math.max(8, Math.min(anchor.x + 12, window.innerWidth - 320)),
+        "--event-top": `${Math.max(8, Math.min(anchor.y + 10, window.innerHeight - 480))}px`,
+      } as CSSProperties}>
       <div className="heading"><h3>{editingIndex === null ? "Add route event" : eventLabel(form)}</h3>
         <button type="button" className="icon-button" aria-label="Close event editor" onClick={() => { setForm(null); setIssue(""); }}>×</button></div>
-      <Numeric label="Distance (m)" value={form.distance_m} min={0} max={route.length_m} change={value => {
+      <Numeric label="Distance (m)" value={form.distance_m} min={0} max={route.length_m} help="Where the event sits, in metres from the start of the route." change={value => {
         if (value !== null) setForm({ ...form, distance_m: value });
       }} />
-      <InputField label="Event type"><select value={form.kind} onChange={event => {
+      <InputField label="Event type" help="Traffic light: the rider may have to stop, depending on its colour. Stop sign: the rider always stops for its wait. Give way: kept for reference; the plan does not slow down for it yet."><select value={form.kind} onChange={event => {
         const kind = event.target.value as RouteEvent["kind"];
         const next: RouteEvent = kind === "traffic_light" ? defaultLight(form.distance_m)
           : { distance_m: form.distance_m, kind, wait_s: kind === "stop_sign" ? settings.stop_sign_wait_s : 0, source: form.source };
         setForm(next);
       }}><option value="traffic_light">Traffic light</option><option value="stop_sign">Stop sign</option><option value="give_way">Give way</option></select></InputField>
       {form.kind === "traffic_light" && <>
-        <InputField label="Signal state"><select value={form.mode ?? "probabilistic"} onChange={event => setForm({ ...form, mode: event.target.value as RouteEvent["mode"] })}>
+        <InputField label="Signal state" help="Probabilistic: the light cycles green, amber, red, and the rider only learns its colour on seeing it. The plan prepares for every colour, weighted by how long each lasts. Always open: the rider never stops here. Always closed: the rider always stops and waits."><select value={form.mode ?? "probabilistic"} onChange={event => setForm({ ...form, mode: event.target.value as RouteEvent["mode"] })}>
           <option value="probabilistic">Probabilistic</option><option value="open">Always open</option><option value="closed">Always closed</option>
         </select></InputField>
         {(form.mode ?? "probabilistic") === "probabilistic" && <div className="form-grid">
-          <Numeric label="Closed phase (s)" value={form.closed_s ?? settings.traffic_light_closed_s} min={1} max={600} change={value => value !== null && setForm({ ...form, closed_s: value })} />
-          <Numeric label="Open phase (s)" value={form.open_s ?? settings.traffic_light_open_s} min={1} max={600} change={value => value !== null && setForm({ ...form, open_s: value })} />
+          <Numeric label="Closed phase (s)" help="Red time in each cycle. A longer red makes a stop more likely and the wait longer. Arriving at a random moment, the chance of red is red ÷ (green + amber + red)." value={form.closed_s ?? settings.traffic_light_closed_s} min={1} max={600} change={value => value !== null && setForm({ ...form, closed_s: value, probability_closed: null })} />
+          <Numeric label="Open phase (s)" help="Green time in each cycle. The rider passes without stopping." value={form.open_s ?? settings.traffic_light_open_s} min={1} max={600} change={value => value !== null && setForm({ ...form, open_s: value, probability_closed: null })} />
           <Numeric label="Amber phase (s)" value={form.amber_s ?? null} min={0.1} max={60} dismiss
-            help="Leave blank to estimate the amber duration from the route’s local maximum speed."
+            help="Amber time between green and red. On amber the rider stops if the comfortable braking in Simulation → Traffic signals can stop before the line; otherwise the rider goes on only if the line can be crossed before red. Blank uses 3 s up to 40 km/h, 4 s up to 60 km/h and 5 s above, from the maximum speed target here."
             change={value => setForm({ ...form, amber_s: value })} />
           <Check label="Countdown display" checked={form.countdown ?? false}
-            help="The rider can see how much time remains in the current phase."
+            help="The light shows the seconds left in its colour. The rider then knows exactly when it will change and can time the arrival. Without it the rider sees only the colour."
             change={countdown => setForm({ ...form, countdown })} />
         </div>}
-        {form.mode === "closed" && <Numeric label="Wait if closed (s)" value={form.wait_s ?? settings.traffic_light_wait_s} min={0} max={600} change={value => value !== null && setForm({ ...form, wait_s: value })} />}
+        {form.mode === "closed" && <Numeric label="Wait if closed (s)" help="Seconds the rider waits at this light before riding on. The default is half the red time." value={form.wait_s ?? (form.closed_s != null ? form.closed_s / 2 : settings.traffic_light_wait_s)} min={0} max={600} change={value => value !== null && setForm({ ...form, wait_s: value })} />}
       </>}
-      {form.kind === "stop_sign" && <Numeric label="Wait (s)" value={form.wait_s ?? settings.stop_sign_wait_s} min={0} max={600}
+      {form.kind === "stop_sign" && <Numeric label="Wait (s)" help="Seconds stopped at this sign before riding on." value={form.wait_s ?? settings.stop_sign_wait_s} min={0} max={600}
         change={value => value !== null && setForm({ ...form, wait_s: value })} />}
       {form.source && <small>Source {form.source}</small>}
       {issue && <p className="error" role="alert">{issue}</p>}
@@ -524,7 +569,7 @@ type Selection = { distance: number; values: Conditions; anchor?: Anchor } & (
 );
 type Gesture = { group: Group; original: number | null; x: number; y: number; bounds: DOMRect; range: [number, number]; hovered: Field };
 
-const profileTabs = ["Speed", "Events", "Terrain", "Weather"] as const;
+const profileTabs = ["Speed", "Terrain", "Events", "Weather"] as const;
 type ProfileTab = typeof profileTabs[number];
 
 export function RouteEditor({ draft, readonly, change, openMap }: {
@@ -543,6 +588,7 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
   const fileInput = useRef<HTMLInputElement>(null);
   const pointForm = useRef<HTMLFormElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
+  const eventAdder = useRef<((anchor: Anchor) => void) | null>(null);
   const routeRef = useRef(route);
   routeRef.current = route;
   const speedEnabled = settings.use_speed_targets;
@@ -806,13 +852,14 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
           {profileTabs.map(name => <button key={name} type="button" role="tab" aria-selected={tab === name}
             onClick={() => { if (name !== tab) { closePoint(); setPreview(null); setTab(name); } }}>{name}</button>)}
         </div></div>
-        {!readonly && tab !== "Events" && <button ref={addButton} disabled={!editableGroups.length} onClick={event => {
+        {!readonly && <button ref={addButton} disabled={tab === "Events" ? !settings.use_events : !editableGroups.length} onClick={event => {
           const box = event.currentTarget.getBoundingClientRect();
+          if (tab === "Events") { eventAdder.current?.({ x: box.left, y: box.bottom }); return; }
           addPoint(rounded(cursor ?? (zoom.view[0] + zoom.view[1]) / 2), { x: box.left, y: box.bottom });
         }}>Add point</button>}
         <ZoomControls zoom={zoom} select={false} />
       </div>
-      {!readonly && tab !== "Events" && <small className="muted">Click to add or edit. Drag a point to move it. Hold Shift to move in one direction only. Use ← and → to nudge a selected point.</small>}
+      {!readonly && <small className="muted">Click to add or edit. Drag a point to move it. Hold Shift to move in one direction only. Use the arrow keys to nudge a selected point.</small>}
       {error && !selection && <p role="alert" className="error">{error}</p>}
       <div className="graph-stack" role="tabpanel" aria-label={`${tab} charts`}>
         {visibleGroups.map(group => {
@@ -824,12 +871,14 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
             color: isSpeed ? chartColors[i === 1 ? 0 : i === 0 ? 1 : 2] : chartColors[0], dash: isSpeed && i !== 1,
             step: isSpeed, values: isSpeedField(field) ? speedTargetValues(route, field) : fieldSamples(route, field).map(([x, y]) => [x, ui(field, y)]),
           }));
-          const empty = isSpeed && !series.some(line => line.values.some(([, value]) => Number.isFinite(value)));
-          const range = empty ? emptySpeedRange : chartRange(series, group.padding);
+          // Speed starts at 0 with round ticks; an empty chart shows 0–100 km/h.
+          const speeds = series.flatMap(line => line.values.map(([, value]) => value)).filter(Number.isFinite);
+          const speedTicks = isSpeed ? zeroBasedTicks(speeds.length ? Math.max(...speeds) * 1.08 : 100) : undefined;
+          const range: [number, number] = speedTicks ? [0, speedTicks.at(-1)!] : chartRange(series, group.padding);
           return <Chart key={group.title} title={group.title} unit={group.unit} series={series} range={range} length={route.length_m}
-            ticks={empty ? [0, 50, 100] : undefined}
-            help={group.fields[0] === "curvature_per_m" ? "Curvature is estimated from the map at import. Click a point to set its radius in metres." : isSpeed
-              ? speedHelp : undefined} disabled={disabled}
+            ticks={speedTicks}
+            help={group.fields[0] === "curvature_per_m" ? "How sharply the road turns, estimated from the map at import. Tighter turns limit cornering speed. Click a point to set its radius in metres." : isSpeed
+              ? speedHelp : chartHelp[group.fields[0]]} disabled={disabled}
             headingAction={isSpeed ? <button type="button" role="switch" aria-label="Use speed targets"
               aria-checked={speedEnabled} disabled={readonly} className="speed-switch" onClick={toggleSpeed} /> : undefined}
             cursor={cursor} move={setCursor} clear={() => { if (!gesture.current) setCursor(null); }}
@@ -851,8 +900,9 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
         })}
         {tab === "Weather" && <RoadConditionChart route={route} readonly={readonly} cursor={cursor} move={setCursor}
           clear={() => setCursor(null)} zoom={zoom} change={next => change({ ...draft, route: next })} />}
-        {tab === "Events" && <EventsChart route={route} settings={settings} readonly={readonly} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
-          change={next => change({ ...draft, route: next })} />}
+        {tab === "Events" && <EventsCharts route={route} settings={settings} readonly={readonly} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
+          change={next => change({ ...draft, route: next })} adder={eventAdder}
+          toggle={() => change({ ...draft, settings: { ...settings, use_events: !settings.use_events } })} />}
       </div>
       <Axis length={route.length_m} cursor={cursor} view={zoom.view} />
       <ZoomBar zoom={zoom} />
