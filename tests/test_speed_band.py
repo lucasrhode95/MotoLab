@@ -11,6 +11,7 @@ from motolab.api import create_app
 from motolab.domain import Route, RouteLookup, Settings
 from motolab.route_import import import_route
 
+
 def test_the_share_is_an_import_option_only():
     assert "min_speed_fraction" not in Route.model_fields
     assert "min_speed_fraction" not in Settings.model_fields
