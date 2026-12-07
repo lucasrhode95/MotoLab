@@ -559,9 +559,8 @@ def route_events(annotation, overpass):
             kind = "traffic_light"
         elif tags.get("crossing") == "traffic_signals":
             kind = "traffic_light"
-            event.update(
-                closed_s=25.0, open_s=45.0, probability_closed=25 / 70, wait_s=12.5
-            )
+            # The chance of red and the stopped wait follow from the phases.
+            event.update(closed_s=25.0, open_s=45.0)
         elif tags.get("highway") == "stop" or tags.get("stop") == "all":
             kind = "stop_sign"
             event["distance_m"] = max(0.0, event["distance_m"] - 3.0)
@@ -585,8 +584,6 @@ def route_events(annotation, overpass):
             continue
         signal.setdefault("closed_s", 50.0)
         signal.setdefault("open_s", 40.0)
-        signal.setdefault("probability_closed", 0.56)
-        signal.setdefault("wait_s", 25.0)
         signal_groups.append([signal])
     merged_signals = [group[0] for group in signal_groups]
     result.extend(merged_signals)

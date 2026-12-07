@@ -505,8 +505,8 @@ function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, cha
           <option value="probabilistic">Probabilistic</option><option value="open">Always open</option><option value="closed">Always closed</option>
         </select></InputField>
         {(form.mode ?? "probabilistic") === "probabilistic" && <div className="form-grid">
-          <Numeric label="Closed phase (s)" help="Red time in each cycle. A longer red makes a stop more likely and the wait longer. Arriving at a random moment, the chance of red is red ÷ (green + amber + red)." value={form.closed_s ?? settings.traffic_light_closed_s} min={1} max={600} change={value => value !== null && setForm({ ...form, closed_s: value })} />
-          <Numeric label="Open phase (s)" help="Green time in each cycle. The rider passes without stopping." value={form.open_s ?? settings.traffic_light_open_s} min={1} max={600} change={value => value !== null && setForm({ ...form, open_s: value })} />
+          <Numeric label="Closed phase (s)" help="Red time in each cycle. A longer red makes a stop more likely and the wait longer. Arriving at a random moment, the chance of red is red ÷ (green + amber + red)." value={form.closed_s ?? settings.traffic_light_closed_s} min={1} max={600} change={value => value !== null && setForm({ ...form, closed_s: value, probability_closed: null })} />
+          <Numeric label="Open phase (s)" help="Green time in each cycle. The rider passes without stopping." value={form.open_s ?? settings.traffic_light_open_s} min={1} max={600} change={value => value !== null && setForm({ ...form, open_s: value, probability_closed: null })} />
           <Numeric label="Amber phase (s)" value={form.amber_s ?? null} min={0.1} max={60} dismiss
             help="Amber time between green and red. On amber the rider stops if the comfortable braking in Simulation → Traffic signals can stop before the line; otherwise the rider goes on only if the line can be crossed before red. Blank uses 3 s up to 40 km/h, 4 s up to 60 km/h and 5 s above, from the maximum speed target here."
             change={value => setForm({ ...form, amber_s: value })} />
@@ -514,7 +514,7 @@ function EventsChart({ route, settings, readonly, cursor, move, clear, zoom, cha
             help="The light shows the seconds left in its colour. The rider then knows exactly when it will change and can time the arrival. Without it the rider sees only the colour."
             change={countdown => setForm({ ...form, countdown })} />
         </div>}
-        {form.mode === "closed" && <Numeric label="Wait if closed (s)" help="Seconds the rider waits at this light before riding on." value={form.wait_s ?? settings.traffic_light_wait_s} min={0} max={600} change={value => value !== null && setForm({ ...form, wait_s: value })} />}
+        {form.mode === "closed" && <Numeric label="Wait if closed (s)" help="Seconds the rider waits at this light before riding on. The default is half the red time." value={form.wait_s ?? (form.closed_s != null ? form.closed_s / 2 : settings.traffic_light_wait_s)} min={0} max={600} change={value => value !== null && setForm({ ...form, wait_s: value })} />}
       </>}
       {form.kind === "stop_sign" && <Numeric label="Wait (s)" help="Seconds stopped at this sign before riding on." value={form.wait_s ?? settings.stop_sign_wait_s} min={0} max={600}
         change={value => value !== null && setForm({ ...form, wait_s: value })} />}
