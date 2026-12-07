@@ -87,3 +87,25 @@ def test_other_near_duplicate_knots_are_merged_too():
         }
     )
     assert min(gaps(RouteLookup(route).knots)) >= MILLIMETRE
+
+
+ROUNDED_POINT = Path(__file__).parent / "data" / "light_beside_rounded_point.json"
+
+
+def test_a_light_beside_a_centimetre_rounded_point_can_be_stopped_at(vehicle):
+    # 300 m cut of a 37.7 km imported commute. The importer rounds points to
+    # the centimetre but events to six decimals, so the point at 161.93 m and
+    # the light at 161.931604 m come from the same OSM node. A car cannot stop
+    # inside that 1.6 mm sliver, so every amber and red clock state died.
+    route = Route.model_validate(json.loads(ROUNDED_POINT.read_text()))
+    light = route.events[0].distance_m
+    lookup = RouteLookup(route)
+    assert light in lookup.knots
+    assert round(light, 2) not in lookup.knots
+    result = solve(
+        route,
+        vehicle,
+        Settings(start_speed_mps=13.0, finish="rolling", continuous_speeds="off"),
+    )
+    assert result["feasible"], result.get("reason")
+    assert result["solver"]["name"] == "Backward signal cycle policy"
