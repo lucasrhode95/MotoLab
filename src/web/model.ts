@@ -20,7 +20,8 @@ export type Track = [number, number, number][];
 export type RouteEvent = {
   distance_m: number; kind: "traffic_light" | "stop_sign" | "give_way" | "level_crossing";
   mode?: "probabilistic" | "open" | "closed" | null;
-  closed_s?: number | null; open_s?: number | null; probability_closed?: number | null;
+  cycle_s?: number | null; green_share?: number | null;
+  probability_closed?: number | null;
   amber_s?: number | null; countdown?: boolean;
   wait_s?: number | null; source: string;
 };
@@ -71,9 +72,8 @@ export type Settings = {
   signal_state_limit: number;
   signal_draws: number;
   signal_seed: number;
-  traffic_light_closed_s: number;
-  traffic_light_open_s: number;
-  traffic_light_probability_closed: number;
+  traffic_light_cycle_s: number;
+  traffic_light_green_share: number;
   traffic_light_wait_s: number;
   stop_sign_wait_s: number;
   payload_kg: number;

@@ -311,9 +311,9 @@ class RouteEvent(Input):
     distance_m: Annotated[float, Field(ge=0)]
     kind: Literal["traffic_light", "stop_sign", "give_way", "level_crossing"]
     mode: Literal["probabilistic", "open", "closed"] | None = None
-    closed_s: Annotated[float, Field(gt=0, le=600)] | None = None
-    open_s: Annotated[float, Field(gt=0, le=600)] | None = None
-    amber_s: Annotated[float, Field(ge=0.1, le=60)] | None = None
+    cycle_s: Annotated[float, Field(ge=30, le=300)] | None = None
+    green_share: Annotated[float, Field(gt=0, lt=1)] | None = None
+    amber_s: Annotated[float, Field(ge=3, le=6)] | None = None
     countdown: bool = False
     probability_closed: Fraction | None = None
     wait_s: Annotated[float, Field(ge=0, le=3600)] | None = None
@@ -636,9 +636,8 @@ class Settings(Input):
     signal_state_limit: Annotated[int, Field(ge=16, le=8192)] = 512
     signal_draws: Annotated[int, Field(ge=100, le=5000)] = 1000
     signal_seed: Annotated[int, Field(ge=0, le=2**32 - 1)] = 0
-    traffic_light_closed_s: Annotated[float, Field(gt=0, le=600)] = 50
-    traffic_light_open_s: Annotated[float, Field(gt=0, le=600)] = 40
-    traffic_light_probability_closed: Fraction = 0.56
+    traffic_light_cycle_s: Annotated[float, Field(ge=30, le=300)] = 93
+    traffic_light_green_share: Annotated[float, Field(gt=0, lt=1)] = 0.43
     traffic_light_wait_s: Annotated[float, Field(ge=0, le=600)] = 25
     stop_sign_wait_s: Annotated[float, Field(ge=0, le=600)] = 3
 
