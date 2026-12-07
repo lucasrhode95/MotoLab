@@ -396,7 +396,11 @@ runs. The result is one route and one run. Each stop becomes a `stop_sign`
 event at its position along the route, with the stop's `wait_s`, so the
 optimizer halts and waits without a solver change. OSM events within 20 m of a
 stop are dropped, and stops closer than 20 m to each other or to the endpoints
-are rejected. The API accepts at most 10 stops.
+are rejected. The API accepts at most 10 stops. A stop with a 0 s wait is a
+pass-through: it still splits the router's legs, but adds no event and drops
+none. The route keeps every stop in `waypoints`, as its distance along the track
+and its wait, so the map page reopens with the same stops, pass-throughs
+included.
 
 The importer runs as a background job. `POST /api/routes/imports` accepts the
 same endpoints, departure, name and minimum-speed share, and

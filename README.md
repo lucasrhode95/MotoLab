@@ -54,7 +54,10 @@ the left, the map on the right. **Back to route** or the browser's back button
 returns to the editor and asks first if you built a route without using it.
 
 Search for an address or place in the
-**Start** and **Destination** fields, or click the map to pick each endpoint.
+**Start** and **Destination** fields, or click the map: a small menu offers
+**Start here**, **Destination here** and **Add stop here**. A new stop goes
+where it falls along the current road path. Drag the start, the destination or
+a stop on the map to move it.
 The picker can center on your device with browser permission. Without it, the
 picker opens on the current route, the last area you chose on this browser, or a
 world view. Address searches go to [Photon](https://github.com/komoot/photon)
@@ -65,7 +68,9 @@ directly and is not sent to Photon.
 Choose **Add stop** to route through intermediate places, up to 10. Each stop
 has its own wait in seconds (60 by default). The trip halts there for that
 time, then continues, and the stop is added to the route as a stop-sign event.
-Map traffic controls within 20 m of a stop are replaced by it. A stop closer
+Map traffic controls within 20 m of a stop are replaced by it. A wait of 0 s
+passes through without stopping: use it to steer the road path away from the
+router's choice. It adds no event and keeps the traffic controls beside it. A stop closer
 than 20 m to another stop, the start or the destination is rejected.
 
 Review the road path preview and set a departure time for a weather forecast,

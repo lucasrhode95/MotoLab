@@ -3,9 +3,9 @@ import { AddressSearch } from "./addresssearch";
 import type { Endpoint } from "./addresssearch";
 import { Balloon, Check, Notice, Numeric } from "./inputs";
 import { api, bounds, speedTargetCoverage } from "./model";
-import type { ImportJob, ImportStepKey, ImportStepState, Route, RouteEvent, Track } from "./model";
+import type { ImportJob, ImportStepKey, ImportStepState, Route, RouteEvent, Track, Waypoint } from "./model";
 import { RouteMap, valueOnTrack } from "./routemap";
-import type { MapView } from "./routemap";
+import type { MapClick, MapView, PointRef, Spot } from "./routemap";
 
 const locationKey = "motolab.recentRouteArea";
 const maxStops = 10;
@@ -67,6 +67,18 @@ const localNow = () => {
   return now.toISOString().slice(0, 16);
 };
 
+/** Distance along the track of the track point nearest to a spot. */
+function nearestDistance(track: Track, spot: Spot) {
+  const scale = Math.cos(spot.lat * Math.PI / 180) ** 2;
+  let best = Infinity;
+  let at = 0;
+  for (const [distance, lat, lng] of track) {
+    const gap = (lat - spot.lat) ** 2 + scale * (((lng - spot.lng + 540) % 360) - 180) ** 2;
+    if (gap < best) { best = gap; at = distance; }
+  }
+  return at;
+}
+
 function CogIcon() {
   return <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
     <circle cx="10" cy="10" r="2.6" stroke="currentColor" strokeWidth="1.6" />
@@ -79,8 +91,8 @@ function CogIcon() {
  * Full-page picker: choose a start, stops and a destination, then build a route from them.
  * It starts from the current route's endpoints and stops when the route has a map path.
  */
-export function MapPage({ track, events = [], leave, imported, building }: {
-  track?: Track; events?: RouteEvent[];
+export function MapPage({ track, waypoints = [], leave, imported, building }: {
+  track?: Track; waypoints?: Waypoint[];
   /** Go back to the route editor. */
   leave: () => void;
   imported: (route: Route) => void;
@@ -95,10 +107,9 @@ export function MapPage({ track, events = [], leave, imported, building }: {
   const [start, setStart] = useState<Endpoint | null>(() => hasTrack ? fromRoute(track![0][0]) : null);
   const [end, setEnd] = useState<Endpoint | null>(() => hasTrack ? fromRoute(track![track!.length - 1][0]) : null);
   const [stops, setStops] = useState<StopPick[]>(() => hasTrack
-    ? events.filter(event => event.kind === "stop_sign" && /^stop \d+$/.test(event.source ?? ""))
-      .sort((a, b) => a.distance_m - b.distance_m)
-      .map(event => ({ point: fromRoute(event.distance_m), wait: event.wait_s ?? defaultWait }))
+    ? waypoints.map(waypoint => ({ point: fromRoute(waypoint.distance_m), wait: waypoint.wait_s }))
     : []);
+  const [menu, setMenu] = useState<MapClick | null>(null);
   const [center, setCenter] = useState<MapView | null>(recentArea);
   const pendingLocation = useRef<AbortController | null>(null);
   const [locationStatus, setLocationStatus] = useState("");
@@ -125,6 +136,18 @@ export function MapPage({ track, events = [], leave, imported, building }: {
   } : null;
 
   useEffect(() => building(!!built), [built]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setMenu(null); };
+    // A press anywhere else closes it; a click on the map then opens it at the new spot.
+    const outside = (event: PointerEvent) => {
+      if (!(event.target as Element).closest?.(".map-menu")) setMenu(null);
+    };
+    window.addEventListener("keydown", escape);
+    document.addEventListener("pointerdown", outside);
+    return () => { window.removeEventListener("keydown", escape); document.removeEventListener("pointerdown", outside); };
+  }, [menu]);
 
   function locate(automatic = false) {
     pendingLocation.current?.abort();
@@ -247,6 +270,26 @@ export function MapPage({ track, events = [], leave, imported, building }: {
     apply();
   }
 
+  /** Add a stop where it falls along the current road path, or last when there is none. */
+  function addStopAt(endpoint: Endpoint) {
+    const path = preview ?? track;
+    let index = stops.length;
+    if (path?.length) {
+      const at = nearestDistance(path, endpoint);
+      const later = stops.findIndex(stop => stop.point && nearestDistance(path, stop.point) > at);
+      if (later >= 0) index = later;
+    }
+    changeStops(previous => [...previous.slice(0, index), { point: endpoint, wait: defaultWait }, ...previous.slice(index)]);
+  }
+
+  function choose(action: "start" | "end" | "stop") {
+    if (!menu) return;
+    const endpoint = { lat: menu.lat, lng: menu.lng, label: `${menu.lat.toFixed(5)}, ${menu.lng.toFixed(5)}` };
+    setMenu(null);
+    if (action === "stop") addStopAt(endpoint);
+    else pickEndpoint(action, endpoint, false);
+  }
+
   function pickEndpoint(which: "start" | "end", endpoint: Endpoint, focus: boolean) {
     pendingLocation.current?.abort();
     setLocationStatus("");
@@ -277,7 +320,7 @@ export function MapPage({ track, events = [], leave, imported, building }: {
             <AddressSearch label={`Stop ${index + 1}`} selected={stop.point} near={near} disabled={busy}
               pick={point => pickStop(index, point, true)} />
             <Numeric label="Wait (s)" min={0} max={3600} step={1} value={stop.wait} disabled={busy}
-              help="How long the trip halts here before it drives on."
+              help="How long the trip halts here before it drives on. 0 passes through without stopping: use it to steer the road a different way."
               change={value => { if (value !== null) changeWait(index, value); }} />
             <button type="button" className="icon-button" disabled={busy} aria-label={`Remove stop ${index + 1}`}
               onClick={() => changeStops(previous => previous.filter((_, at) => at !== index))}>×</button>
@@ -285,7 +328,7 @@ export function MapPage({ track, events = [], leave, imported, building }: {
           <AddressSearch label="Destination" selected={end} near={near} disabled={busy} pick={point => pickEndpoint("end", point, true)} />
           {stops.length < maxStops && <button type="button" disabled={busy}
             onClick={() => changeStops(previous => [...previous, { point: null, wait: defaultWait }])}>＋ Add stop</button>}
-          <small className="muted">You can also click the map to choose each point. A stop halts the trip for its wait time.</small>
+          <small className="muted">You can also click the map to set the start, the destination or a stop there, and drag a point to move it. A stop halts the trip for its wait time; with 0 s it only steers the road.</small>
         </div>
         <div className="map-options">
           <Check label="Include weather forecast" help="Temperature, air pressure, wind, and rain along the route. Without it, the route uses standard air and no wind."
@@ -342,15 +385,19 @@ export function MapPage({ track, events = [], leave, imported, building }: {
     </section>
     <div className="map-page-map">
       <RouteMap label="Pick route points" track={built?.route.track ?? (start || end ? preview : track)} events={built?.route.events} start={start} end={end} stops={stopPoints}
-        center={center} onDrag={() => { pendingLocation.current?.abort(); setLocationStatus(""); }}
-        pick={spot => {
-          if (busy) return;
+        center={center} onDrag={() => { pendingLocation.current?.abort(); setLocationStatus(""); setMenu(null); }}
+        pick={click => { if (!busy) setMenu(click); }}
+        move={busy ? undefined : (point: PointRef, spot: Spot) => {
           const endpoint = { ...spot, label: `${spot.lat.toFixed(5)}, ${spot.lng.toFixed(5)}` };
-          const empty = stops.findIndex(stop => !stop.point);
-          if (start && end && empty >= 0) { pickStop(empty, endpoint, false); return; }
-          if (start && end) setEnd(null);
-          pickEndpoint(start && !end ? "end" : "start", endpoint, false);
+          setMenu(null);
+          if (typeof point === "number") pickStop(point, endpoint, false);
+          else pickEndpoint(point, endpoint, false);
         }} />
+      {menu && <div className="map-menu" role="menu" aria-label="Map point" style={{ left: menu.x, top: menu.y }}>
+        <button type="button" role="menuitem" autoFocus onClick={() => choose("start")}>Start here</button>
+        <button type="button" role="menuitem" onClick={() => choose("end")}>Destination here</button>
+        <button type="button" role="menuitem" disabled={stops.length >= maxStops} onClick={() => choose("stop")}>Add stop here</button>
+      </div>}
       <button type="button" className="map-locate" disabled={busy} onClick={() => locate()}>Use my location</button>
       {locationStatus && <small className={`map-status${locationStatus.startsWith("Location is unavailable") ? " warning" : ""}`} role="status">{locationStatus}</small>}
     </div>
