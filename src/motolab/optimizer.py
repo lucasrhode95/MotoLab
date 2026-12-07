@@ -565,18 +565,27 @@ class RouteModel:
                 dtype=float,
             )
         self.road["idle_flow"] = self.engine.idle_fuel(self.road["density"])
+        wave_heads = {}
+        for event in route.events:
+            if event.wave:
+                head = wave_heads.get(event.wave)
+                if head is None or event.distance_m < head.distance_m:
+                    wave_heads[event.wave] = event
+        wave_speeds = {wave.name: wave.speed_mps for wave in route.waves}
+        previous_member = {}
         self.signals = []
         timed = []
         for event, station, reveal in zip(
             signals, signal_stations, reveal_distances, strict=True
         ):
-            wait = signal_wait(event, self.settings)
+            timing = wave_heads.get(event.wave, event)
+            wait = signal_wait(timing, self.settings)
             fuel, off = self.stop_fuel(wait, self.road["density"][station])
             self.signals.append(
                 Signal(
                     bisect_left(self.stations, reveal),
                     station,
-                    signal_probability(event, settings),
+                    signal_probability(timing, settings),
                     wait,
                     fuel,
                     self.time_weight * wait / self.time_scale
@@ -584,14 +593,24 @@ class RouteModel:
                     off,
                 )
             )
-            limit = self.route.authored_band_at(np.nextafter(event.distance_m, 0.0))[2]
+            limit = self.route.authored_band_at(np.nextafter(timing.distance_m, 0.0))[2]
+            follows = None
+            lag_s = 0.0
+            if event.wave:
+                previous = previous_member.get(event.wave)
+                if previous is not None:
+                    follows = previous[0]
+                    lag_s = (self.stations[station] - previous[1]) / wave_speeds[
+                        event.wave
+                    ]
+                previous_member[event.wave] = (len(timed), self.stations[station])
             timed.append(
                 TimedSignal(
                     self.signals[-1],
                     Cycle(
-                        light_phases(event, settings, limit),
+                        light_phases(timing, settings, limit),
                         settings.signal_bucket_s,
-                        event.countdown,
+                        timing.countdown,
                     ),
                     float(self.road["idle_flow"][station]),
                     float(self.road["idle_flow"][station])
@@ -601,8 +620,18 @@ class RouteModel:
                     else float("inf"),
                     self.time_weight / self.time_scale,
                     self.fuel_weight / self.fuel_scale,
+                    follows=follows,
+                    lag_s=lag_s,
                 )
             )
+        self.wave_summaries = [
+            (
+                wave.name,
+                sum(1 for event in signals if event.wave == wave.name),
+                wave.speed_mps,
+            )
+            for wave in route.waves
+        ]
         self.timed_signals = (
             choose_cycles(timed, settings.signal_state_limit) if timed else ()
         )
@@ -2396,6 +2425,13 @@ def signal_events(route):
     for light in candidates:
         if not signals or light.distance_m - signals[-1].distance_m > 30:
             signals.append(light)
+    kept = {id(light) for light in signals}
+    for light in candidates:
+        if id(light) not in kept and light.wave is not None:
+            raise ValueError(
+                f"The light at {light.distance_m:g} m in wave {light.wave} is "
+                "within 30 m of another light; move it or take it out of the wave"
+            )
     return signals
 
 
@@ -2436,6 +2472,10 @@ def solve_signals(route, vehicle, settings, curve, signals, progress=None):
         }
     if coarsened:
         solver["detail"] += f" The speed grid was coarsened to {coarsened:g} m/s."
+    for name, count, speed in model.wave_summaries:
+        solver["detail"] += (
+            f" Wave {name} syncs {count} lights at {speed * 3.6:.1f} km/h."
+        )
     stopped = (
         model.speeds[np.arange(model.layer_size) % model.speed_count] == STOP_SPEED
     )

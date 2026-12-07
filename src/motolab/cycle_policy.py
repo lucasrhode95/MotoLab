@@ -10,6 +10,7 @@ from .signal_cycle import (
     AMBER,
     AMBER_GO,
     COLOURS,
+    GREEN,
     RED,
     Clock,
     Cycle,
@@ -28,6 +29,10 @@ class TimedSignal:
     shutdown_s: float
     time_cost: float
     fuel_cost: float
+    follows: int | None = (
+        None  # index (in the signals tuple) of the previous light in its wave
+    )
+    lag_s: float = 0.0  # how many seconds this light runs late against that one
 
     def states(self):
         return tuple(self.cycle.observations()) if self.cycle else (False, True)
@@ -54,10 +59,18 @@ def choose_cycles(signals, limit):
     """Reserve binary states first, then spend the remaining budget in route order."""
     from dataclasses import replace
 
+    def window_start(signal):
+        # A light that follows another runs its clock from the previous
+        # member's station. That stage belongs to the previous member's
+        # window; the handover clock it carries there costs no extra states.
+        if signal.follows is not None:
+            return signals[signal.follows].base.station + 1
+        return signal.base.reveal
+
     last = max(signal.base.station for signal in signals)
     active = np.zeros(last + 1, dtype=np.int64)
     for signal in signals:
-        active[signal.base.reveal : signal.base.station + 1] += 1
+        active[window_start(signal) : signal.base.station + 1] += 1
     if active.max() > 8 or 2 ** int(active.max()) > limit:
         raise ValueError(
             "Too many overlapping signal windows. Shorten signal visibility or increase the state budget."
@@ -65,13 +78,28 @@ def choose_cycles(signals, limit):
     workload = np.left_shift(1, active)
     selected = []
     for signal in signals:
-        window = workload[signal.base.reveal : signal.base.station + 1]
+        window = workload[window_start(signal) : signal.base.station + 1]
         states = len(signal.states())
         if int(window.max()) * states <= 2 * limit:
             window[:] = window // 2 * states
             selected.append(signal)
         else:
             selected.append(replace(signal, cycle=None))
+    # A wave shares one clock, so it falls back to the binary model as a whole.
+    chains = {}
+    for index, signal in enumerate(selected):
+        root = index
+        while selected[root].follows is not None:
+            root = selected[root].follows
+        chains.setdefault(root, []).append(index)
+    for members in chains.values():
+        if len(members) < 2:
+            continue
+        if any(selected[index].cycle is None for index in members):
+            for index in members:
+                selected[index] = replace(
+                    selected[index], cycle=None, follows=None, lag_s=0.0
+                )
     return tuple(selected)
 
 
@@ -98,22 +126,40 @@ class CyclePolicy:
         self.edges = graph.edges
         self.stations, self.speeds = np.asarray(stations), np.asarray(speeds)
         self.signals, self.deceleration, self.bucket_s = signals, deceleration, bucket_s
+
+        def window_start(light):
+            # A light that follows another runs its clock from the previous
+            # member's station; it is never revealed on its own.
+            if light.follows is not None:
+                return signals[light.follows].base.station
+            return light.base.reveal
+
         self.before = [
             tuple(
                 i
                 for i, light in enumerate(signals)
-                if light.base.reveal < stage <= light.base.station
+                if window_start(light) < stage <= light.base.station
             )
             for stage in range(graph.count)
         ]
         self.reveals = [
-            tuple(i for i, light in enumerate(signals) if light.base.reveal == stage)
+            tuple(
+                i
+                for i, light in enumerate(signals)
+                if light.follows is None and light.base.reveal == stage
+            )
             for stage in range(graph.count)
         ]
         self.active = [
             tuple(sorted(old + new)) for old, new in zip(self.before, self.reveals)
         ]
         self.stops = {light.base.station: i for i, light in enumerate(signals)}
+        self.successor = {
+            light.follows: i
+            for i, light in enumerate(signals)
+            if light.follows is not None
+        }
+        self.handover_cache = {}
         self.states = [light.states() for light in signals]
         self.waits = [
             {state: self._wait_totals(light, state) for state in states}
@@ -146,6 +192,22 @@ class CyclePolicy:
     @property
     def count(self):
         return self.graph.count
+
+    def _handover(self, light_index, clock):
+        """Shift the previous light's clock so it describes this light now."""
+        light = self.signals[light_index]
+        if clock.colour == AMBER_GO:
+            clock = Clock(AMBER, clock.remaining, clock.known)
+        cycle = light.cycle
+        shift = (-round(light.lag_s / self.bucket_s)) % sum(cycle.ticks)
+        if shift == 0:
+            return ((clock, 1.0),)
+        key = (light_index, clock)
+        if key not in self.handover_cache:
+            self.handover_cache[key] = tuple(
+                (step.clock, step.probability) for step in advance(cycle, clock, shift)
+            )
+        return self.handover_cache[key]
 
     @staticmethod
     def _wait_totals(light, state):
@@ -281,14 +343,41 @@ class CyclePolicy:
             for tick in np.unique(offsets[weight > 1e-10]):
                 members = np.flatnonzero((offsets == tick) & (weight > 1e-10))
                 origin, target = self.speeds[tail[members]], self.speeds[head[members]]
-                branches = [
-                    tuple(
-                        self._choices(
-                            self.signals[i], clocks[i], tick, start, end, origin, target
+                branches = []
+                for i in active:
+                    if i in clocks:
+                        branches.append(
+                            tuple(
+                                self._choices(
+                                    self.signals[i],
+                                    clocks[i],
+                                    tick,
+                                    start,
+                                    end,
+                                    origin,
+                                    target,
+                                )
+                            )
+                        )
+                        continue
+                    # This light is the successor of the stop at this stage: its
+                    # clock is handed over from the one that follows.
+                    handed = self._handover(i, clocks[self.signals[i].follows])
+                    branches.append(
+                        tuple(
+                            (after, chance * probability, legal)
+                            for state, chance in handed
+                            for after, probability, legal, _ in self._choices(
+                                self.signals[i],
+                                state,
+                                tick,
+                                start,
+                                end,
+                                origin,
+                                target,
+                            )
                         )
                     )
-                    for i in active
-                ]
                 heads = head[members]
                 values = self._expect(
                     lambda state, keep: continuation[state][:, heads[keep]],
@@ -370,6 +459,11 @@ class CyclePolicy:
         active, light = self.active[stage], self.signals[stop]
         position = self.stations[stage]
         stopping = active.index(stop)
+        fresh = (
+            Clock(GREEN, light.cycle.ticks[GREEN], True)
+            if stop in self.successor
+            else None
+        )
         served = {}
         for key, following in departure.items():
             state = key[stopping]
@@ -377,7 +471,11 @@ class CyclePolicy:
                 served[key] = following
                 continue
             if not any(i != stop and self.signals[i].cycle for i in active):
-                values = following.copy()
+                if fresh is not None:
+                    departure_key = key[:stopping] + (fresh,) + key[stopping + 1 :]
+                    values = departure[departure_key].copy()
+                else:
+                    values = following.copy()
                 wait = self.waits[stop][state]
                 values += wait[:, None]
                 values[0] += time_price * wait[1] + fuel_price * wait[2]
@@ -388,7 +486,7 @@ class CyclePolicy:
                     fuel, _ = light.fuel(seconds)
                     for ticks, probability in ticks_for(seconds, self.bucket_s):
                         branches = [
-                            ((clock, 1, True),)
+                            ((fresh if fresh is not None else clock, 1, True),)
                             if i == stop
                             else tuple(
                                 self._choices(
@@ -455,6 +553,7 @@ class CyclePolicy:
                     stop is not None
                     and len(active) == 1
                     and stopped in shared_departure
+                    and stop not in self.successor
                 ):
                     local[key], actions[key] = shared_departure[stopped]
                     continue
@@ -616,7 +715,33 @@ class CyclePolicy:
             destination, head = divmod(int(edges.heads[edge]), graph.size)
             if destination > stage:
                 if stage in self.stops:
-                    del clocks[self.stops[stage]]
+                    index = self.stops[stage]
+                    follower = self.successor.get(index)
+                    if follower is not None:
+                        # Hand the clock to the next light of the wave, shifted
+                        # so it describes that light at this moment.
+                        state = clocks[index]
+                        departure = (
+                            Clock(GREEN, self.signals[index].cycle.ticks[GREEN], True)
+                            if self.signals[index].stop(state)
+                            else state
+                        )
+                        clock = self._sample(self._handover(follower, departure), rng)
+                        clocks[follower] = clock
+                        observed[follower] = {
+                            "distance_m": self.stations[
+                                self.signals[follower].base.station
+                            ],
+                            "changes": [
+                                (
+                                    elapsed,
+                                    COLOURS[clock.colour]
+                                    if self.signals[follower].cycle
+                                    else ("red" if clock else "green"),
+                                )
+                            ],
+                        }
+                    del clocks[index]
                     if not clocks:
                         checkpoint = None
                 seconds = edges.time_s[edge]
