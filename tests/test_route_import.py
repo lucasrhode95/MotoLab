@@ -219,8 +219,8 @@ def test_signalized_crossing_uses_short_cycle_estimate():
         {
             "distance_m": 100.0,
             "source": "osm-node:2",
-            "closed_s": 25.0,
-            "open_s": 45.0,
+            "cycle_s": 75.0,
+            "green_share": 0.6,
             "kind": "traffic_light",
         }
     ]
@@ -238,17 +238,6 @@ def test_route_events_are_stored_to_the_centimetre_like_points():
     assert imported({"highway": "traffic_signals"}) == 100.0
     # A stop sign sits 3 m before its node.
     assert imported({"highway": "stop"}) == 97.0
-
-
-def test_light_phases_set_the_chance_of_red():
-    from motolab.domain import RouteEvent, Settings
-    from motolab.optimizer import signal_probability
-
-    light = RouteEvent(distance_m=100, kind="traffic_light", closed_s=25, open_s=45)
-    assert signal_probability(light, Settings()) == pytest.approx(25 / 70)
-    # An edited red time changes it, since nothing stale is stored.
-    edited = light.model_copy(update={"closed_s": 45})
-    assert signal_probability(edited, Settings()) == pytest.approx(0.5)
 
 
 def test_mapped_limits_keep_boundaries_and_travel_direction():

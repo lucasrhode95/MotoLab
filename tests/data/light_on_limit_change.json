@@ -91,8 +91,8 @@
   {
    "distance_m": 160.4055819999994,
    "kind": "traffic_light",
-   "closed_s": 120.0,
-   "open_s": 60.0,
+   "cycle_s": 184.0,
+   "green_share": 0.326,
    "countdown": false,
    "probability_closed": 0.56,
    "wait_s": 25.0,

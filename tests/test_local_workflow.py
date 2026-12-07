@@ -177,7 +177,9 @@ def test_switched_off_events_are_left_out_of_the_run(tmp_path):
     from motolab.storage import BUILTIN, make_request, simulated_route
 
     draft = default_draft()
-    light = RouteEvent(distance_m=500, kind="traffic_light", closed_s=50, open_s=40)
+    light = RouteEvent(
+        distance_m=500, kind="traffic_light", cycle_s=90, green_share=0.45
+    )
     draft = draft.model_copy(
         update={"route": draft.route.model_copy(update={"events": [light]})}
     )

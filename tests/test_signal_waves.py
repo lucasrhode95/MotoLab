@@ -1,4 +1,4 @@
-"""Synced traffic lights ("waves"): several lights share one cycle, offset by a speed."""
+"""Synced traffic lights ("waves"): the head light's cycle, offset by a speed."""
 
 from types import SimpleNamespace
 
@@ -34,11 +34,13 @@ def route(events, waves=(), length=900):
 
 # --- Route model -----------------------------------------------------------
 
+HEAD = {"cycle_s": 43, "green_share": 0.5, "amber_s": 3, "countdown": True}
+
 
 def test_a_wave_and_its_lights_round_trip():
     data = route(
-        [light(200, wave="A"), light(450, wave="A"), light(700)],
-        [wave(open_s=20, amber_s=3, closed_s=20, countdown=True)],
+        [light(200, wave="A", **HEAD), light(450, wave="A"), light(700)],
+        [wave()],
     )
     parsed = Route.model_validate(data)
     assert parsed.waves[0].name == "A"
@@ -47,14 +49,14 @@ def test_a_wave_and_its_lights_round_trip():
     assert Route.model_validate(parsed.model_dump()) == parsed
 
 
-def test_wave_timings_are_optional():
-    parsed = Route.model_validate(
-        route([light(200, wave="A"), light(450, wave="A")], [wave()])
-    )
-    assert parsed.waves[0].open_s is None
-    assert parsed.waves[0].amber_s is None
-    assert parsed.waves[0].closed_s is None
-    assert parsed.waves[0].countdown is False
+def test_a_wave_holds_only_its_name_and_speed():
+    with pytest.raises(ValidationError):
+        Route.model_validate(
+            route(
+                [light(200, wave="A"), light(450, wave="A")],
+                [wave(cycle_s=60)],
+            )
+        )
 
 
 @pytest.mark.parametrize(
@@ -68,27 +70,27 @@ def test_wave_timings_are_optional():
             "unique",
         ),
         (
-            [light(200, wave="A"), light(450, wave="A", open_s=30)],
+            [light(200, wave="A"), light(450, wave="A", cycle_s=60)],
             [wave("A")],
             "timings",
         ),
         (
-            [light(200, wave="A", closed_s=30), light(450, wave="A")],
+            [light(200, wave="A"), light(450, wave="A", green_share=0.5)],
             [wave("A")],
             "timings",
         ),
         (
-            [light(200, wave="A", amber_s=3), light(450, wave="A")],
+            [light(200, wave="A"), light(450, wave="A", amber_s=3)],
             [wave("A")],
             "timings",
         ),
         (
-            [light(200, wave="A", countdown=True), light(450, wave="A")],
+            [light(200, wave="A"), light(450, wave="A", countdown=True)],
             [wave("A")],
             "timings",
         ),
         (
-            [light(200, wave="A", probability_closed=0.5), light(450, wave="A")],
+            [light(200, wave="A"), light(450, wave="A", probability_closed=0.5)],
             [wave("A")],
             "timings",
         ),
@@ -115,6 +117,21 @@ def test_wave_timings_are_optional():
 def test_invalid_waves_are_refused(events, waves, message):
     with pytest.raises(ValidationError, match=message):
         Route.model_validate(route(events, waves))
+
+
+def test_the_head_light_keeps_its_own_timings():
+    # The first light of a wave (by distance) is its head; its timings,
+    # countdown and binary chance of red apply to every light in the wave.
+    parsed = Route.model_validate(
+        route(
+            [
+                light(450, wave="A"),
+                light(200, wave="A", probability_closed=0.4, **HEAD),
+            ],
+            [wave()],
+        )
+    )
+    assert parsed.events[1].cycle_s == 43
 
 
 def test_a_wave_needs_a_positive_speed():
@@ -218,13 +235,17 @@ def test_the_budget_downgrades_a_whole_wave_together():
 
 def test_a_green_wave_beats_the_same_lights_out_of_sync(tmp_path):
     vehicle = Store(tmp_path).vehicle(BUILTIN)
-    timings = {"open_s": 20, "amber_s": 3, "closed_s": 20}
+    timings = {"cycle_s": 43, "green_share": 20 / 43, "amber_s": 3}
     settings = Settings(speed_step_mps=1, signal_draws=500, event_visibility_m=60)
     loose = Route.model_validate(route([light(d, **timings) for d in (200, 450, 700)]))
     synced = Route.model_validate(
         route(
-            [light(d, wave="A") for d in (200, 450, 700)],
-            [wave(**timings)],
+            [
+                light(200, wave="A", **timings),
+                light(450, wave="A"),
+                light(700, wave="A"),
+            ],
+            [wave()],
         )
     )
     apart = solve(loose, vehicle, settings)

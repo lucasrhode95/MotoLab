@@ -86,8 +86,8 @@ def test_cycle_replay_calibration_and_red_to_green(tmp_path):
                 {
                     "distance_m": 100,
                     "kind": "traffic_light",
-                    "open_s": 12,
-                    "closed_s": 8,
+                    "cycle_s": 30,
+                    "green_share": 0.5,
                     "amber_s": 3,
                 },
             ],
