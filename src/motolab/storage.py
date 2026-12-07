@@ -20,11 +20,12 @@ import yaml
 from filelock import FileLock
 from pydantic import ValidationError
 
-from .domain import Draft, Route, RouteLookup, Vehicle
+from .domain import Draft, Route, RouteLookup, parse_vehicle
 from .optimizer import MODEL_VERSION, OPTIMIZER_VERSION, solve, validate_first_stop
 from .physics import CURVE_METHOD, CurvePoint, TorqueCurve, estimate_curve
 
 BUILTIN = "haojue-chopper-road-150"
+BUILTIN_VEHICLES = (BUILTIN, "hyundai-hb20-1-6-at-2018")
 DATA = files("motolab").joinpath("data")
 PENDING = {"queued", "running"}
 PROGRESS_INTERVAL_S = 0.25
@@ -95,7 +96,7 @@ def default_draft():
 
 def read_vehicle(text):
     try:
-        vehicle = Vehicle.model_validate(yaml.safe_load(text))
+        vehicle = parse_vehicle(yaml.safe_load(text))
     except yaml.YAMLError as exc:
         raise ValueError(f"Invalid vehicle YAML: {exc}") from exc
     estimate_curve(vehicle.engine)
@@ -154,7 +155,7 @@ def require_current_model(request):
 def resolved_inputs(request):
     require_current_model(request)
     authored = Draft.model_validate(request["draft"])
-    vehicle = Vehicle.model_validate(request["vehicle"])
+    vehicle = parse_vehicle(request["vehicle"])
     route = Route.model_validate(request["effective_route"])
     curve_data = request["curve"]
     curve = TorqueCurve(
@@ -319,7 +320,7 @@ class Store:
     def use_run(self, project, run):
         request = read_json(self.run_folder(project, run) / "request.json")
         draft = Draft.model_validate(request["draft"])
-        original = Vehicle.model_validate(request["vehicle"])
+        original = parse_vehicle(request["vehicle"])
         with self.lock:
             try:
                 exact = self.vehicle(draft.vehicle_id) == original
@@ -365,15 +366,18 @@ class Store:
         return None
 
     def vehicle(self, key):
-        if key == BUILTIN:
+        if key in BUILTIN_VEHICLES:
             return read_vehicle(
-                DATA.joinpath(f"{BUILTIN}.yaml").read_text(encoding="utf-8")
+                DATA.joinpath(f"{key}.yaml").read_text(encoding="utf-8")
             )
         path = self.profiles_root / f"{self._id(key)}.yaml"
         return read_vehicle(path.read_text(encoding="utf-8"))
 
     def vehicles(self):
-        records = [{"id": BUILTIN, "builtin": True, "vehicle": self.vehicle(BUILTIN)}]
+        records = [
+            {"id": key, "builtin": True, "vehicle": self.vehicle(key)}
+            for key in BUILTIN_VEHICLES
+        ]
         for path in sorted(self.profiles_root.glob("*.yaml")):
             try:
                 records.append(

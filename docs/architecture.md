@@ -11,6 +11,8 @@ estimates its fuel use and travel time.
 
 The first reference vehicle is the Haojue Chopper Road 150. Editable vehicle
 profiles support additional motorcycles using the same engine technology.
+Cars are a separate vehicle type (`kind: car`) with their own chassis model and
+the same solver. The Hyundai HB20 1.6 AT 2018 is the reference car.
 The [simulation model](simulation.md) specifies the implemented model and
 benchmarks. The architecture also describes future analyses and extensions.
 See the [roadmap](roadmap.md) for scope and acceptance criteria.

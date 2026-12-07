@@ -136,13 +136,13 @@ class Loads:
 
 
 def drive_limits(chassis, normal_n, grade_n, mass, acceleration):
-    """Rear contact traction and remaining front normal force, in newtons."""
+    """Traction of the driven wheels and the remaining front normal force, in newtons."""
     transfer = (
         (mass * acceleration + grade_n) * chassis.cg_height_m / chassis.wheelbase_m
     )
-    rear = np.clip(normal_n * chassis.rear_share + transfer, 0, normal_n)
+    driven = np.clip(chassis.driven_load_n(normal_n, transfer), 0, normal_n)
     front = normal_n * (1 - chassis.rear_share) - transfer
-    return chassis.grip_coefficient * rear, front
+    return chassis.grip_coefficient * driven, front
 
 
 def road_loads(road: LocalRoad, vehicle: Vehicle, speed: float, mass: float) -> Loads:

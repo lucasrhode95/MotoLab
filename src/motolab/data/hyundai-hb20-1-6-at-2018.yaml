@@ -1,0 +1,60 @@
+schema_version: 3
+kind: car
+name: Hyundai HB20 1.6 AT 2018 (manual-shift model)
+description: Brazilian Hyundai HB20 hatch, Gamma 1.6 flex, 6-speed automatic. Modeled as a manual gearbox with a short shift time and clutch-slip launches that stand in for the torque converter. Gasoline figures.
+engine:
+  displacement_cc: 1591
+  idle_rpm: 750
+  redline_rpm: 6500
+  peak_power: {value: 122, unit: cv, rpm: 6000}
+  peak_torque: {value: 16.0, unit: kgf_m, rpm: 4500}
+  fuel_system:
+    kind: injection
+    fuel_cut_rpm: 1400
+  indicated_efficiency: 0.34
+  friction: {constant_bar: 0.6, per_krpm_bar: 0.10, per_krpm2_bar: 0.012}
+  closed_pumping_mep_bar: 0.8
+  crank_inertia_kg_m2: 0.12
+  accessory_power_w: 400
+drivetrain:
+  primary_ratio: 1.0
+  final_ratio: 2.937
+  gears: [4.400, 2.726, 1.834, 1.392, 1.000, 0.772]
+  efficiency: 0.90
+  shift_time_s: 0.4
+  click_time_s: 0.2
+  clutch_capacity_nm: 240
+  clutch_engage_s: 0.05
+chassis:
+  reference_mass_kg: 1071
+  mass_basis: running_order
+  reference_fuel_l: 45
+  tank_l: 50
+  wheel_inertia_kg_m2: 3.6
+  wheel_radius_m: 0.302
+  wheelbase_m: 2.5
+  rear_share: 0.40
+  cg_height_m: 0.5
+  drag_area_m2: 0.66
+  rolling_coefficient: 0.013
+  grip_coefficient: 0.85
+  brake_limit_mps2: 8
+  drive_axle: front
+fuel:
+  name: Brazilian gasoline C, E27 (assumed)
+  density_kg_l: 0.757
+  lower_heating_value_mj_kg: 38.8
+sources: |-
+  Engine, power, torque, transmission, 0-100 km/h and wheelbase: Hyundai HB20 R Spec 2018 catalog. Gamma 1.6 16V flex, 122 cv (gasoline) at 6,000 rpm, 16.0 kgf·m (gasoline) at 4,500 rpm, 6-speed automatic, 10.6 s (ethanol) / 11.0 s (gasoline) from 0 to 100 km/h. The 11.0 s figure is the benchmark for this gasoline profile.
+
+  Displacement of 1,591 cm³ from fichacompleta.com.br (HB20 R Spec 1.6 AT 2018).
+
+  Wheelbase of 2,500 mm, 50 L fuel tank and the 185/60 R15 tyre (rolling radius about 0.302 m) from the 2019 HB20 owner's manual, pp. 8-3 to 8-7. The R Spec may use a larger tyre; that was not confirmed.
+
+  Curb mass of 1,071 kg is from third-party listings, which disagree (1,071 / 1,115 / 1,120 kg). Hyundai does not publish it in these documents. The reference fuel is an assumed 90% fill of the tank.
+
+  Assumed, not sourced: the gear ratios (4.400 / 2.726 / 1.834 / 1.392 / 1.000 / 0.772) and final drive 2.937 are the Hyundai Accent A6GF1 listing, the same gearbox family. Drag area (Cd about 0.32, frontal area about 2.05 m²), rolling coefficient, wheel inertia, crank inertia, friction, indicated efficiency, accessory power, clutch capacity, clutch engagement time (0.05 s), shift time, weight distribution, CG height and grip are estimates for a small front-drive hatch.
+
+  The fuel is Brazilian gasoline C (about 27% ethanol); density and heating value are computed from a gasoline/ethanol blend.
+
+  The automatic gearbox has no model yet. The clutch and shift time stand in for the torque converter and the shift logic, so the driver picks gears freely.

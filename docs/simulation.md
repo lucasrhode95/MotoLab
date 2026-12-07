@@ -109,6 +109,27 @@ cold that narrowed when warm.
   16 N·m crank-side clutch capacity are estimates. Braking still uses both wheels.
   [Haojue owner's manual](https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAJOUE-CHOPPER-ROAD-150.pdf)
   · [Motorcycle load-transfer derivation](https://fenix.tecnico.ulisboa.pt/downloadFile/1407770020547901/Master%20Thesis.pdf).
+- A vehicle profile has a `kind`: `motorcycle` or `car`. Each kind has its own
+  chassis model and its own limits, for example a car's reference mass runs from
+  500 to 4,500 kg. Engine, fuel, drivetrain, start-stop and the solver are shared.
+  Only the traction limit differs. A motorcycle drives its rear wheel. A car sets
+  `drive_axle` to `front`, `rear` or `all`. The driven load is the front share of
+  the normal load minus the transfer (front), the rear share plus the transfer
+  (rear) or the whole normal load (all). Acceleration therefore reduces the
+  traction of a front-drive car. The wheelie guard on the front normal force
+  applies to both kinds.
+- The bundled Hyundai HB20 1.6 AT 2018 is a manual-shift approximation. The
+  automatic gearbox is not modeled: the driver picks gears freely, shifts take
+  0.4 s and the clutch-slip launch stands in for the torque converter. Its
+  gear ratios, drag area, rolling coefficient, inertias and weight distribution
+  are assumptions listed in the profile's sources. A coupled shift costs the
+  drivetrain's fixed clutch engagement (0.28 s on the bike, 0.05 s on the HB20),
+  the crank's synchronization time and the shift time. A hard 0–100 km/h run
+  takes about 13 s on the default 0.5 m/s speed lattice and 12.3 s on a 0.25 m/s
+  one, against 10.5 s from the vehicle model's own full-throttle physics and the
+  catalog's 11.0 s on gasoline. The lattice and the clutch-slip launch cause the
+  difference. Steady cruise on a flat road burns about 20 km/L at 80 km/h and
+  14.5 km/L at 110 km/h, on the optimistic side of real-world figures.
 - A standing start can select 1,800, 2,250, 3,000, 4,500 or 6,000 RPM on the
   bundled bike. The graph charges time and fuel for the initial spin-up.
   It holds the chosen RPM while the clutch slips until the gearbox catches up.
