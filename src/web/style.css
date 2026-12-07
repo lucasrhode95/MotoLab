@@ -70,8 +70,6 @@ dialog::backdrop { background: #080e14a3; }
 .shell:has(> .map-page) { height: 100vh; height: 100dvh; }
 .map-page { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(21rem, 30vw, 28rem) minmax(0, 1fr); gap: clamp(.65rem, 1.2vw, 1.12rem); padding: clamp(.7rem, 1.6vw, 1.35rem) clamp(.75rem, 2vw, 1.6rem); }
 .map-page-form { min-height: 0; display: flex; flex-direction: column; gap: .7rem; }
-.map-page-head { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; }
-.map-page-head h1 { font-size: 1.15rem; margin: 0; }
 .map-page-scroll { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: .9rem; padding-right: .2rem; }
 .map-points { display: grid; gap: .55rem; }
 .map-options { display: grid; gap: .6rem; padding-top: .75rem; border-top: 1px solid var(--divider); }
@@ -89,9 +87,38 @@ button.link-button:hover:not(:disabled) { color: var(--accent); }
 .map-menu { position: absolute; z-index: 600; display: grid; min-width: 11rem; padding: .3rem; border: 1px solid var(--divider); border-radius: .45rem; background: var(--panel); box-shadow: 0 8px 24px var(--shadow); transform: translate(.4rem, .4rem); }
 .map-menu button { justify-content: flex-start; border: 0; background: none; padding: .45rem .6rem; }
 .map-menu button:hover:not(:disabled), .map-menu button:focus-visible { background: var(--accent-muted); }
-.route-pick { cursor: grab; }
-.route-pick span { display: block; width: 100%; height: 100%; box-sizing: border-box; border: 2px solid white; border-radius: 50%; box-shadow: 0 1px 4px #0008; }
-.map-locate { position: absolute; top: .7rem; right: .7rem; z-index: 500; box-shadow: 0 4px 14px var(--shadow); }
+.route-pick.draggable { cursor: grab; }
+.route-point { display: grid; place-items: center; width: 100%; height: 100%; box-sizing: border-box; border: 2px solid white; border-radius: 50%; box-shadow: 0 1px 4px #0008; }
+.route-point svg { width: 78%; height: 78%; }
+.route-point.through { border-width: 1.5px; }
+.route-point.numbered { position: relative; color: white; font: 700 11px/1 system-ui, sans-serif; }
+.route-point.numbered.through { background: white; border-width: 2px; font-size: 10px; }
+.route-point-pause { position: absolute; right: -5px; bottom: -5px; display: grid; place-items: center; width: 11px; height: 11px; border-radius: 50%; background: #2c2466; border: 1px solid white; }
+.route-point-pause svg { width: 100%; height: 100%; }
+.route-point-label .route-point.numbered { font-size: 9px; }
+.route-point-label .route-point.numbered.through { width: 100%; height: 100%; border-width: 1.5px; font-size: 9px; }
+.route-pick .route-point { transition: transform .15s, box-shadow .15s; }
+.route-pick.highlighted .route-point { transform: scale(1.45); box-shadow: 0 0 0 3px var(--accent), 0 2px 8px #000a; }
+.route-pick.highlighted .route-point.through { transform: scale(1.8); }
+.point-label { display: inline-flex; align-items: center; gap: .35rem; }
+.route-point-label { display: inline-grid; place-items: center; width: 1.05rem; height: 1.05rem; }
+.route-point-label .route-point { box-shadow: none; border-width: 1.5px; }
+.route-point-label .route-point.through { width: .6rem; height: .6rem; }
+.map-tools { position: absolute; top: .7rem; right: .7rem; z-index: 500; display: flex; align-items: center; gap: .5rem; }
+.map-tools > * { box-shadow: 0 4px 14px var(--shadow); }
+.map-autodraw { display: flex; align-items: center; gap: .5rem; padding: .35rem .6rem; border: 1px solid var(--divider); border-radius: .45rem; background: var(--panel); color: var(--text); white-space: nowrap; }
+.point-list { display: grid; gap: .55rem; }
+.point-row { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; gap: .35rem; }
+.point-row.dragging { opacity: .45; }
+.point-row.drop-before::before, .point-row.drop-after::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: var(--accent); }
+.point-row.drop-before::before { top: -.33rem; }
+.point-row.drop-after::after { bottom: -.33rem; }
+/* The point's badge and name start at the handle's left edge, above it. */
+.point-row .point-label { margin-left: -1.75rem; }
+.point-actions { display: flex; align-items: center; gap: .6rem; }
+button.drag-handle { align-self: end; width: 1.4rem; min-height: 2.2rem; padding: 0; border: 0; background: none; color: var(--muted); cursor: grab; }
+button.drag-handle:hover:not(:disabled) { color: var(--text); }
+button.drag-handle:active { cursor: grabbing; }
 .map-status { position: absolute; bottom: 1.8rem; left: .7rem; right: .7rem; z-index: 500; padding: .4rem .6rem; border-radius: .4rem; background: var(--panel); }
 .route-event-summary { display: grid; gap: .25rem; padding: .65rem .8rem; border: 1px solid var(--divider); border-radius: .45rem; }
 .route-event-summary small { color: var(--muted); }

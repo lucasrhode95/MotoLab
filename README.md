@@ -50,14 +50,27 @@ offers the rebuild. Close a warning with its × button. Warnings use yellow
 throughout MotoLab; errors stay red.
 
 The picker is its own page, at `/projects/<id>/map`: the points and options on
-the left, the map on the right. **Back to route** or the browser's back button
+the left, the map on the right. **Cancel** or the browser's back button
 returns to the editor and asks first if you built a route without using it.
+The **i** next to **Add stop** sums up the map controls.
 
 Search for an address or place in the
 **Start** and **Destination** fields, or click the map: a small menu offers
 **Start here**, **Destination here** and **Add stop here**. A new stop goes
 where it falls along the current road path. Drag the start, the destination or
-a stop on the map to move it.
+a stop on the map to move it. The pins read like a media player: play for the
+start, pause for a stop, a small dot for a 0 s pass-through, and a square for
+the destination. Stops are numbered 1 to N in route order, on the pin and on
+the field. The same badges label the fields, and the pin of the field
+you are editing grows and gets a ring.
+
+Drag a field's handle to reorder the points, or focus the handle and press the
+up and down arrow keys. Any point can move, the start and the destination
+included, and the stops are renumbered.
+
+**Auto-draw route**, at the top of the map, redraws the road path after every
+change. Turn it off to save provider calls: the map then shows only the points,
+and the route appears on **Build route**. The choice is kept on this browser.
 The picker can center on your device with browser permission. Without it, the
 picker opens on the current route, the last area you chose on this browser, or a
 world view. Address searches go to [Photon](https://github.com/komoot/photon)
@@ -125,6 +138,12 @@ roughly 400 m, without rounding to fixed speed increments. The importer has no
 live or historical traffic feed. Departure time selects the weather forecast
 and does not change OSRM's path.
 Open-Meteo's free tier is limited per IP address and for non-commercial use.
+Elevation is sampled every 90 m, about the terrain model's resolution, and
+interpolated linearly in between. A route longer than about 54 km gets 600
+evenly spaced samples instead, Open-Meteo's budget of about 600 points per
+minute. The spacing and the cap are constants in `route_import.py`. When a
+second import or the weather forecast goes over the minute's budget, the import
+shows the wait, retries a minute later, and fails after three refused retries.
 
 ## Run from PyCharm
 

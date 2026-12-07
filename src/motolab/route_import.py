@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from math import atan2, ceil, cos, degrees, radians, sin
 from re import DOTALL, IGNORECASE, fullmatch, search
+from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -47,6 +48,16 @@ USER_AGENT = "MotoLab route import"
 MIN_STOP_SPACING_M = 20.0
 EARTH_RADIUS_M = 6_371_000.0
 ELEVATION_BATCH = 100  # Open-Meteo accepts up to 100 points per elevation call.
+# Copernicus DEM cells are about 90 m, so denser elevation samples add calls,
+# not detail. Route points between samples are interpolated.
+ELEVATION_SPACING_M = 90.0
+# Open-Meteo's per-minute budget. Routes longer than this many samples at
+# ELEVATION_SPACING_M (about 54 km) get this many, spread evenly.
+ELEVATION_MAX_POINTS = 600
+# Open-Meteo weighs a call by its number of points and allows 600 per minute, so
+# a long route exceeds the minute's budget. The budget refills a minute later.
+RATE_LIMIT_WAIT_S = 61
+RATE_LIMIT_RETRIES = 3
 WEATHER_SPACING_M = 3000.0
 SPEED_SPACING_M = 400.0  # Shortest stretch with its own speed band.
 MAX_GRADE = (
@@ -65,6 +76,10 @@ class ImportFailed(ValueError):
     """A provider could not supply the route data."""
 
 
+class RateLimited(ImportFailed):
+    """A provider refused the request because too many came in too fast."""
+
+
 def _ignore_progress(step, done=None, total=None, note=None):
     """Default import progress callback that does nothing."""
 
@@ -80,13 +95,33 @@ def fetch_json(url, params):
             reason = json.load(error).get("reason") or error.reason
         except (ValueError, AttributeError):
             reason = error.reason
-        raise ImportFailed(
-            f"{url.split('/')[2]} refused the request: {reason}"
-        ) from error
+        failure = RateLimited if error.code == 429 else ImportFailed
+        raise failure(f"{url.split('/')[2]} refused the request: {reason}") from error
     except (URLError, TimeoutError) as error:
         raise ImportFailed(
             f"{url.split('/')[2]} could not be reached: {error}"
         ) from error
+
+
+def fetch_patiently(fetch, url, params, notify):
+    """Fetch, waiting out a provider's rate limit a few times before failing."""
+    for attempt in range(RATE_LIMIT_RETRIES + 1):
+        try:
+            reply = fetch(url, params)
+        except RateLimited:
+            if attempt == RATE_LIMIT_RETRIES:
+                raise
+            # Count down each second so the wait shows progress.
+            for left in range(RATE_LIMIT_WAIT_S, 0, -1):
+                notify(
+                    f"{urlsplit(url).hostname} rate limit reached. "
+                    f"Retrying in {left} s."
+                )
+                sleep(1)
+        else:
+            if attempt:
+                notify("")
+            return reply
 
 
 @dataclass(frozen=True)
@@ -212,17 +247,20 @@ def bearing(lat1, lon1, lat2, lon2):
     return degrees(atan2(x, y)) % 360
 
 
-def resample(coordinates, spacing):
+def resample(coordinates, spacing, max_points=None):
     """Points every ``spacing`` metres along a path of (lat, lon) pairs.
 
     Returns distances along the path, latitudes and longitudes. The last
-    point is the path's end.
+    point is the path's end. With ``max_points``, a path that needs more
+    points gets that many, evenly spaced.
     """
     path = np.asarray(coordinates, dtype=float)
     steps = haversine(path[:-1, 0], path[:-1, 1], path[1:, 0], path[1:, 1])
     along = np.r_[0.0, np.cumsum(steps)]
     total = along[-1]
     count = max(2, int(np.ceil(total / spacing)) + 1)
+    if max_points is not None:
+        count = min(count, max_points)
     distances = np.r_[np.arange(count - 1) * total / (count - 1), total]
     return (
         distances,
@@ -884,24 +922,33 @@ def import_route(
     if total > 250_000:
         raise ImportFailed("Routes longer than 250 km are not supported yet.")
 
+    sampled, sample_latitudes, sample_longitudes = resample(
+        path, ELEVATION_SPACING_M, ELEVATION_MAX_POINTS
+    )
+    sampled = sampled * segment_ends[-1] / sampled[-1]
     elevation = []
-    batches = ceil(len(latitudes) / ELEVATION_BATCH)
+    batches = ceil(len(sampled) / ELEVATION_BATCH)
     report("elevation", 0, batches)
-    for batch, first in enumerate(range(0, len(latitudes), ELEVATION_BATCH)):
+    for batch, first in enumerate(range(0, len(sampled), ELEVATION_BATCH)):
         chunk = slice(first, first + ELEVATION_BATCH)
-        reply = fetch(
+        reply = fetch_patiently(
+            fetch,
             ELEVATION_URL,
             {
-                "latitude": ",".join(f"{x:.6f}" for x in latitudes[chunk]),
-                "longitude": ",".join(f"{x:.6f}" for x in longitudes[chunk]),
+                "latitude": ",".join(f"{x:.6f}" for x in sample_latitudes[chunk]),
+                "longitude": ",".join(f"{x:.6f}" for x in sample_longitudes[chunk]),
             },
+            lambda text: report("elevation", note=text),
         )
         if reply.get("error"):
             raise ImportFailed(f"Open-Meteo elevation: {reply.get('reason')}")
         elevation += reply["elevation"]
         report("elevation", batch + 1, batches)
     raw["elevation"] = elevation
-    heights = smooth_elevation(distances, np.asarray(elevation, dtype=float))
+    heights = smooth_elevation(
+        distances,
+        np.interp(distances, sampled, np.asarray(elevation, dtype=float)),
+    )
 
     fields = {float(d): {} for d in distances}
     for d, h in zip(distances, heights, strict=True):
@@ -923,7 +970,8 @@ def import_route(
         idx = [int(np.argmin(abs(distances - d))) for d in weather_points]
         travel = headings(latitudes, longitudes)
         days = max(1, (departure.date() - datetime.now(timezone.utc).date()).days + 2)
-        forecast = fetch(
+        forecast = fetch_patiently(
+            fetch,
             FORECAST_URL,
             {
                 "latitude": ",".join(f"{latitudes[i]:.5f}" for i in idx),
@@ -934,6 +982,7 @@ def import_route(
                 "forecast_days": min(16, days),
                 "past_days": 1,
             },
+            lambda text: report("weather", note=text),
         )
         forecasts = forecast if isinstance(forecast, list) else [forecast]
         if any(item.get("error") for item in forecasts):

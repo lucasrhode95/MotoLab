@@ -10,10 +10,14 @@ from motolab.api import create_app
 from motolab.domain import RouteLookup, Settings
 from motolab.optimizer import solve
 from motolab.route_import import (
+    ELEVATION_SPACING_M,
     MAX_GRADE,
+    RATE_LIMIT_RETRIES,
+    RATE_LIMIT_WAIT_S,
     WIND_HEIGHT_FACTOR,
     ImportFailed,
     Place,
+    RateLimited,
     bearing,
     estimate_curvature,
     haversine,
@@ -545,6 +549,49 @@ def test_import_builds_a_route_the_simulator_accepts(tmp_path):
     assert result["feasible"]
 
 
+def elevation_requests(**options):
+    """Import the test route; return it and the longitudes sent for elevation."""
+    provider, asked = (
+        fake_provider(elevation=lambda lat, lon: 700 + (lon - START.longitude) * 2000),
+        [],
+    )
+
+    def fetch(url, params):
+        if url.endswith("elevation"):
+            asked.extend(float(x) for x in params["longitude"].split(","))
+        return provider(url, params)
+
+    route, _ = import_route(START, END, fetch=fetch, **options)
+    gaps = np.diff(
+        haversine(START.latitude, START.longitude, START.latitude, np.array(asked))
+    )
+    return route, asked, gaps
+
+
+def test_elevation_is_sampled_at_dem_resolution_and_interpolated():
+    route, asked, gaps = elevation_requests()
+    # About 2,040 m at no more than 90 m: 23 even gaps of about 89 m.
+    assert len(asked) == 24
+    assert gaps == pytest.approx(gaps.mean(), rel=0.01)
+    assert gaps.max() <= ELEVATION_SPACING_M
+    assert asked[0] == pytest.approx(START.longitude)
+    assert asked[-1] == pytest.approx(END.longitude)
+    # Every 50 m route point still gets a height, between the samples too.
+    lookup = RouteLookup(route)
+    assert lookup.at(1025).elevation_m > lookup.at(1000).elevation_m
+
+
+def test_long_route_elevation_is_capped_and_spread_evenly(monkeypatch):
+    # A 2 km route with a 5-point cap stands in for a route over 54 km.
+    monkeypatch.setattr("motolab.route_import.ELEVATION_MAX_POINTS", 5)
+    route, asked, gaps = elevation_requests()
+    assert len(asked) == 5
+    assert gaps == pytest.approx(route.length_m / 4, rel=0.03)
+    assert asked[-1] == pytest.approx(END.longitude)
+    lookup = RouteLookup(route)
+    assert lookup.at(1500).elevation_m > lookup.at(500).elevation_m
+
+
 def test_import_without_departure_skips_weather():
     fetch = fake_provider()
     route, raw = import_route(START, END, fetch=fetch)
@@ -577,6 +624,72 @@ def test_provider_errors_are_reported():
 
     with pytest.raises(ImportFailed, match="limit exceeded"):
         import_route(START, END, fetch=refusing)
+
+
+MINUTELY = (
+    "api.open-meteo.com refused the request: Minutely API request limit exceeded."
+)
+
+
+def test_rate_limited_elevation_waits_a_minute_and_retries(monkeypatch):
+    waits, notes = [], []
+    monkeypatch.setattr("motolab.route_import.sleep", waits.append)
+    provider, refused = fake_provider(), []
+
+    def throttled(url, params):
+        if url.endswith("elevation") and not refused:
+            refused.append(url)
+            raise RateLimited(MINUTELY)
+        return provider(url, params)
+
+    def progress(step, done=None, total=None, note=None):
+        if note is not None:
+            notes.append((step, note))
+
+    route, _ = import_route(START, END, fetch=throttled, progress=progress)
+    assert route.length_m > 0
+    # The wait counts down one second at a time, then the note clears.
+    assert waits == [1] * RATE_LIMIT_WAIT_S
+    assert notes == [
+        ("elevation", f"api.open-meteo.com rate limit reached. Retrying in {left} s.")
+        for left in range(RATE_LIMIT_WAIT_S, 0, -1)
+    ] + [("elevation", "")]
+
+
+def test_rate_limit_that_persists_fails_the_import(monkeypatch):
+    waits = []
+    monkeypatch.setattr("motolab.route_import.sleep", waits.append)
+    provider = fake_provider()
+
+    def throttled(url, params):
+        if url.endswith("elevation"):
+            raise RateLimited(MINUTELY)
+        return provider(url, params)
+
+    with pytest.raises(RateLimited, match="Minutely"):
+        import_route(START, END, fetch=throttled)
+    assert sum(waits) == RATE_LIMIT_RETRIES * RATE_LIMIT_WAIT_S
+
+
+def test_http_429_is_reported_as_a_rate_limit(monkeypatch):
+    from urllib.error import HTTPError
+
+    from motolab.route_import import ELEVATION_URL, fetch_json
+
+    def refuse(request, timeout):
+        raise HTTPError(
+            request.full_url,
+            429,
+            "Too Many Requests",
+            {},
+            BytesIO(
+                b'{"error": true, "reason": "Minutely API request limit exceeded."}'
+            ),
+        )
+
+    monkeypatch.setattr("motolab.route_import.urlopen", refuse)
+    with pytest.raises(RateLimited, match=MINUTELY):
+        fetch_json(ELEVATION_URL, {"latitude": "0", "longitude": "0"})
 
 
 @pytest.mark.parametrize(
