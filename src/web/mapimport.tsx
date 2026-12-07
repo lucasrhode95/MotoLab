@@ -4,8 +4,8 @@ import type { Endpoint } from "./addresssearch";
 import { Balloon, Check, Notice, Numeric } from "./inputs";
 import { api, bounds, speedTargetCoverage } from "./model";
 import type { ImportJob, ImportStepKey, ImportStepState, Route, RouteEvent, Track, Waypoint } from "./model";
-import { RouteMap, valueOnTrack } from "./routemap";
-import type { MapClick, MapView, PointRef, Spot } from "./routemap";
+import { PointBadge, RouteMap, pointKind, valueOnTrack } from "./routemap";
+import type { MapClick, MapView, PointRef, Spot, StopSpot } from "./routemap";
 
 const locationKey = "motolab.recentRouteArea";
 const maxStops = 10;
@@ -110,6 +110,10 @@ export function MapPage({ track, waypoints = [], leave, imported, building }: {
     ? waypoints.map(waypoint => ({ point: fromRoute(waypoint.distance_m), wait: waypoint.wait_s }))
     : []);
   const [menu, setMenu] = useState<MapClick | null>(null);
+  const [focused, setFocused] = useState<PointRef | null>(null);
+  /** Focus handlers that highlight a point's pin while its fields have focus. */
+  const focusOn = (point: PointRef) => (inside: boolean) =>
+    setFocused(previous => inside ? point : previous === point ? null : previous);
   const [center, setCenter] = useState<MapView | null>(recentArea);
   const pendingLocation = useRef<AbortController | null>(null);
   const [locationStatus, setLocationStatus] = useState("");
@@ -127,6 +131,8 @@ export function MapPage({ track, waypoints = [], leave, imported, building }: {
   const busy = starting || job?.status === "running";
   const [error, setError] = useState("");
   const stopPoints = useMemo(() => stops.flatMap(stop => stop.point ? [stop.point] : []), [stops]);
+  const stopPins = useMemo<StopSpot[]>(() => stops.flatMap((stop, index) =>
+    stop.point ? [{ lat: stop.point.lat, lng: stop.point.lng, index, wait: stop.wait }] : []), [stops]);
   const stopsReady = stopPoints.length === stops.length;
   const stopKey = stopPoints.map(point => `${point.lat},${point.lng}`).join("|");
   const endpoints = start && end && stopsReady ? {
@@ -315,9 +321,10 @@ export function MapPage({ track, waypoints = [], leave, imported, building }: {
       </div>
       <div className="map-page-scroll">
         <div className="map-points">
-          <AddressSearch label="Start" selected={start} near={near} disabled={busy} pick={point => pickEndpoint("start", point, true)} />
-          {stops.map((stop, index) => <div className="stop-row" key={index}>
-            <AddressSearch label={`Stop ${index + 1}`} selected={stop.point} near={near} disabled={busy}
+          <AddressSearch label="Start" icon={<PointBadge kind="start" />} focus={focusOn("start")} selected={start} near={near} disabled={busy} pick={point => pickEndpoint("start", point, true)} />
+          {stops.map((stop, index) => <div className="stop-row" key={index} onFocus={() => focusOn(index)(true)}
+            onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) focusOn(index)(false); }}>
+            <AddressSearch label={`Stop ${index + 1}`} icon={<PointBadge kind={pointKind(stop.wait)} />} selected={stop.point} near={near} disabled={busy}
               pick={point => pickStop(index, point, true)} />
             <Numeric label="Wait (s)" min={0} max={3600} step={1} value={stop.wait} disabled={busy}
               help="How long the trip halts here before it drives on. 0 passes through without stopping: use it to steer the road a different way."
@@ -325,7 +332,7 @@ export function MapPage({ track, waypoints = [], leave, imported, building }: {
             <button type="button" className="icon-button" disabled={busy} aria-label={`Remove stop ${index + 1}`}
               onClick={() => changeStops(previous => previous.filter((_, at) => at !== index))}>×</button>
           </div>)}
-          <AddressSearch label="Destination" selected={end} near={near} disabled={busy} pick={point => pickEndpoint("end", point, true)} />
+          <AddressSearch label="Destination" icon={<PointBadge kind="end" />} focus={focusOn("end")} selected={end} near={near} disabled={busy} pick={point => pickEndpoint("end", point, true)} />
           {stops.length < maxStops && <button type="button" disabled={busy}
             onClick={() => changeStops(previous => [...previous, { point: null, wait: defaultWait }])}>＋ Add stop</button>}
           <small className="muted">You can also click the map to set the start, the destination or a stop there, and drag a point to move it. A stop halts the trip for its wait time; with 0 s it only steers the road.</small>
@@ -384,7 +391,7 @@ export function MapPage({ track, waypoints = [], leave, imported, building }: {
       </div>
     </section>
     <div className="map-page-map">
-      <RouteMap label="Pick route points" track={built?.route.track ?? (start || end ? preview : track)} events={built?.route.events} start={start} end={end} stops={stopPoints}
+      <RouteMap label="Pick route points" track={built?.route.track ?? (start || end ? preview : track)} events={built?.route.events} start={start} end={end} stops={stopPins} highlight={focused}
         center={center} onDrag={() => { pendingLocation.current?.abort(); setLocationStatus(""); setMenu(null); }}
         pick={click => { if (!busy) setMenu(click); }}
         move={busy ? undefined : (point: PointRef, spot: Spot) => {

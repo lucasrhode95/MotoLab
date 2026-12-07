@@ -57,7 +57,10 @@ Search for an address or place in the
 **Start** and **Destination** fields, or click the map: a small menu offers
 **Start here**, **Destination here** and **Add stop here**. A new stop goes
 where it falls along the current road path. Drag the start, the destination or
-a stop on the map to move it.
+a stop on the map to move it. The pins read like a media player: play for the
+start, pause for a stop, a small dot for a 0 s pass-through, and a square for
+the destination. The same badges label the fields, and the pin of the field
+you are editing grows and gets a ring.
 The picker can center on your device with browser permission. Without it, the
 picker opens on the current route, the last area you chose on this browser, or a
 world view. Address searches go to [Photon](https://github.com/komoot/photon)

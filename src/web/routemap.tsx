@@ -27,13 +27,38 @@ export function valueOnTrack(track: Track, distance: number): Spot {
   return { lat: startLat + (lat - startLat) * share, lng: startLng + deltaLng * share };
 }
 
-const noSpots: Spot[] = [];
+/** A stop on the map: its index in the stop list and its wait, where 0 passes through. */
+export type StopSpot = Spot & { index: number; wait: number };
+const noSpots: StopSpot[] = [];
 
-export function RouteMap({ label = "Route map", track = emptyTrack, distance = null, distanceRange, events = [], start, end, stops = noSpots, pick, move, center, onDrag }: {
-  label?: string; track?: Track; distance?: number | null; start?: Spot | null; end?: Spot | null; stops?: Spot[];
+/** How a route point looks: play for the start, pause for a stop, a dot to pass through, a square to finish. */
+export type PointKind = "start" | "stop" | "through" | "end";
+const pointColors: Record<PointKind, string> = { start: "#187361", stop: "#5b4bb7", through: "#5b4bb7", end: "#9c4b08" };
+const glyphs: Record<PointKind, string> = {
+  start: '<path d="M6.2 4.2v7.6l6-3.8z"/>',
+  stop: '<rect x="4.6" y="4.2" width="2.4" height="7.6" rx=".6"/><rect x="9" y="4.2" width="2.4" height="7.6" rx=".6"/>',
+  through: "",
+  end: '<rect x="4.6" y="4.6" width="6.8" height="6.8" rx="1"/>',
+};
+export const pointKind = (wait: number): PointKind => wait > 0 ? "stop" : "through";
+
+/** The badge as HTML, shared by the map pins and the labels beside the inputs. */
+export function pointBadge(kind: PointKind) {
+  return `<span class="route-point ${kind}" style="background:${pointColors[kind]}">` +
+    (glyphs[kind] ? `<svg viewBox="0 0 16 16" fill="white" aria-hidden="true">${glyphs[kind]}</svg>` : "") + "</span>";
+}
+
+export function PointBadge({ kind }: { kind: PointKind }) {
+  return <span className="route-point-label" aria-hidden="true" dangerouslySetInnerHTML={{ __html: pointBadge(kind) }} />;
+}
+
+export function RouteMap({ label = "Route map", track = emptyTrack, distance = null, distanceRange, events = [], start, end, stops = noSpots, pick, move, highlight = null, center, onDrag }: {
+  label?: string; track?: Track; distance?: number | null; start?: Spot | null; end?: Spot | null; stops?: StopSpot[];
   distanceRange?: [number, number]; events?: RouteEvent[]; pick?: (click: MapClick) => void; center?: MapView | null; onDrag?: () => void;
   /** Makes the start, destination and stops draggable, and reports where one was dropped. */
   move?: (point: PointRef, spot: Spot) => void;
+  /** The route point whose field has focus, drawn larger on the map. */
+  highlight?: PointRef | null;
 }) {
   const holder = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
@@ -43,6 +68,7 @@ export function RouteMap({ label = "Route map", track = emptyTrack, distance = n
   const marker = useRef<L.CircleMarker | null>(null);
   const onPick = useRef(pick);
   onPick.current = pick;
+  const pins = useRef(new Map<PointRef, L.Marker>());
   const onMove = useRef(move);
   onMove.current = move;
   const draggable = !!move;
@@ -111,21 +137,25 @@ export function RouteMap({ label = "Route map", track = emptyTrack, distance = n
     const group = picks.current;
     if (!group) return;
     group.clearLayers();
-    const marks: [Spot | null | undefined, string, string, PointRef][] = [
-      [start, "Start", "#187361", "start"],
-      ...stops.map((stop, index): [Spot, string, string, PointRef] => [stop, `Stop ${index + 1}`, "#5b4bb7", index]),
-      [end, "Destination", "#9c4b08", "end"],
+    pins.current.clear();
+    const marks: [Spot | null | undefined, string, PointKind, PointRef][] = [
+      [start, "Start", "start", "start"],
+      ...stops.map((stop): [Spot, string, PointKind, PointRef] => [
+        stop, `Stop ${stop.index + 1} · ${stop.wait > 0 ? `waits ${stop.wait} s` : "passes through"}`, pointKind(stop.wait), stop.index,
+      ]),
+      [end, "Destination", "end", "end"],
     ];
-    for (const [point, text, color, ref] of marks) {
+    for (const [point, text, kind, ref] of marks) {
       if (!point) continue;
-      if (!draggable) {
-        L.circleMarker(point, { radius: 7, color: "white", fillColor: color, fillOpacity: 1 }).addTo(group).bindTooltip(text);
-        continue;
-      }
+      const size = kind === "through" ? 12 : 22;
       const pin = L.marker(point, {
-        draggable: true, keyboard: false, title: `${text}: drag to move`,
-        icon: L.divIcon({ className: "route-pick", html: `<span style="background:${color}"></span>`, iconSize: [18, 18], iconAnchor: [9, 9] }),
+        draggable, keyboard: false, title: draggable ? `${text}: drag to move` : text,
+        // Pass-through dots sit under the stops and ends, so those stay easy to grab.
+        zIndexOffset: kind === "through" ? 0 : 500,
+        icon: L.divIcon({ className: `route-pick${draggable ? " draggable" : ""}`, html: pointBadge(kind), iconSize: [size, size], iconAnchor: [size / 2, size / 2] }),
       }).addTo(group).bindTooltip(text);
+      pins.current.set(ref, pin);
+      if (!draggable) continue;
       // A click, or a jitter of a few pixels, leaves the point and its address as they are.
       pin.on("dragend", () => {
         const view = map.current!;
@@ -138,6 +168,15 @@ export function RouteMap({ label = "Route map", track = emptyTrack, distance = n
       });
     }
   }, [start, end, stops, draggable]);
+
+  // A class toggle rather than new markers, so a drag that blurs the field keeps going.
+  useEffect(() => {
+    for (const [ref, pin] of pins.current) {
+      const on = ref === highlight;
+      pin.getElement()?.classList.toggle("highlighted", on);
+      pin.setZIndexOffset(on ? 1000 : pin.getElement()?.querySelector(".through") ? 0 : 500);
+    }
+  }, [highlight, start, end, stops, draggable]);
 
   useEffect(() => {
     const group = eventMarkers.current;

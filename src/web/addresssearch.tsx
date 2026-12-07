@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { api } from "./model";
 import type { Spot } from "./routemap";
 
 export type Endpoint = Spot & { label: string };
 
-export function AddressSearch({ label, selected, near, pick, disabled }: {
-  label: string; selected: Endpoint | null; near?: Spot | null;
+export function AddressSearch({ label, icon, selected, near, pick, disabled, focus }: {
+  label: string; icon?: ReactNode; selected: Endpoint | null; near?: Spot | null;
+  /** Reports when focus enters (true) or leaves (false) the field and its matches. */
+  focus?: (inside: boolean) => void;
   pick: (endpoint: Endpoint) => void; disabled: boolean;
 }) {
   const [query, setQuery] = useState("");
@@ -48,8 +51,10 @@ export function AddressSearch({ label, selected, near, pick, disabled }: {
     }
   }
 
-  return <form className="address-search" onSubmit={event => { event.preventDefault(); void search(); }}>
-    <label>{label}
+  return <form className="address-search" onSubmit={event => { event.preventDefault(); void search(); }}
+    onFocus={() => focus?.(true)}
+    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) focus?.(false); }}>
+    <label><span className="point-label">{icon}{label}</span>
       <input type="search" placeholder="Address, place or coordinates" value={query} maxLength={200} disabled={disabled}
         onChange={event => { reset(); setQuery(event.target.value); }} />
     </label>

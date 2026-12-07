@@ -89,8 +89,17 @@ button.link-button:hover:not(:disabled) { color: var(--accent); }
 .map-menu { position: absolute; z-index: 600; display: grid; min-width: 11rem; padding: .3rem; border: 1px solid var(--divider); border-radius: .45rem; background: var(--panel); box-shadow: 0 8px 24px var(--shadow); transform: translate(.4rem, .4rem); }
 .map-menu button { justify-content: flex-start; border: 0; background: none; padding: .45rem .6rem; }
 .map-menu button:hover:not(:disabled), .map-menu button:focus-visible { background: var(--accent-muted); }
-.route-pick { cursor: grab; }
-.route-pick span { display: block; width: 100%; height: 100%; box-sizing: border-box; border: 2px solid white; border-radius: 50%; box-shadow: 0 1px 4px #0008; }
+.route-pick.draggable { cursor: grab; }
+.route-point { display: grid; place-items: center; width: 100%; height: 100%; box-sizing: border-box; border: 2px solid white; border-radius: 50%; box-shadow: 0 1px 4px #0008; }
+.route-point svg { width: 78%; height: 78%; }
+.route-point.through { border-width: 1.5px; }
+.route-pick .route-point { transition: transform .15s, box-shadow .15s; }
+.route-pick.highlighted .route-point { transform: scale(1.45); box-shadow: 0 0 0 3px var(--accent), 0 2px 8px #000a; }
+.route-pick.highlighted .route-point.through { transform: scale(1.8); }
+.point-label { display: inline-flex; align-items: center; gap: .35rem; }
+.route-point-label { display: inline-grid; place-items: center; width: 1.05rem; height: 1.05rem; }
+.route-point-label .route-point { box-shadow: none; border-width: 1.5px; }
+.route-point-label .route-point.through { width: .6rem; height: .6rem; }
 .map-locate { position: absolute; top: .7rem; right: .7rem; z-index: 500; box-shadow: 0 4px 14px var(--shadow); }
 .map-status { position: absolute; bottom: 1.8rem; left: .7rem; right: .7rem; z-index: 500; padding: .4rem .6rem; border-radius: .4rem; background: var(--panel); }
 .route-event-summary { display: grid; gap: .25rem; padding: .65rem .8rem; border: 1px solid var(--divider); border-radius: .45rem; }
