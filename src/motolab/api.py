@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -57,7 +57,6 @@ class AddressSearch(Input):
 class RouteImport(RouteEndpoints):
     departure: AwareDatetime | None = None
     name: Name | None = None
-    road_condition: Literal["forecast", "dry", "wet"] | None = None
     min_speed_fraction: Fraction = 0.5
 
 
@@ -147,7 +146,6 @@ class ImportJobs:
                 stops=request.stop_places(),
                 departure=request.departure,
                 name=request.name,
-                road_condition=request.road_condition,
                 min_speed_fraction=request.min_speed_fraction,
                 cached_overpass=self.store.cached_overpass,
                 progress=self._report(key),

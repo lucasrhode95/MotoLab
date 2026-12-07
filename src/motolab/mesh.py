@@ -98,7 +98,7 @@ def distance_mesh(
         for end, road in zip(knots[1:], roads, strict=True):
             target = (
                 max(1.0, road.band[1])
-                if road.band and settings.use_speed_targets
+                if road.band and road.band[1] is not None and settings.use_speed_targets
                 else 14.0
             )
             while result[-1] < end:

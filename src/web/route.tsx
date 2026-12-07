@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, PointerEvent } from "react";
 import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Series } from "./chart";
-import { Balloon, Check, Field as InputField, Numeric, RoadConditionInput } from "./inputs";
+import { Balloon, Check, Field as InputField, Numeric } from "./inputs";
 import { RouteMap } from "./routemap";
-import { api, bounds, downloadRoute, effectiveMinimumValues, mappedLimitValues, number, sectionsFromLimits } from "./model";
-import type { Conditions, Draft, Field, MinSpeedOverride, Point, RoadConditionOverride, Route, RouteEvent, Settings } from "./model";
+import { api, bounds, downloadRoute, isSpeedField, number, offField, speedFields, speedTargetAt, speedTargetValues } from "./model";
+import type { Draft, Field, Point, RoadCondition, Route, RouteEvent, Settings, SpeedField, TargetOff } from "./model";
 
-const speedFields = ["min_speed_mps", "reference_speed_mps", "max_speed_mps"] as const;
+/** A point's measurements and speed-target switches, without its distance. */
+type Values = Omit<Point, "distance_m">;
+type Conditions = Values;
 const defaultValues: Conditions = {
   elevation_m: 0, temperature_k: 293.15, headwind_mps: 0, curvature_per_m: 0,
 };
@@ -19,24 +21,57 @@ const groups: Group[] = [
   { title: "Headwind", unit: "km/h", fields: ["headwind_mps"], padding: 5 },
   { title: "Curvature", unit: "1/km", fields: ["curvature_per_m"], padding: 2 },
 ];
-const mappedSpeedGroup: Group = {
-  ...groups[0], fields: ["reference_speed_mps"], names: ["Average (routing estimate)"],
+/** One group per speed target, so editing or dragging a marker changes only its own line. */
+const speedFieldGroup = (index: number): Group => ({ ...groups[0], fields: [speedFields[index]], names: [groups[0].names![index]] });
+const speedFieldGroups: Record<SpeedField, Group> = {
+  min_speed_mps: speedFieldGroup(0), reference_speed_mps: speedFieldGroup(1), max_speed_mps: speedFieldGroup(2),
 };
+const emptySpeedRange: [number, number] = [0, 100];
 const fieldBounds: Record<Field, [number, number]> = {
   min_speed_mps: [0, 300], reference_speed_mps: [0.00001, 300], max_speed_mps: [0.00001, 500],
   elevation_m: [-500, 5000], temperature_k: [233.15, 333.15], headwind_mps: [-60, 60],
   curvature_per_m: [0, 1],
 };
 const measurementHelp: Record<Field, string> = {
-  min_speed_mps: "Preferred lower speed. Staying below it adds a penalty that grows with the shortfall and time spent there.",
-  reference_speed_mps: "Preferred cruising speed. Deviations outside the average speed tolerance in Simulation → Rider add a penalty.",
-  max_speed_mps: "Preferred upper speed. Staying above it adds a penalty that grows with the excess and time spent there.",
+  min_speed_mps: "Preferred lower speed. Staying below it adds a penalty that grows with the shortfall and time spent there. Leave blank for no minimum point here.",
+  reference_speed_mps: "Preferred cruising speed. Deviations outside the average speed tolerance in Simulation → Rider add a penalty. Leave blank for no average point here.",
+  max_speed_mps: "Preferred upper speed. Staying above it adds a penalty that grows with the excess and time spent there. Leave blank for no maximum point here.",
   elevation_m: "Height above sea level. Changes in altitude determine the road slope. Altitude also affects estimated air pressure.",
   temperature_k: "Outside air temperature. It affects air density, aerodynamic drag, and the engine's available torque.",
   headwind_mps: "Wind along the route. Positive values blow against the motorcycle. Negative values are a tailwind.",
   curvature_per_m: "Radius in metres. Smaller radii mean tighter turns. Enter 0 for a straight road. Curvature blends between adjacent points.",
 };
-const speedHelp = "The solid line is the cruising target. The dashed lines show the preferred band. Turn the switch off to keep the values and ignore them during simulation.";
+const speedHelp = "Minimum, average and maximum are separate lines. Each value holds until that line's next point; the first value also covers the start. A gap means no target there, so no penalty. Turn the switch off to keep the values and ignore them during simulation.";
+const offOptions: [TargetOff | null, string, string][] = [
+  ["before", "No target before this point", "M1 6h7"],
+  [null, "Normal: the value holds until the next point", ""],
+  ["after", "No target after this point", "M16 6h7"],
+];
+
+/** Three-way switch: no target before the point, the normal step, or no target after it. */
+function TargetOffSwitch({ label, value, disabled, change }: {
+  label: string; value: TargetOff | null; disabled: boolean; change: (value: TargetOff | null) => void;
+}) {
+  return <div className="target-off">
+    <span>{label}</span>
+    <div role="radiogroup" aria-label={label} className="target-off-options">{offOptions.map(([option, text, gap]) =>
+      <button key={String(option)} type="button" role="radio" aria-checked={value === option} aria-label={text} title={text}
+        disabled={disabled} onClick={() => change(option)}>
+        <svg viewBox="0 0 24 12" aria-hidden="true">
+          <path d={["M1 6h7", "M16 6h7"].filter(part => part !== gap).join("")} />
+          {gap && <path d={gap} strokeDasharray="1.5 2" opacity={0.55} />}
+          <circle cx="12" cy="6" r="2.6" />
+        </svg>
+      </button>)}</div>
+  </div>;
+}
+/** Smallest change a drag or click makes to a value, in the units the chart shows. */
+type StepField = Field | "road_condition";
+const fieldStep: Record<StepField, number> = {
+  min_speed_mps: 0.1, reference_speed_mps: 0.1, max_speed_mps: 0.1, elevation_m: 0.1, temperature_k: 0.1,
+  headwind_mps: 0.1, curvature_per_m: 0.01, road_condition: 1,
+};
+const snap = (field: StepField, value: number) => Math.round(value / fieldStep[field]) * fieldStep[field];
 const ui = (field: Field, value: number) => field.endsWith("_mps") ? value * 3.6 : field === "temperature_k" ? value - 273.15 : field === "curvature_per_m" ? value * 1000 : value;
 const si = (field: Field, value: number) => field.endsWith("_mps") ? value / 3.6 : field === "temperature_k" ? value + 273.15 : field === "curvature_per_m" ? value / 1000 : value;
 const rounded = (value: number) => Number(value.toFixed(6));
@@ -70,62 +105,76 @@ function editedRoute(route: Route, fields: readonly Field[], original: number | 
   if (original !== null) {
     const old = table.get(original);
     if (old) {
-      for (const field of fields) delete old[field];
+      for (const field of fields) {
+        delete old[field];
+        if (isSpeedField(field)) delete old[offField(field)];
+      }
       if (Object.keys(old).filter(key => old[key as keyof Point] != null).length <= 1) table.delete(original);
     }
   }
   if (values) {
     const point = table.get(destination) ?? { distance_m: destination };
-    for (const field of fields) if (values[field] != null) point[field] = values[field];
+    for (const field of fields) if (values[field] != null) {
+      point[field] = values[field];
+      if (isSpeedField(field) && values[offField(field)]) point[offField(field)] = values[offField(field)];
+    }
     table.set(destination, point);
   }
   return { ...route, points: [...table.values()].sort((a, b) => a.distance_m - b.distance_m) };
 }
 
+/** A speed target's runs in the reversed direction: [start, value, switched off]. */
+function reversedTarget(route: Route, field: SpeedField): [number, number, boolean][] {
+  const points = route.points.filter(point => point[field] != null);
+  if (!points.length) return [];
+  const off = offField(field);
+  const runs = [
+    { start: 0, end: points[0].distance_m, value: points[0][field]!, off: points[0][off] === "before" },
+    ...points.map((point, index) => ({
+      start: point.distance_m, end: points[index + 1]?.distance_m ?? route.length_m, value: point[field]!,
+      off: point[off] === "after" || points[index + 1]?.[off] === "before",
+    })),
+  ];
+  const result: [number, number, boolean][] = [];
+  for (const run of runs.filter(item => item.end > item.start).reverse()) {
+    const last = result.at(-1);
+    if (last && (run.off ? last[2] : !last[2] && last[1] === run.value)) continue;
+    result.push([route.length_m - run.end, run.value, run.off]);
+  }
+  return result;
+}
+
 function reversedRoute(route: Route): Route {
   const reverseWind = (value: number | null | undefined) => value == null ? value : -value;
-  const mapped = !!route.speed_limits?.length;
   const points = new Map<number, Point>(route.points.map(point => {
     const distance = route.length_m - point.distance_m;
     const reversed = { ...point, distance_m: distance };
-    delete reversed.rain_age_hours;
-    if (mapped) delete reversed.reference_speed_mps;
+    delete reversed.road_condition; delete reversed.rain_age_hours;
+    for (const field of speedFields) { delete reversed[field]; delete reversed[offField(field)]; }
     if (point.headwind_mps != null) reversed.headwind_mps = -point.headwind_mps;
     return [distance, reversed];
   }));
-  const rainSamples = route.points.flatMap(point => point.rain_age_hours == null ? [] : [[point.distance_m, point.rain_age_hours] as const]);
-  if (rainSamples.length) {
-    const rain = new Map<number, number>([[0, route.defaults.rain_age_hours ?? 168], ...rainSamples]);
-    const ages = [...rain];
-    for (const [i, [start, age]] of ages.entries()) {
-      const end = ages[i + 1]?.[0] ?? route.length_m;
-      if (start === end) continue;
-      const distance = route.length_m - end;
-      points.set(distance, { ...points.get(distance), distance_m: distance, rain_age_hours: age });
-    }
+  // Each condition holds until the next point, so a run [start, end) starts at length - end when reversed.
+  const conditions = route.points.filter(point => point.road_condition);
+  for (const [i, point] of conditions.entries()) {
+    const start = i === 0 ? 0 : point.distance_m;
+    const end = conditions[i + 1]?.distance_m ?? route.length_m;
+    if (end <= start) continue;
+    const distance = route.length_m - end;
+    points.set(distance, { ...points.get(distance), distance_m: distance, road_condition: point.road_condition,
+      ...(point.rain_age_hours != null ? { rain_age_hours: point.rain_age_hours } : {}) });
   }
-  if (mapped) {
-    const pace = fieldSamples(route, "reference_speed_mps");
-    for (let i = 0; i + 1 < pace.length; i++) {
-      const distance = route.length_m - pace[i + 1][0];
-      points.set(distance, { ...points.get(distance), distance_m: distance, reference_speed_mps: pace[i][1] });
+  for (const field of speedFields) {
+    for (const [distance, value, off] of reversedTarget(route, field)) {
+      points.set(distance, { ...points.get(distance), distance_m: distance, [field]: value, ...(off ? { [offField(field)]: "after" } : {}) });
     }
   }
   return {
     ...route,
     defaults: { ...route.defaults, headwind_mps: reverseWind(route.defaults.headwind_mps) },
-    points: [...points.values()].sort((left, right) => left.distance_m - right.distance_m),
-    road_condition_overrides: route.road_condition_overrides?.map(section => ({
-      ...section, start_m: route.length_m - section.end_m, end_m: route.length_m - section.start_m,
-    })).reverse(),
-    min_speed_overrides: route.min_speed_overrides?.map(section => ({
-      ...section, start_m: route.length_m - section.end_m, end_m: route.length_m - section.start_m,
-    })).reverse(),
-    speed_limits: route.speed_limits?.map((entry, index, entries) => ({
-      distance_m: route.length_m - (entries[index + 1]?.distance_m ?? route.length_m),
-      max_speed_mps: entry.reverse_max_speed_mps,
-      reverse_max_speed_mps: entry.max_speed_mps,
-    })).reverse(),
+    points: [...points.values()]
+      .filter(point => Object.entries(point).some(([key, value]) => key !== "distance_m" && value != null))
+      .sort((left, right) => left.distance_m - right.distance_m),
     track: route.track?.map(([distance, latitude, longitude]) => [
       route.length_m - distance, latitude, longitude,
     ] as [number, number, number]).reverse(),
@@ -133,145 +182,198 @@ function reversedRoute(route: Route): Route {
 }
 
 function routeError(route: Route) {
-  let previousEnd = 0;
-  for (const section of route.road_condition_overrides ?? []) {
-    if (section.start_m < previousEnd || section.end_m <= section.start_m || section.end_m > route.length_m)
-      return "Road condition overrides must fit within the route and cannot overlap.";
-    previousEnd = section.end_m;
-  }
-  previousEnd = 0;
-  for (const section of route.min_speed_overrides ?? []) {
-    if (section.start_m < previousEnd || section.end_m <= section.start_m || section.end_m > route.length_m)
-      return "Minimum-speed sections must fit within the route and cannot overlap.";
-    previousEnd = section.end_m;
-  }
   const elevation = fieldSamples(route, "elevation_m");
   for (let i = 1; i < elevation.length; i++) {
     if (Math.abs(elevation[i][1] - elevation[i - 1][1]) >= elevation[i][0] - elevation[i - 1][0]) {
       return `Altitude changes must be smaller than the road distance near ${number(elevation[i - 1][0])} m.`;
     }
   }
-  const speed = speedFields.map(field => fieldSamples(route, field));
-  if (!route.speed_limits?.length && speed.some(series => series.length)) {
-    if (speed.some(series => series[0]?.[0] !== 0)) return "The speed profile needs all three values at the start.";
-    const positions = new Set(speed.flatMap(series => series.map(([x]) => x)));
-    for (const x of positions) {
-      const min = valueAt(route, speedFields[0], x), max = valueAt(route, speedFields[2], x);
-      if (!(min < max)) return `Minimum must be below maximum at ${number(x)} m.`;
-    }
+  const positions = new Set([0, ...route.points.filter(point => speedFields.some(field => point[field] != null)).map(point => point.distance_m)]);
+  for (const x of positions) {
+    const min = speedTargetAt(route, "min_speed_mps", x), max = speedTargetAt(route, "max_speed_mps", x);
+    if (min !== null && max !== null && min > max) return `The minimum speed must not exceed the maximum at ${number(x)} m.`;
   }
   return "";
 }
 
-function wetRoadSeries(route: Route, settings: Settings): Series[] {
-  const overrides = route.road_condition_overrides ?? [];
-  const rain = new Map([[0, route.defaults.rain_age_hours ?? 168]]);
-  for (const point of route.points) if (point.rain_age_hours != null) rain.set(point.distance_m, point.rain_age_hours);
-  const distance = [...new Set([0, route.length_m, ...rain.keys(), ...overrides.flatMap(section => [section.start_m, section.end_m])])].sort((a, b) => a - b);
-  let rainAge = 168;
-  let overrideIndex = 0;
-  const values: [number, number][] = [];
-  for (const x of distance.slice(0, -1)) {
-    rainAge = rain.get(x) ?? rainAge;
-    while ((overrides[overrideIndex]?.end_m ?? Infinity) <= x) overrideIndex++;
-    const section = overrides[overrideIndex];
-    const wet = section && section.start_m <= x ? section.condition === "wet"
-      : route.road_condition === "wet" || route.road_condition === "forecast" && rainAge <= settings.rain_lookback_hours;
-    if (values.at(-1)?.[1] !== Number(wet)) values.push([x, Number(wet)]);
+const roadRange: [number, number] = [-0.3, 1.3];
+const roadLabel = (value: number) => value >= 0.5 ? "Wet" : "Dry";
+const roadValue = (condition: RoadCondition) => condition === "wet" ? 1 : 0;
+const roadHelp = "Dry or wet road, as forecast at import. Each point holds until the next one; the first also covers the start. With no points the road is dry. A wet point's rain age is the hours since the rain stopped: blank means it is still raining. Grip recovers linearly over the drying time in Simulation → Road & weather. The override applies one condition to the whole route.";
+
+/** The road condition as a 0 (dry) / 1 (wet) step line across the route. */
+function roadConditionValues(route: Route): [number, number][] {
+  const points = route.points.filter(point => point.road_condition);
+  const values = new Map<number, number>([[0, points.length ? roadValue(points[0].road_condition!) : 0]]);
+  for (const point of points) values.set(point.distance_m, roadValue(point.road_condition!));
+  values.set(route.length_m, [...values.values()].at(-1)!);
+  return [...values];
+}
+
+type RoadPoint = { distance: number; condition: RoadCondition; age: number | null };
+
+/** Move, change or delete (`next` null) the road condition point at `original`, or add one when it is null. */
+function editedRoadPoint(route: Route, original: number | null, next: RoadPoint | null): Route {
+  const table = new Map<number, Point>(route.points.map(point => [point.distance_m, { ...point }]));
+  if (original !== null) {
+    const old = table.get(original);
+    if (old) {
+      delete old.road_condition; delete old.rain_age_hours;
+      if (!Object.entries(old).some(([key, value]) => key !== "distance_m" && value != null)) table.delete(original);
+    }
   }
-  values.push([route.length_m, values.at(-1)?.[1] ?? 0]);
-  return [{ key: "wet", label: "Wet (1) / Dry (0)", color: chartColors[1], values, step: true }];
+  if (next) {
+    const point = table.get(next.distance) ?? { distance_m: next.distance };
+    point.road_condition = next.condition;
+    if (next.condition === "wet" && next.age != null) point.rain_age_hours = next.age;
+    else delete point.rain_age_hours;
+    table.set(next.distance, point);
+  }
+  return { ...route, points: [...table.values()].sort((a, b) => a.distance_m - b.distance_m) };
 }
 
-function RoadOverrides({ route, readonly, apply }: { route: Route; readonly: boolean; apply: (route: Route) => boolean }) {
-  const sections = route.road_condition_overrides ?? [];
-  const [editing, edit] = useState<number>();
-  const [section, setSection] = useState<RoadConditionOverride>({ start_m: 0, end_m: 0, condition: "wet" });
-  const start = (index: number) => {
-    edit(index);
-    setSection(sections[index] ?? { start_m: 0, end_m: 0, condition: "wet" });
+function RoadConditionChart({ route, readonly, cursor, move, clear, zoom, change }: {
+  route: Route; readonly: boolean; cursor: number | null; move: (distance: number) => void; clear: () => void;
+  zoom: ReturnType<typeof useZoom>; change: (route: Route) => void;
+}) {
+  const [form, setForm] = useState<RoadPoint & { original: number | null; anchor: Anchor } | null>(null);
+  const [drag, setDrag] = useState<{ original: number; to: RoadPoint } | null>(null);
+  const [issue, setIssue] = useState("");
+  const override = route.road_condition_override ?? null;
+  const editable = !readonly && !override;
+  const points = route.points.filter(point => point.road_condition);
+
+  const apply = (original: number | null, next: RoadPoint | null) => {
+    if (next && next.distance !== original && points.some(point => point.distance_m === next.distance)) {
+      setIssue("The road condition already has a point at that distance. Select its marker to edit it.");
+      return false;
+    }
+    change(editedRoadPoint(route, original, next));
+    setIssue("");
+    return true;
   };
-  return <details className="road-overrides">
-    <summary>Road condition overrides {sections.length ? `(${sections.length})` : ""}</summary>
-    <div className="controls">
-      {sections.map((item, index) => <div className="heading" key={item.start_m}>
-        <span>{number(item.start_m)}–{number(item.end_m)} m · {item.condition === "wet" ? "Wet" : "Dry"}</span>
-        {!readonly && <button type="button" onClick={() => start(index)}>Edit</button>}
-      </div>)}
-      {!readonly && editing === undefined && <button type="button" disabled={sections.length >= 200} onClick={() => start(sections.length)}>Add section</button>}
-      {!readonly && editing !== undefined && <form className="controls" onSubmit={event => {
-        event.preventDefault();
-        const next = sections.filter((_, index) => index !== editing);
-        next.push(section);
-        next.sort((a, b) => a.start_m - b.start_m);
-        if (apply({ ...route, road_condition_overrides: next })) edit(undefined);
-      }}>
-        <Numeric label="Section start (m)" min={0} max={route.length_m} value={section.start_m} change={value => { if (value !== null) setSection({ ...section, start_m: value }); }} />
-        <Numeric label="Section end (m)" min={0} max={route.length_m} value={section.end_m} change={value => { if (value !== null) setSection({ ...section, end_m: value }); }} />
-        <InputField label="Section condition"><select value={section.condition} onChange={e => setSection({ ...section, condition: e.target.value as RoadConditionOverride["condition"] })}>
-          <option value="wet">Wet</option><option value="dry">Dry</option>
-        </select></InputField>
-        <div className="actions">
-          {editing < sections.length && <button type="button" className="danger" onClick={() => {
-            if (apply({ ...route, road_condition_overrides: sections.filter((_, index) => index !== editing) })) edit(undefined);
-          }}>Remove</button>}
-          <button type="button" onClick={() => edit(undefined)}>Cancel</button><button type="submit">Apply section</button>
-        </div>
-      </form>}
-    </div>
-  </details>;
+  const setOverride = (value: string) => {
+    const next: Route = { ...route, road_condition_override: value === "dry" || value === "wet" ? value : null };
+    if (next.road_condition_override !== "wet") next.rain_age_override_hours = null;
+    setForm(null);
+    change(next);
+  };
+
+  function down(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || !event.isPrimary) return;
+    const plot = event.currentTarget;
+    const box = plot.getBoundingClientRect();
+    const marker = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-distance]");
+    marker?.focus({ preventScroll: true });
+    const original = marker ? Number(marker.dataset.distance) : null;
+    const point = points.find(item => item.distance_m === original);
+    const [start, end] = zoom.view;
+    const x0 = event.clientX, y0 = event.clientY;
+    const target = (current: globalThis.PointerEvent): RoadPoint => {
+      const distance = Math.abs(current.clientX - x0) >= 4 || !point
+        ? bounds(rounded(start + (end - start) * bounds((current.clientX - box.left) / box.width, 0, 1)), 0, route.length_m)
+        : point.distance_m;
+      const y = bounds((current.clientY - box.top) / box.height, 0, 1);
+      const shown = snap("road_condition", roadRange[1] - y * (roadRange[1] - roadRange[0]));
+      const condition: RoadCondition = !point || Math.abs(current.clientY - y0) >= 4 ? (bounds(shown, 0, 1) === 1 ? "wet" : "dry") : point.road_condition!;
+      return { distance, condition, age: condition === "wet" ? point?.rain_age_hours ?? null : null };
+    };
+    plot.setPointerCapture(event.pointerId);
+    const moved = (current: globalThis.PointerEvent) => Math.hypot(current.clientX - x0, current.clientY - y0) >= 4;
+    const moveHandler = (current: globalThis.PointerEvent) => {
+      if (original !== null && moved(current)) setDrag({ original, to: target(current) });
+    };
+    const up = (current: globalThis.PointerEvent) => {
+      cleanup();
+      setDrag(null);
+      const anchor = { x: current.clientX, y: current.clientY };
+      if (original !== null && point && moved(current)) {
+        const to = target(current);
+        if (original === 0) to.distance = 0;
+        apply(original, to);
+      } else if (point) {
+        setIssue("");
+        setForm({ distance: point.distance_m, condition: point.road_condition!, age: point.rain_age_hours ?? null, original, anchor });
+      } else {
+        setIssue("");
+        setForm({ ...target(current), original: null, anchor });
+      }
+    };
+    const cancel = () => { cleanup(); setDrag(null); };
+    const cleanup = () => {
+      plot.removeEventListener("pointermove", moveHandler);
+      plot.removeEventListener("pointerup", up);
+      plot.removeEventListener("pointercancel", cancel);
+      plot.removeEventListener("lostpointercapture", cancel);
+    };
+    plot.addEventListener("pointermove", moveHandler);
+    plot.addEventListener("pointerup", up);
+    plot.addEventListener("pointercancel", cancel);
+    plot.addEventListener("lostpointercapture", cancel);
+  }
+
+  const shownRoute = drag ? editedRoadPoint(route, drag.original, drag.to) : route;
+  const series: Series[] = [{ key: "road", label: "Road", color: chartColors[1], step: true, values: roadConditionValues(shownRoute) }];
+  const overrideControls = <div className="road-override">
+    <label>Override:<select value={override ?? "off"} disabled={readonly} onChange={event => setOverride(event.target.value)}>
+      <option value="off">Off</option><option value="dry">Dry</option><option value="wet">Wet</option>
+    </select></label>
+    <RainAgeInput label="Rain age (h)" value={route.rain_age_override_hours ?? null} disabled={readonly || override !== "wet"}
+      change={value => change({ ...route, rain_age_override_hours: value })} />
+  </div>;
+  return <div className="road-condition-editor">
+    <Chart title="Road condition" unit="" series={series} range={roadRange} ticks={[0, 1]} tickLabel={roadLabel} length={route.length_m}
+      help={roadHelp} disabled={!!override} actions={overrideControls}
+      cursor={cursor} move={move} clear={() => { if (!drag) clear(); }} zoom={zoom}
+      pointerDown={editable ? down : undefined}>
+      {editable && points.map(point => {
+        const dragged = drag?.original === point.distance_m ? drag.to : null;
+        const distance = dragged ? dragged.distance : point.distance_m;
+        const value = roadValue(dragged ? dragged.condition : point.road_condition!);
+        if (!visibleIn(distance, zoom.view)) return null;
+        return <button type="button" key={point.distance_m}
+          className={`marker ${form?.original === point.distance_m ? "selected" : ""}`} data-distance={point.distance_m}
+          style={{ left: `${percentIn(distance, zoom.view)}%`, top: `${100 * (roadRange[1] - value) / (roadRange[1] - roadRange[0])}%`, "--marker": chartColors[1] } as CSSProperties}
+          aria-label={`Edit road condition at ${number(point.distance_m, 3)} m`}
+          onClick={event => {
+            if (event.detail !== 0) return;
+            const box = event.currentTarget.getBoundingClientRect();
+            setForm({ distance: point.distance_m, condition: point.road_condition!, age: point.rain_age_hours ?? null,
+              original: point.distance_m, anchor: { x: box.left, y: box.bottom } });
+          }} />;
+      })}
+    </Chart>
+    {issue && !form && <p role="alert" className="error">{issue}</p>}
+    {form && editable && <form className="point-editor panel" style={{
+      left: Math.max(8, Math.min(form.anchor.x + 12, window.innerWidth - 300)),
+      "--point-top": `${Math.max(8, Math.min(form.anchor.y + 10, window.innerHeight - 360))}px`,
+    } as CSSProperties} onSubmit={event => {
+      event.preventDefault();
+      if (apply(form.original, form)) setForm(null);
+    }}>
+      <div className="heading"><h3>{form.original === null ? "Add road condition" : "Edit road condition"}</h3>
+        <button type="button" className="icon-button" aria-label="Close road condition editor" onClick={() => { setForm(null); setIssue(""); }}>×</button></div>
+      <Numeric label="Distance (m)" value={form.distance} min={0} max={route.length_m} disabled={form.original === 0}
+        change={distance => { if (distance !== null) setForm({ ...form, distance }); }} />
+      <InputField label="Road condition"><select value={form.condition} onChange={event => {
+        const condition = event.target.value as RoadCondition;
+        setForm({ ...form, condition, age: condition === "wet" ? form.age : null });
+      }}><option value="dry">Dry</option><option value="wet">Wet</option></select></InputField>
+      <RainAgeInput label="Rain age (h)" value={form.age} disabled={form.condition !== "wet"} change={age => setForm({ ...form, age })} />
+      {issue && <p role="alert" className="error">{issue}</p>}
+      <div className="actions">
+        {form.original !== null && <button type="button" className="danger" onClick={() => { if (apply(form.original, null)) setForm(null); }}>Delete</button>}
+        <button className="primary" type="submit">Apply point</button>
+      </div>
+    </form>}
+  </div>;
 }
 
-function MinimumSpeedSections({ route, readonly, apply }: { route: Route; readonly: boolean; apply: (route: Route) => boolean }) {
-  const sections = route.min_speed_overrides ?? [];
-  const [editing, edit] = useState<number>();
-  const [section, setSection] = useState<MinSpeedOverride>({ start_m: 0, end_m: 0, min_speed_mps: 60 / 3.6 });
-  const [limitKmh, setLimitKmh] = useState(80);
-  const [minimumKmh, setMinimumKmh] = useState(60);
-  const mapped = !!route.speed_limits?.length;
-  const start = (index: number) => {
-    edit(index);
-    setSection(sections[index] ?? { start_m: 0, end_m: 0, min_speed_mps: minimumKmh / 3.6 });
-  };
-  return <details className="road-overrides">
-    <summary>Minimum speed sections {sections.length ? `(${sections.length})` : ""}</summary>
-    <div className="controls">
-      <small>Raise the minimum speed on stretches where traffic expects more, for example a highway.
-        The plan is penalized for riding below it. It cannot exceed the speed limit.</small>
-      {sections.map((item, index) => <div className="heading" key={item.start_m}>
-        <span>{number(item.start_m)}–{number(item.end_m)} m · {number(item.min_speed_mps * 3.6, 0)} km/h</span>
-        {!readonly && <button type="button" onClick={() => start(index)}>Edit</button>}
-      </div>)}
-      {!readonly && editing === undefined && <button type="button" disabled={sections.length >= 200} onClick={() => start(sections.length)}>Add section</button>}
-      {!readonly && editing !== undefined && <form className="controls" onSubmit={event => {
-        event.preventDefault();
-        const next = sections.filter((_, index) => index !== editing);
-        next.push(section);
-        next.sort((a, b) => a.start_m - b.start_m);
-        if (apply({ ...route, min_speed_overrides: next })) edit(undefined);
-      }}>
-        <Numeric label="Section start (m)" min={0} max={route.length_m} value={section.start_m} change={value => { if (value !== null) setSection({ ...section, start_m: value }); }} />
-        <Numeric label="Section end (m)" min={0} max={route.length_m} value={section.end_m} change={value => { if (value !== null) setSection({ ...section, end_m: value }); }} />
-        <Numeric label="Minimum speed (km/h)" min={0} max={1080} value={Math.round(section.min_speed_mps * 3.6 * 100) / 100}
-          change={value => { if (value !== null) setSection({ ...section, min_speed_mps: value / 3.6 }); }} />
-        <div className="actions">
-          {editing < sections.length && <button type="button" className="danger" onClick={() => {
-            if (apply({ ...route, min_speed_overrides: sections.filter((_, index) => index !== editing) })) edit(undefined);
-          }}>Remove</button>}
-          <button type="button" onClick={() => edit(undefined)}>Cancel</button><button type="submit">Apply section</button>
-        </div>
-      </form>}
-      {!readonly && mapped && <div className="form-grid">
-        <Numeric label="Roads with a limit of at least (km/h)" min={0} max={300} value={limitKmh}
-          change={value => { if (value !== null) setLimitKmh(value); }} />
-        <Numeric label="get a minimum of (km/h)" min={0} max={300} value={minimumKmh}
-          change={value => { if (value !== null) setMinimumKmh(value); }} />
-        <button type="button" disabled={editing !== undefined} onClick={() => {
-          if (apply({ ...route, min_speed_overrides: sectionsFromLimits(route, limitKmh, minimumKmh) })) edit(undefined);
-        }}>Fill from speed limits</button>
-      </div>}
-    </div>
-  </details>;
+function RainAgeInput({ label, value, disabled, change }: {
+  label: string; value: number | null; disabled: boolean; change: (value: number | null) => void;
+}) {
+  return <Numeric label={label} value={value} min={0} max={168} dismiss disabled={disabled} change={change}
+    help="Hours since the rain stopped. Blank or 0 means the road is fully wet. It dries linearly over the drying time in Simulation → Road & weather." />;
 }
 
 function eventLabel(event: RouteEvent) {
@@ -421,7 +523,7 @@ type Selection = { distance: number; values: Conditions; anchor?: Anchor } & (
 );
 type Gesture = { group: Group; original: number | null; x: number; y: number; bounds: DOMRect; range: [number, number]; hovered: Field };
 
-const profileTabs = ["Speed", "Terrain", "Weather"] as const;
+const profileTabs = ["Speed", "Events", "Terrain", "Weather"] as const;
 type ProfileTab = typeof profileTabs[number];
 
 export function RouteEditor({ draft, readonly, change, openMap }: {
@@ -442,12 +544,9 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
   const addButton = useRef<HTMLButtonElement>(null);
   const routeRef = useRef(route);
   routeRef.current = route;
-  const speedPresent = fieldSamples(route, speedFields[1]).length > 0;
-  const speedEnabled = settings.use_speed_targets && speedPresent;
-  const hasMappedLimits = !!route.speed_limits?.length;
-  const speedGroup = hasMappedLimits ? mappedSpeedGroup : groups[0];
-  const [, altitude, temperature, headwind, curvature] = groups;
-  const visibleGroups = tab === "Speed" ? [speedGroup] : tab === "Terrain" ? [altitude, curvature] : [temperature, headwind];
+  const speedEnabled = settings.use_speed_targets;
+  const [speedGroup, altitude, temperature, headwind, curvature] = groups;
+  const visibleGroups = tab === "Speed" ? [speedGroup] : tab === "Terrain" ? [altitude, curvature] : tab === "Weather" ? [temperature, headwind] : [];
   const editableGroups = visibleGroups.filter(group => group !== speedGroup || speedEnabled);
   const mapped = !!route.track?.length;
   const pointOpen = selection !== null;
@@ -481,15 +580,19 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
   }
 
   function addPoint(distance: number, anchor: Anchor, clicked?: { field: Field; value: number }) {
-    const values: Conditions = {};
+    const values: Values = {};
     if (clicked) values[clicked.field] = rounded(bounds(clicked.value, ...fieldBounds[clicked.field]));
     setError("");
     select({ distance, original: null, values, anchor });
   }
 
   function openPoint(group: Group, distance: number, anchor?: Anchor) {
-    const values: Conditions = {};
-    for (const field of group.fields) values[field] = valueAt(route, field, distance);
+    const values: Values = {};
+    const point = route.points.find(item => item.distance_m === distance);
+    for (const field of group.fields) {
+      if (!isSpeedField(field)) values[field] = valueAt(route, field, distance);
+      else { values[field] = point?.[field] ?? null; values[offField(field)] = point?.[offField(field)] ?? null; }
+    }
     setError("");
     select({ group, distance, original: distance, values, anchor });
   }
@@ -529,14 +632,16 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
       setError("This chart already has a point at that distance.");
       return;
     }
-    const values: Conditions = {};
+    const values: Values = {};
+    const point = route.points.find(p => p.distance_m === original);
     for (const field of group.fields) {
-      const value = route.points.find(p => p.distance_m === original)?.[field];
+      const value = point?.[field];
       if (value != null) values[field] = value;
+      if (isSpeedField(field) && point?.[offField(field)]) values[offField(field)] = point[offField(field)];
     }
     if (set) values[set.field] = set.value;
     if (applyRoute(editedRoute(route, group.fields, original, to, values))) {
-      for (const f of group.fields) values[f] ??= valueAt(route, f, original);
+      for (const f of group.fields) if (!isSpeedField(f)) values[f] ??= valueAt(route, f, original);
       select({ group, original: to, distance: to, values, anchor });
     }
   }
@@ -557,11 +662,7 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
   }
 
   function toggleSpeed() {
-    const next = speedPresent ? route : { ...route, defaults: {
-      ...route.defaults, reference_speed_mps: 50 / 3.6,
-      ...(hasMappedLimits ? {} : { min_speed_mps: 6 / 3.6, max_speed_mps: 80 / 3.6 }),
-    } };
-    change({ ...draft, route: next, settings: { ...settings, use_speed_targets: !speedEnabled } });
+    change({ ...draft, settings: { ...settings, use_speed_targets: !speedEnabled } });
     closePoint();
   }
 
@@ -569,6 +670,8 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
     if (event.button !== 0 || !event.isPrimary) return;
     const marker = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-distance]");
     marker?.focus({ preventScroll: true });
+    const markerField = marker?.dataset.field;
+    if (markerField && isSpeedField(markerField)) group = speedFieldGroups[markerField];
     const plot = event.currentTarget;
     gesture.current = {
       group, original: marker?.dataset.distance === undefined ? null : Number(marker.dataset.distance),
@@ -593,8 +696,7 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
       if (lock !== "distance" && Math.abs(vertical) >= 4) {
         const y = bounds((current.clientY - item.bounds.top) / item.bounds.height, 0, 1);
         const shown = item.range[1] - y * (item.range[1] - item.range[0]);
-        const step = field === "curvature_per_m" ? 100 : 10;
-        value = rounded(bounds(si(field, Math.round(shown * step) / step), ...fieldBounds[field]));
+        value = rounded(bounds(si(field, snap(field, shown)), ...fieldBounds[field]));
       }
       const distance = lock !== "value" && Math.abs(across) >= 4 ? distanceAt(current.clientX, item.bounds) : item.original;
       return { distance, value, field };
@@ -612,7 +714,7 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
       } else if (item.original !== null) openPoint(item.group, item.original, anchor);
       else {
         const y = bounds((current.clientY - item.bounds.top) / item.bounds.height, 0, 1);
-        const value = si(item.hovered, item.range[1] - y * (item.range[1] - item.range[0]));
+        const value = si(item.hovered, snap(item.hovered, item.range[1] - y * (item.range[1] - item.range[0])));
         addPoint(x, anchor, item.group.fields.length === 1 ? { field: item.hovered, value } : undefined);
       }
       if (current.clientX < item.bounds.left || current.clientX > item.bounds.right ||
@@ -679,9 +781,6 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
           help="Optional. Arriving later than this adds a penalty in every objective. Leave blank to let the objective decide."
           value={route.time_goal_s == null ? null : route.time_goal_s / 60} min={0.001} max={1440} disabled={readonly}
           dismiss change={value => change({ ...draft, route: { ...route, time_goal_s: value === null ? null : value * 60 } })} />
-        <RoadConditionInput value={route.road_condition ?? "dry"} disabled={readonly}
-          forecast={route.points.some(point => point.rain_age_hours != null) || route.defaults.rain_age_hours != null}
-          change={road_condition => change({ ...draft, route: { ...route, road_condition } })} />
         {route.osm_data_status === "unavailable" && <small className="error">OpenStreetMap traffic controls and speed limits were unavailable at import.</small>}
         {route.osm_data_status === "cached" && <small>Traffic controls and speed limits came from a previous lookup for this route.</small>}
         <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={e => {
@@ -700,15 +799,13 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
           {profileTabs.map(name => <button key={name} type="button" role="tab" aria-selected={tab === name}
             onClick={() => { if (name !== tab) { closePoint(); setPreview(null); setTab(name); } }}>{name}</button>)}
         </div></div>
-        {!readonly && <button ref={addButton} disabled={!editableGroups.length} onClick={event => {
+        {!readonly && tab !== "Events" && <button ref={addButton} disabled={!editableGroups.length} onClick={event => {
           const box = event.currentTarget.getBoundingClientRect();
           addPoint(rounded(cursor ?? (zoom.view[0] + zoom.view[1]) / 2), { x: box.left, y: box.bottom });
         }}>Add point</button>}
         <ZoomControls zoom={zoom} select={false} />
       </div>
-      {!readonly && <small className="muted">Click to add or edit. Drag a point to move it. Hold Shift to move in one direction only. Use ← and → to nudge a selected point.</small>}
-      {tab === "Speed" && <div className="profile-tools"><MinimumSpeedSections route={route} readonly={readonly} apply={applyRoute} /></div>}
-      {tab === "Weather" && <div className="profile-tools"><RoadOverrides route={route} readonly={readonly} apply={applyRoute} /></div>}
+      {!readonly && tab !== "Events" && <small className="muted">Click to add or edit. Drag a point to move it. Hold Shift to move in one direction only. Use ← and → to nudge a selected point.</small>}
       {error && !selection && <p role="alert" className="error">{error}</p>}
       <div className="graph-stack" role="tabpanel" aria-label={`${tab} charts`}>
         {visibleGroups.map(group => {
@@ -717,41 +814,37 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
           const editable = !readonly && editableGroups.includes(group);
           const series: Series[] = group.fields.map((field, i) => ({
             key: field, label: group.names?.[i] ?? group.title,
-            color: isSpeed && !hasMappedLimits ? chartColors[i === 1 ? 0 : i === 0 ? 1 : 2] : chartColors[0], dash: isSpeed && !hasMappedLimits && i !== 1,
-            step: isSpeed, values: isSpeed && !hasMappedLimits && field === "min_speed_mps" && route.min_speed_overrides?.length
-              ? effectiveMinimumValues(route) : fieldSamples(route, field).map(([x, y]) => [x, ui(field, y)]),
+            color: isSpeed ? chartColors[i === 1 ? 0 : i === 0 ? 1 : 2] : chartColors[0], dash: isSpeed && i !== 1,
+            step: isSpeed, values: isSpeedField(field) ? speedTargetValues(route, field) : fieldSamples(route, field).map(([x, y]) => [x, ui(field, y)]),
           }));
-          if (isSpeed && hasMappedLimits) series.push(
-            { key: "mapped-min", label: `Minimum (${Math.round(100 * route.min_speed_fraction)}% of the limit${route.min_speed_overrides?.length ? ", or your section" : ""})`, color: chartColors[1], step: true, dash: true, values: effectiveMinimumValues(route) },
-            { key: "mapped-max", label: "Mapped speed limit", color: chartColors[2], step: true, dash: true, values: mappedLimitValues(route, 1) },
-          );
-          const range = chartRange(series, group.padding);
+          const empty = isSpeed && !series.some(line => line.values.some(([, value]) => Number.isFinite(value)));
+          const range = empty ? emptySpeedRange : chartRange(series, group.padding);
           return <Chart key={group.title} title={group.title} unit={group.unit} series={series} range={range} length={route.length_m}
-            help={group.fields[0] === "curvature_per_m" ? "Curvature is estimated from the map at import. Click a point to set its radius in metres." : isSpeed ? hasMappedLimits
-              ? "Dashed lines show the mapped speed limit and the minimum: the configured share of the limit, or the minimum-speed sections you added. Gaps indicate unknown limits. The solid average is an editable OSRM routing estimate."
-              : speedHelp : undefined} disabled={disabled}
+            ticks={empty ? [0, 50, 100] : undefined}
+            help={group.fields[0] === "curvature_per_m" ? "Curvature is estimated from the map at import. Click a point to set its radius in metres." : isSpeed
+              ? speedHelp : undefined} disabled={disabled}
             headingAction={isSpeed ? <button type="button" role="switch" aria-label="Use speed targets"
               aria-checked={speedEnabled} disabled={readonly} className="speed-switch" onClick={toggleSpeed} /> : undefined}
             cursor={cursor} move={setCursor} clear={() => { if (!gesture.current) setCursor(null); }}
             pointerDown={editable ? event => down(event, group, range) : undefined} zoom={zoom}>
             {editable && route.points.flatMap(point => group.fields.flatMap((field, i) => {
               if (point[field] == null) return [];
-              const dragged = preview?.group === group && preview.original === point.distance_m ? preview : null;
+              const owner = isSpeedField(field) ? speedFieldGroups[field] : group;
+              const dragged = preview?.group === owner && preview.original === point.distance_m ? preview : null;
               const distance = dragged ? dragged.distance : point.distance_m;
               const shown = dragged?.field === field && dragged.value !== null ? dragged.value : point[field]!;
               if (!visibleIn(distance, zoom.view)) return [];
-              return <button type="button" className={`marker ${selection?.group === group && selection.original === point.distance_m ? "selected" : ""}`}
+              return <button type="button" className={`marker ${selection?.group === owner && selection.original === point.distance_m ? "selected" : ""}`}
                 key={`${point.distance_m}:${field}`} data-distance={point.distance_m} data-field={field}
                 style={{ left: `${percentIn(distance, zoom.view)}%`, top: `${100 * (range[1] - ui(field, shown)) / (range[1] - range[0])}%`, "--marker": series[i].color } as React.CSSProperties}
                 aria-label={`Edit ${group.names?.[i] ?? group.title} at ${number(point.distance_m, 3)} m`}
-                onClick={event => { if (event.detail === 0) openPoint(group, point.distance_m); }} />;
+                onClick={event => { if (event.detail === 0) openPoint(owner, point.distance_m); }} />;
             }))}
           </Chart>;
         })}
-        {tab === "Weather" && (route.road_condition !== undefined && route.road_condition !== "dry" || !!route.road_condition_overrides?.length) &&
-          <Chart title="Road wetness" unit="" series={wetRoadSeries(route, settings)} range={[-0.1, 1.1]} ticks={[0, 1]}
-            length={route.length_m} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom} />}
-        {tab === "Speed" && <EventsChart route={route} settings={settings} readonly={readonly} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
+        {tab === "Weather" && <RoadConditionChart route={route} readonly={readonly} cursor={cursor} move={setCursor}
+          clear={() => setCursor(null)} zoom={zoom} change={next => change({ ...draft, route: next })} />}
+        {tab === "Events" && <EventsChart route={route} settings={settings} readonly={readonly} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
           change={next => change({ ...draft, route: next })} />}
       </div>
       <Axis length={route.length_m} cursor={cursor} view={zoom.view} />
@@ -772,12 +865,31 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
               value={curvature ? rounded(1 / curvature) : 0} min={0}
               change={v => { if (v !== null) select({ ...selection, values: { ...selection.values, [field]: v === 0 ? 0 : 1 / Math.max(1, v) } }); }} />;
           }
+          if (isSpeedField(field)) {
+            const value = selection.values[field];
+            return <Numeric key={field} dismiss label={`${group.names?.[i] ?? group.title} (${group.unit})`} help={measurementHelp[field]}
+              value={value == null ? null : rounded(ui(field, value))}
+              min={ui(field, fieldBounds[field][0])} max={ui(field, fieldBounds[field][1])}
+              change={v => select({ ...selection, values: { ...selection.values, [field]: v === null ? null : si(field, v) } })} />;
+          }
           return <Numeric key={field}
           label={`${group.names?.[i] ?? group.title} (${group.unit})`} help={measurementHelp[field]}
           value={rounded(ui(field, selection.values[field] ?? valueAt(route, field, selection.distance)))}
           min={ui(field, fieldBounds[field][0])} max={ui(field, fieldBounds[field][1])}
           change={v => { if (v !== null) select({ ...selection, values: { ...selection.values, [field]: si(field, v) } }); }} />;
         }))}</div>
+        {(() => {
+          const shown = (selection.group ? [selection.group] : editableGroups).flatMap(group =>
+            group.fields.flatMap((field, i) => isSpeedField(field) ? [[field, group.names?.[i] ?? group.title] as const] : []));
+          if (!shown.length) return null;
+          return <details className="point-advanced" open={shown.some(([field]) => !!selection.values[offField(field)])}>
+            <summary>Advanced</summary>
+            <small>Switch a target off before or after this point, for example to cap the speed only on one stretch.</small>
+            {shown.map(([field, name]) => <TargetOffSwitch key={field} label={`${name} target`}
+              value={selection.values[offField(field)] ?? null} disabled={selection.values[field] == null}
+              change={off => select({ ...selection, values: { ...selection.values, [offField(field)]: off } })} />)}
+          </details>;
+        })()}
         {error && <p role="alert" className="error">{error}</p>}
         <div className="actions">
           {selection.original !== null && <button type="button" className="danger" onClick={() => {

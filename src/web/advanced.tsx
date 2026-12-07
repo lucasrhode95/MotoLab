@@ -7,7 +7,7 @@ import type { Objective, Settings } from "./model";
 export const simulationGroups = {
   Trip: ["objective", "fuel_weight", "start_speed_mps", "finish", "payload_kg", "initial_fuel_l"],
   Rider: ["launch_release_time_s", "launch_max_accel_mps2", "clutch_penalty_ml", "brake_threshold", "corner_threshold", "high_rpm_threshold", "lug_ceiling_fraction", "lug_load_threshold", "below_weight", "above_weight", "reference_weight", "reference_deadband"],
-  "Road & weather": ["wet_grip_multiplier", "rain_lookback_hours"],
+  "Road & weather": ["wet_grip_multiplier", "drying_time_hours"],
   "Traffic signals": ["event_visibility_m", "stop_deceleration_mps2", "traffic_light_closed_s", "traffic_light_open_s", "traffic_light_probability_closed", "traffic_light_wait_s", "stop_sign_wait_s"],
   Solver: ["step_min_m", "step_max_m", "interval_budget", "speed_step_mps", "continuous_speeds", "signal_bucket_s", "signal_state_limit", "signal_draws"],
 } as const satisfies Record<string, readonly (keyof Settings)[]>;
@@ -91,8 +91,8 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
         </div>
       </>}
       {section === "Road & weather" && <div className="form-grid">
-        {numeric("wet_grip_multiplier", "Wet grip (% of dry)", 20, 100, { scale: 100, help: "Applied to tire grip on wet stretches. Choose the road condition in Route." })}
-        {numeric("rain_lookback_hours", "Recent rain window (hours)", 0, 6, { help: "How long after forecast rain a stretch remains treated as wet." })}
+        {numeric("wet_grip_multiplier", "Wet grip (% of dry)", 20, 100, { scale: 100, help: "Tire grip on a freshly wet road. Set the road condition in Route → Weather." })}
+        {numeric("drying_time_hours", "Drying time (hours)", 0.1, 48, { help: "Hours after rain until a wet road is dry again. Grip recovers linearly from the wet grip to full dry grip." })}
       </div>}
       {section === "Traffic signals" && <div className="form-grid">
         {numeric("event_visibility_m", "Traffic signal visibility (m)", 20, 1000, { help: "Distance at which the rider can see a signal's colour." })}

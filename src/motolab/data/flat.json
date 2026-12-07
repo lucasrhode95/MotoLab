@@ -5,10 +5,7 @@
   "defaults": {
     "elevation_m": 0,
     "temperature_k": 293.15,
-    "headwind_mps": 0,
-    "min_speed_mps": 8.333333333333334,
-    "reference_speed_mps": 13.88888888888889,
-    "max_speed_mps": 19.444444444444443
+    "headwind_mps": 0
   },
   "points": []
 }

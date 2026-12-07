@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AddressSearch } from "./addresssearch";
 import type { Endpoint } from "./addresssearch";
-import { Balloon, Check, Numeric, RoadConditionInput } from "./inputs";
-import { api, bounds } from "./model";
-import type { ImportJob, ImportStepKey, ImportStepState, RoadCondition, Route, RouteEvent, Track } from "./model";
+import { Balloon, Check, Numeric } from "./inputs";
+import { api, bounds, speedTargetCoverage } from "./model";
+import type { ImportJob, ImportStepKey, ImportStepState, Route, RouteEvent, Track } from "./model";
 import { RouteMap, valueOnTrack } from "./routemap";
 import type { MapView } from "./routemap";
 
@@ -104,8 +104,6 @@ export function MapPage({ track, events = [], leave, imported, building }: {
   const [locationStatus, setLocationStatus] = useState("");
   const [departure, setDeparture] = useState(localNow);
   const [weather, setWeather] = useState(true);
-  const [roadCondition, setRoadCondition] = useState<RoadCondition>("forecast");
-  const condition = !weather && roadCondition === "forecast" ? "dry" : roadCondition;
   const [minShare, setMinShare] = useState(50);
   // The current route stands in for the preview until the router answers for the same points.
   const [preview, setPreview] = useState<Track | undefined>(track);
@@ -213,7 +211,7 @@ export function MapPage({ track, events = [], leave, imported, building }: {
     });
     try {
       const reply = await api<{ id: string }>("/routes/imports", "POST", {
-        ...endpoints, departure: withWeather ? new Date(departure).toISOString() : null, road_condition: condition,
+        ...endpoints, departure: withWeather ? new Date(departure).toISOString() : null,
         min_speed_fraction: minShare / 100,
       }, request.signal);
       if (!request.signal.aborted) setJob(previous => previous && { ...previous, id: reply.id });
@@ -265,8 +263,7 @@ export function MapPage({ track, events = [], leave, imported, building }: {
 
   const near = start ?? stopPoints[0] ?? end ?? (track?.[0] ? { lat: track[0][1], lng: track[0][2] } : center);
   const eventCount = (kind: RouteEvent["kind"]) => built?.route.events.filter(event => event.kind === kind).length ?? 0;
-  const knownLimitDistance = built?.route.speed_limits?.reduce((total, entry, index, entries) =>
-    total + (entry.max_speed_mps == null ? 0 : (entries[index + 1]?.distance_m ?? built.route.length_m) - entry.distance_m), 0) ?? 0;
+  const knownLimitDistance = built ? speedTargetCoverage(built.route, "max_speed_mps") : 0;
   return <main className="map-page">
     <section className="map-page-form panel" aria-labelledby="map-page-title">
       <div className="map-page-head">
@@ -300,12 +297,6 @@ export function MapPage({ track, events = [], leave, imported, building }: {
           <details className="map-advanced">
             <summary><CogIcon />Advanced</summary>
             <div className="controls">
-              <RoadConditionInput value={condition} forecast={weather} disabled={busy}
-                change={value => {
-                  // The importer only records the condition, so a built route takes it without a rebuild.
-                  setRoadCondition(value);
-                  setBuilt(previous => previous && { ...previous, route: { ...previous.route, road_condition: value } });
-                }} />
               <Numeric label="Minimum speed (% of the limit)" min={0} max={100} step={1} value={minShare} disabled={busy}
                 help="Slowest pace you expect in traffic, as a share of each road's speed limit. The route uses it as the minimum speed wherever the map gives a limit."
                 change={value => { if (value !== null) changeOption(() => setMinShare(value)); }} />

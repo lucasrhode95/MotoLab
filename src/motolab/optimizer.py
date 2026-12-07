@@ -196,8 +196,12 @@ class Tracking:
             below = (max(0, minimum - v0), max(0, minimum - v1))
             above = (max(0, v0 - maximum), max(0, v1 - maximum))
             deviations = (
-                clamp(v0, minimum, maximum) - average,
-                clamp(v1, minimum, maximum) - average,
+                (0.0, 0.0)
+                if average is None
+                else (
+                    clamp(v0, minimum, maximum) - average,
+                    clamp(v1, minimum, maximum) - average,
+                )
             )
             for distances, integral in (
                 (below, "below_integral"),
@@ -271,7 +275,9 @@ class RouteModel:
             else None
         )
         self.finish_min = max(
-            self.finish_band[0] if self.finish_band else 1.0,
+            self.finish_band[0]
+            if self.finish_band and self.finish_band[0] > 0
+            else 1.0,
             settings.start_speed_mps if settings.finish == "start_speed" else 0.0,
         )
         # Optional soft arrival target, in every objective. Arriving later adds a
@@ -417,8 +423,12 @@ class RouteModel:
             road = self.interval_road(left, right)
             band = road.band if self.targets else None
             midpoint = (left + right) / 2
-            wet = self.route.wet_at(midpoint, settings.rain_lookback_hours)
-            grip_scale = settings.wet_grip_multiplier if wet else 1.0
+            age = self.route.rain_age_at(midpoint)
+            wetness = (
+                0.0 if age is None else max(0.0, 1 - age / settings.drying_time_hours)
+            )
+            wet = wetness > 0
+            grip_scale = 1 - (1 - settings.wet_grip_multiplier) * wetness
             self.wet_road.append(wet)
             next_stop = bisect_right(known_stops, midpoint)
             if band and next_stop < len(known_stops):
@@ -428,7 +438,7 @@ class RouteModel:
                 minimum, target, maximum = band
                 band = (
                     min(minimum, approach_speed),
-                    min(target, approach_speed),
+                    None if target is None else min(target, approach_speed),
                     maximum,
                 )
             event = events_at.get(float(right))
@@ -517,9 +527,18 @@ class RouteModel:
                 ]
             ),
         }
+        # A missing average is NaN in the arrays; tracking_cost skips it.
         for position, key in enumerate(("lower", "target", "upper")):
             self.road[key] = np.array(
-                [seg[3][position] if seg[3] else 0.0 for seg in self.segments]
+                [
+                    np.nan
+                    if seg[3] and seg[3][position] is None
+                    else seg[3][position]
+                    if seg[3]
+                    else 0.0
+                    for seg in self.segments
+                ],
+                dtype=float,
             )
         self.road["idle_flow"] = self.engine.idle_fuel(self.road["density"])
         self.signals = []
@@ -541,18 +560,14 @@ class RouteModel:
                     off,
                 )
             )
-            band = (
-                self.route.authored_band_at(np.nextafter(event.distance_m, 0.0))
-                if self.route.has_speed or self.route.mapped_limits is not None
-                else None
-            )
+            limit = self.route.authored_band_at(np.nextafter(event.distance_m, 0.0))[2]
             timed.append(
                 TimedSignal(
                     self.signals[-1],
                     Cycle(
                         (
                             event.open_s or settings.traffic_light_open_s,
-                            event.amber_s or amber_seconds(band[2] if band else None),
+                            event.amber_s or amber_seconds(limit),
                             event.closed_s or settings.traffic_light_closed_s,
                         ),
                         settings.signal_bucket_s,
@@ -664,8 +679,13 @@ class RouteModel:
         if not band:
             return np.zeros(np.broadcast(v0, v1).shape)
         lower, target, upper = band
-        # An unknown mapped limit contributes no upper penalty. Substitute
-        # the edge's highest speed to keep the penalty arithmetic finite.
+        # A missing average (None or NaN) adds no tracking penalty. Its slow
+        # and fast edges sit on the band limits, which zeroes that term.
+        target = np.asarray(np.nan if target is None else target, dtype=float)
+        has_target = np.isfinite(target)
+        target = np.where(has_target, target, 0.0)
+        # A missing maximum contributes no upper penalty. Substitute the edge's
+        # highest speed to keep the penalty arithmetic finite.
         if not np.all(np.isfinite(upper)):
             upper = np.where(
                 np.isfinite(upper), upper, np.maximum(target, np.maximum(v0, v1))
@@ -673,7 +693,8 @@ class RouteModel:
         below, below_sq = positive_moments(lower - v0, lower - v1)
         above, above_sq = positive_moments(v0 - upper, v1 - upper)
         tolerance = target * self.settings.reference_deadband
-        slow, fast = target - tolerance, target + tolerance
+        slow = np.where(has_target, target - tolerance, lower)
+        fast = np.where(has_target, target + tolerance, upper)
         _, slow_sq = positive_moments(slow - v0, slow - v1)
         _, fast_sq = positive_moments(v0 - fast, v1 - fast)
         # Cap the reference deviation at the speed-band limits. Beyond them
@@ -1734,7 +1755,9 @@ class RouteModel:
             cause = "No reachable speed and gear can complete this interval under the vehicle and grid limits."
         band = (
             "/".join(
-                f"{speed * 3.6:g}" if np.isfinite(speed) else "unknown"
+                f"{speed * 3.6:g}"
+                if speed is not None and np.isfinite(speed)
+                else "none"
                 for speed in road.band
             )
             + " km/h"

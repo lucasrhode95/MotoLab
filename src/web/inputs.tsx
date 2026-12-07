@@ -1,6 +1,42 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { RoadCondition } from "./model";
+
+/**
+ * A dropdown with a search box on top, used by every searchable picker.
+ * It closes on Escape, on a click outside it, and when an option calls `close`.
+ */
+export function SearchPicker({ className, summary, summaryLabel, searchLabel, placeholder, onOpen, children }: {
+  className: string; summary: ReactNode; summaryLabel?: string; searchLabel: string; placeholder: string;
+  onOpen?: () => void;
+  /** The menu below the search box, given the current query and a function that closes the picker. */
+  children: (query: string, close: () => void) => ReactNode;
+}) {
+  const details = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const close = () => { details.current?.removeAttribute("open"); setQuery(""); };
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (!details.current?.contains(event.target as Node)) close();
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+  return <details className={`search-picker ${className}`} ref={details} onToggle={event => {
+    const opened = event.currentTarget.open;
+    setOpen(opened);
+    if (!opened) { setQuery(""); return; }
+    event.currentTarget.querySelector("input")?.focus();
+    onOpen?.();
+  }} onKeyDown={event => { if (event.key === "Escape") close(); }}>
+    <summary aria-label={summaryLabel}>{summary}</summary>
+    <div className="picker-menu panel">
+      <label>{searchLabel}<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder={placeholder} /></label>
+      {children(query, close)}
+    </div>
+  </details>;
+}
 
 export function Balloon({ label, trigger, className, children, dismissOnAction = false }: {
   label: string; trigger: ReactNode; className?: string; children: ReactNode; dismissOnAction?: boolean;
@@ -80,12 +116,3 @@ export function Check({ label, help, checked, change, disabled }: {
     onChange={event => change(event.target.checked)} /></Field>;
 }
 
-export function RoadConditionInput({ value, change, forecast, disabled }: {
-  value: RoadCondition; change: (condition: RoadCondition) => void; forecast: boolean; disabled?: boolean;
-}) {
-  return <Field label="Road condition" help={forecast ? "The forecast estimates wet stretches from rain. Dry or Wet applies to the whole route." : "No rain forecast is available. Choose Dry or Wet for the whole route."}>
-    <select value={value} disabled={disabled} onChange={e => change(e.target.value as RoadCondition)}>
-      <option value="forecast" disabled={!forecast}>From forecast</option><option value="dry">Dry</option><option value="wet">Wet</option>
-    </select>
-  </Field>;
-}

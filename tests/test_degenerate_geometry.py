@@ -34,7 +34,25 @@ def event(kind, distance):
     }
 
 
-def route(events=(), limits=(), points=(), sections=()):
+def route(events=(), limits=(), points=()):
+    """A 300 m route with a 8/12/16 m/s band; each limit sets the maximum and half of it the minimum."""
+    table = {
+        0.0: {
+            "distance_m": 0.0,
+            "min_speed_mps": 8.0,
+            "reference_speed_mps": 12.0,
+            "max_speed_mps": 16.0,
+        }
+    }
+    for limit in limits:
+        table.setdefault(
+            limit["distance_m"], {"distance_m": limit["distance_m"]}
+        ).update(
+            max_speed_mps=limit["max_speed_mps"],
+            min_speed_mps=limit["max_speed_mps"] / 2,
+        )
+    for point in points:
+        table.setdefault(point["distance_m"], {}).update(point)
     return Route.model_validate(
         {
             "schema_version": 1,
@@ -43,14 +61,9 @@ def route(events=(), limits=(), points=(), sections=()):
                 "elevation_m": 0.0,
                 "temperature_k": 293.15,
                 "headwind_mps": 0.0,
-                "min_speed_mps": 8.0,
-                "reference_speed_mps": 12.0,
-                "max_speed_mps": 16.0,
             },
             "events": list(events),
-            "speed_limits": list(limits),
-            "points": list(points),
-            "road_condition_overrides": list(sections),
+            "points": [table[distance] for distance in sorted(table)],
         }
     )
 
@@ -109,12 +122,10 @@ def test_a_road_condition_edge_beside_a_light(vehicle, offset):
         vehicle,
         route(
             events=[event("traffic_light", 100.0)],
-            sections=[
-                {
-                    "start_m": 100.0 + offset,
-                    "end_m": 200.0,
-                    "condition": "wet",
-                }
+            points=[
+                {"distance_m": 0.0, "road_condition": "dry"},
+                {"distance_m": 100.0 + offset, "road_condition": "wet"},
+                {"distance_m": 200.0, "road_condition": "dry"},
             ],
         ),
         window=(70.0, 110.0),

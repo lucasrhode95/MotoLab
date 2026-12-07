@@ -137,7 +137,7 @@ def fake_provider(
     return fetch
 
 
-def test_rain_hours_are_saved_at_route_arrival_times():
+def test_recent_rain_at_arrival_makes_a_wet_point():
     now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     route, raw = import_route(
         START,
@@ -145,8 +145,7 @@ def test_rain_hours_are_saved_at_route_arrival_times():
         departure=now + timedelta(minutes=30),
         fetch=fake_provider(rain=[0.0, 0.2] + [0.0] * 46),
     )
-    assert route.road_condition == "forecast"
-    assert route.points[0].rain_age_hours == 0
+    assert route.points[0].road_condition == "wet"
     assert raw["weather"]
 
 
@@ -280,16 +279,40 @@ def test_mapped_limits_keep_boundaries_and_travel_direction():
     }
     limits = mapped_speed_limits(annotation, overpass)
     assert limits == [
-        {"distance_m": 0, "max_speed_mps": 60 / 3.6, "reverse_max_speed_mps": 40 / 3.6},
-        {
-            "distance_m": 120.25,
-            "max_speed_mps": 30 * 0.44704,
-            "reverse_max_speed_mps": None,
-        },
-        {"distance_m": 210.25, "max_speed_mps": None, "reverse_max_speed_mps": None},
+        {"distance_m": 0, "max_speed_mps": 60 / 3.6},
+        {"distance_m": 120.25, "max_speed_mps": 30 * 0.44704},
+        {"distance_m": 210.25, "max_speed_mps": None},
     ]
     pace = speed_bands(np.array([0.0, 100.0, 300.0]), np.array([10.13, 11.28]))
     assert pace[0][1] == pytest.approx((10.13 + 2 * 11.28) / 3)
+
+
+def test_mapped_limits_become_minimum_and_maximum_points():
+    from motolab.route_import import limit_targets
+
+    assert limit_targets(
+        [
+            {"distance_m": 0, "max_speed_mps": 16},
+            {"distance_m": 125.13, "max_speed_mps": None},
+        ],
+        0.5,
+    ) == {
+        0.0: {"max_speed_mps": 16, "min_speed_mps": 8},
+        125.13: {
+            "max_speed_mps": 16,
+            "max_speed_off": "after",
+            "min_speed_mps": 8,
+            "min_speed_off": "after",
+        },
+    }
+    # An unknown limit at the start switches the targets off before the first known one.
+    assert limit_targets(
+        [
+            {"distance_m": 0, "max_speed_mps": None},
+            {"distance_m": 50, "max_speed_mps": 16},
+        ],
+        0,
+    ) == {50.0: {"max_speed_mps": 16, "max_speed_off": "before"}}
 
 
 def test_imported_pace_outside_band_does_not_move_limit():
@@ -300,10 +323,20 @@ def test_imported_pace_outside_band_does_not_move_limit():
         {
             "schema_version": 1,
             "length_m": 1000,
-            "defaults": {"reference_speed_mps": 20.37},
-            "speed_limits": [
-                {"distance_m": 0, "max_speed_mps": 16},
-                {"distance_m": 125.13},
+            "points": [
+                {
+                    "distance_m": 0,
+                    "min_speed_mps": 8,
+                    "reference_speed_mps": 20.37,
+                    "max_speed_mps": 16,
+                },
+                {
+                    "distance_m": 125.13,
+                    "min_speed_mps": 8,
+                    "min_speed_off": "after",
+                    "max_speed_mps": 16,
+                    "max_speed_off": "after",
+                },
             ],
         }
     )
@@ -336,7 +369,7 @@ def test_overpass_failure_keeps_route_and_reports_warning():
     )
     assert route.length_m > 0 and len(route.track) > 1
     assert route.events == []
-    assert route.speed_limits[0].max_speed_mps is None
+    assert all(point.max_speed_mps is None for point in route.points)
     assert route.osm_data_status == "unavailable"
     assert raw["event_import_warning"] == "Overpass timed out"
 
@@ -403,8 +436,8 @@ def test_overpass_failure_recovers_an_exact_saved_route(tmp_path):
     assert route.osm_data_status == "live"
     assert recovered.osm_data_status == "cached"
     assert recovered.events == route.events and len(recovered.events) == 1
-    assert recovered.speed_limits == route.speed_limits
-    assert recovered.speed_limits[0].max_speed_mps == pytest.approx(60 / 3.6)
+    assert recovered.points == route.points
+    assert route.points[0].max_speed_mps == pytest.approx(60 / 3.6, abs=1e-4)
     assert audit["overpass_cached_from"] == key
     annotation = raw["osrm"]["routes"][0]["legs"][0]["annotation"]
     assert (

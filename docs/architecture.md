@@ -299,7 +299,7 @@ distance.
 | --- | --- |
 | Elevation, temperature, humidity, longitudinal wind | Linear interpolation between resolved values |
 | Explicit pressure | Linear if a valid series is supplied. Otherwise use the atmosphere model where pressure is absent, following a documented normalization rule |
-| Optional minimum, average/reference, and maximum route speed | Piecewise constant on `[s_i, s_(i+1))`. Manual profiles define a preferred band (`0 ≤ min < max`) that stretches to include the average. Imported profiles keep their mapped maximum and use the route's `min_speed_fraction` of it as the minimum. Minimum-speed sections (`min_speed_overrides`) replace the minimum on `[start_m, end_m)`, capped at the local maximum. The chart preserves the imported average and the solver tracks the closest in-band speed. Where a mapped limit is unknown, only average tracking applies. |
+| Optional minimum, average/reference, and maximum route speed | Three independent step series, each set only by points that carry it. A value holds on `[s_i, s_(i+1))` and the first value also covers `[0, s_0)`. A point's `*_speed_off` switch turns that target off before it (`before`, back to the previous point or the start) or after it (`after`, up to the next point or the end). Where a target is unset or off it adds no penalty: a missing minimum is 0, a missing maximum is unbounded and a missing average has no tracking term. Where both bounds apply, `min ≤ max`. The solver clamps the average between them, so a limit caps a faster traffic pace. Route defaults carry no speed targets. |
 | Surface | Piecewise constant. Supply as an optional field when the model supports it. |
 | Elevation-derived grade | Use the current elevation segment and the terminal segment at the endpoint. Expose any percent-grade convention explicitly |
 | Coordinates, curvature, other geometry | Optional when relevant. Establish semantics alongside geographic ingestion |
@@ -323,13 +323,10 @@ Exact field names and default values should be checked with the first schema.
   "defaults": {
     "elevation_m": 930,
     "temperature_k": 298.15,
-    "headwind_mps": 0,
-    "min_speed_mps": 1.6666666667,
-    "reference_speed_mps": 15,
-    "max_speed_mps": 25
+    "headwind_mps": 0
   },
   "points": [
-    {"distance_m": 0},
+    {"distance_m": 0, "min_speed_mps": 1.6666666667, "reference_speed_mps": 15, "max_speed_mps": 25},
     {"distance_m": 100, "elevation_m": 932},
     {"distance_m": 350, "elevation_m": 940, "temperature_k": 297.15},
     {"distance_m": 3000}
@@ -346,8 +343,8 @@ and distinguish synthetic assumptions from imported observations and limits.
 
 The first importer uses OSRM's public OpenStreetMap router for the road path
 and per-segment typical speed, and Open-Meteo for terrain elevation
-(Copernicus DEM) and the hourly forecast of temperature, surface pressure and
-10 m wind. The path is resampled every 50 m. Elevation is smoothed over 200 m
+(Copernicus DEM) and the hourly forecast of temperature, surface pressure,
+precipitation and 10 m wind. The path is resampled every 50 m. Elevation is smoothed over 200 m
 and its grade capped at 15%, because terrain models spike at bridges and
 cuttings. Weather is sampled every 3 km at the hour the motorcycle reaches
 each point, from the router's travel times. Wind is projected onto the travel
@@ -357,13 +354,24 @@ routing estimate over roughly 400 m, without quantizing speed. Departure time
 selects the weather forecast and does not affect routing. The route records
 its sources and track, and the raw responses are stored locally.
 
+Road condition is a step series of points, like the speed targets. Each point
+is `dry` or `wet` and holds until the next one; the first also covers the
+start, and a route without points is dry. The importer adds a point wherever
+the forecast condition changes. A wet point carries `rain_age_hours`, the hours
+since the rain stopped; blank means 0, a fully wet road. Grip scales from
+`wet_grip_multiplier` at age 0 linearly back to dry grip at
+`drying_time_hours` (2 h by default). `road_condition_override` replaces the
+points for the whole route, and `rain_age_override_hours` gives a wet override
+its age.
+
 Each consecutive pair of OSRM nodes is matched to an OSM road way from Overpass.
-The numeric speed limit for the travel direction sets the maximum at the exact
-segment boundary. The minimum is the route's `min_speed_fraction` of that
-maximum, chosen in the import dialog (50% by default). Missing, conditional,
-and conflicting values are unknown and apply no minimum or maximum penalty.
-A routing estimate outside the mapped band is preserved for display. The
-optimizer clips its pace target to the band while keeping both bounds fixed.
+The numeric speed limit for the travel direction becomes a maximum point at the
+segment boundary, and the import's `min_speed_fraction` of it (50% by default,
+set on the map page) a minimum point. The share is not stored on the route.
+Missing, conditional, and conflicting values are unknown: the points switch
+both targets off there, so they apply no minimum or maximum penalty. A routing
+estimate outside the mapped band is preserved for display. The optimizer clamps
+its pace target to the band while keeping both bounds fixed.
 A traffic provider can later supply measured or predicted average speeds.
 Choose further providers based on geometry, elevation quality,
 conditions coverage, licensing, and limits. Handle bridges, tunnels, elevation noise, and
@@ -388,7 +396,7 @@ stop are dropped, and stops closer than 20 m to each other or to the endpoints
 are rejected. The API accepts at most 10 stops.
 
 The importer runs as a background job. `POST /api/routes/imports` accepts the
-same endpoints, departure, name, road condition and minimum-speed share, and
+same endpoints, departure, name and minimum-speed share, and
 returns `202` with a job ID. `GET /api/routes/imports/{id}` reports the job's
 status and five ordered steps: `route` (OSRM road path), `map` (traffic controls
 and speed limits), `elevation`, `weather` and `assemble`. Each step reports
@@ -573,7 +581,7 @@ on narrow screens and keep chart rows tall enough to read and edit.
 | Area | Controls and data |
 | --- | --- |
 | Vehicle | Select or edit a profile by part. Each profile can include a free-text description and sources; a **Sources** link after the description opens them in a dialog. The drawing keeps its height and stays in view while the form scrolls. |
-| Route | Set a manual distance or preview a road path, edit conditions, minimum-speed and road-condition sections and stop/signal events, toggle speed targets, set an optional arrival target, and transfer route JSON through the actions menu. |
+| Route | Set a manual distance or preview a road path, edit conditions, speed targets, road-condition sections and stop/signal events, toggle speed targets, set an optional arrival target, and transfer route JSON through the actions menu. |
 | Simulation | Configure Trip, Rider, Road & weather, Traffic signals, and Solver settings. |
 | Results | Show the saved plan, let the chart cursor locate it on the map, and export its route or result. |
 
@@ -594,23 +602,29 @@ confirmation.
 
 The picker is a page of its own at `/projects/<id>/map`, not a dialog. The left
 column holds the points, the weather switch and departure, and an **Advanced**
-section for the road condition and the minimum-speed share. Only that column
+section for the minimum-speed share. Only that column
 scrolls, and the import progress and actions stay pinned at its foot. The map
 fills the rest. The page edits the draft, so it never redirects to the latest
 run. Leaving with a built but unused route asks first, whether by **Back to
 route**, browser navigation or closing the tab.
 
 The route editor groups its charts into tabs that share the zoom, the cursor
-and the sidebar map: **Speed** (speed targets, events, minimum speed sections),
+and the sidebar map: **Speed** (speed targets), **Events** (traffic controls),
 **Terrain** (altitude, curvature) and **Weather** (temperature, headwind, road
-wetness, road condition overrides). Fewer charts per tab gives each more height
-for editing. **Add point** offers only the open tab's measurements.
+condition). Fewer charts per tab gives each more height for editing. **Add
+point** offers only the open tab's measurements. Each field has a minimum step
+that drags respect; road condition's step of one keeps it at dry or wet. While
+the road condition override is on, its chart is disabled.
+
+Every search-and-select menu uses one shared component that closes on Escape
+or a click outside it.
 
 
 - Stack graphs with a shared horizontal distance axis from zero to the route
   length. Give each graph its own vertical scale and units. Start with speed
   (dashed minimum and maximum, solid average), altitude, temperature, and
-  headwind. At startup show constant defaults across the full length.
+  headwind. At startup show constant defaults across the full length. A new
+  project has no speed targets; its speed chart shows an empty 0–100 km/h scale.
   Explain the preferred band, cruising target, and arrival target beside
   the **Speed targets** chart title. Hide the speed chart, speed
   fields, and arrival-target input while the global targets setting is off, and keep the
@@ -619,9 +633,12 @@ for editing. **Add point** offers only the open tab's measurements.
   Hide it when the pointer leaves the plots outside an active drag.
 - Use **Add point** or click empty chart space to open all active
   measurements for one distance. Save the edited values and keep the
-  other measurements on their existing curves. Click an existing marker
-  to edit or delete its chart's values. Escape closes the point editor
-  and discards unapplied changes.
+  other measurements on their existing curves. Speed fields start blank, and
+  a blank field adds no point to that line. Click an existing marker
+  to edit or delete its chart's values; a speed marker edits only its own
+  line, and its **Advanced** section holds the switch that turns the target off
+  before or after it. Escape closes the point editor and discards unapplied
+  changes.
 - Hold and drag an existing point to move it in both directions: along the
   route for its distance and up or down for its value. Hold Shift to move only
   in the direction the pointer travelled further. Each direction needs 4 px
