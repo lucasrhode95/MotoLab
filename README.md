@@ -34,7 +34,13 @@ loopback, and simulations use the bundled local solvers.
 
 ## Build a route from the map
 
-In **Route**, choose **Route from map**. Search for an address or place in the
+In **Route**, the **Map** card shows a large **Route from map** button until the
+route has a map path. You can ignore it and enter a route by hand with the
+charts. Once a route has a map path, **Change from map** on the same card
+reopens the picker with that route's start, stops and destination, and you
+confirm before the new route replaces the draft.
+
+Search for an address or place in the
 **Start** and **Destination** fields, or click the map to pick each endpoint.
 The picker can center on your device with browser permission. Without it, the
 picker opens on the current route, the last area you chose on this browser, or a

@@ -4,7 +4,7 @@ import type { Endpoint } from "./addresssearch";
 import { Check, Field, Numeric, RoadConditionInput } from "./inputs";
 import { api, bounds } from "./model";
 import type { ImportJob, ImportStepKey, ImportStepState, RoadCondition, Route, RouteEvent, Track } from "./model";
-import { RouteMap } from "./routemap";
+import { RouteMap, valueOnTrack } from "./routemap";
 import type { MapView, Spot } from "./routemap";
 
 const locationKey = "motolab.recentRouteArea";
@@ -68,8 +68,8 @@ const localNow = () => {
 };
 
 /** Pick a start and a destination on the map and build a route from them. */
-export function MapImport({ open, track, close, imported }: {
-  open: boolean; track?: Track; close: () => void; imported: (route: Route) => void;
+export function MapImport({ open, track, events = [], close, imported }: {
+  open: boolean; track?: Track; events?: RouteEvent[]; close: () => void; imported: (route: Route) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [start, setStart] = useState<Endpoint | null>(null);
@@ -119,11 +119,26 @@ export function MapImport({ open, track, close, imported }: {
     }, unavailable, { timeout: 6000, maximumAge: 300_000 });
   }
 
+  /** Start the picker from the current route's endpoints and the stops that came from this picker. */
+  function fillFromRoute(path: Track) {
+    const at = (distance: number): Endpoint => {
+      const spot = valueOnTrack(path, distance);
+      return { ...spot, label: `${spot.lat.toFixed(5)}, ${spot.lng.toFixed(5)}` };
+    };
+    setStart(at(path[0][0]));
+    setEnd(at(path[path.length - 1][0]));
+    setStops(events.filter(event => event.kind === "stop_sign" && /^stop \d+$/.test(event.source ?? ""))
+      .sort((a, b) => a.distance_m - b.distance_m)
+      .map(event => ({ point: at(event.distance_m), wait: event.wait_s ?? defaultWait })));
+    setBuilt(undefined); setJob(undefined);
+  }
+
   useEffect(() => {
     if (open) {
       dialog.current?.showModal();
       setError(""); setLocationStatus("");
-      if (!hasTrack && !start && !end) locate(true);
+      if (hasTrack && built?.route.track !== track) fillFromRoute(track);
+      else if (!hasTrack && !start && !end) locate(true);
     }
     return () => {
       buildRequest.current?.abort();

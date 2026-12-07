@@ -147,6 +147,12 @@ button.delete-project:hover { color: var(--danger); }
 .map-panel { flex: 1; min-height: 13rem; display: flex; flex-direction: column; gap: .55rem; }
 .map-panel .map-holder { flex: 1; min-height: 12rem; height: auto; }
 .results-sidebar .map-panel { flex: none; }
+button.map-cta { flex: 1; min-height: 12rem; flex-direction: column; gap: .5rem; padding: 1.2rem 1rem; text-align: center; border: 2px dashed var(--accent); background: var(--field); }
+button.map-cta svg { width: 4.5rem; height: 4.5rem; color: var(--accent); }
+button.map-cta strong { font-size: 1.25rem; color: var(--accent); }
+button.map-cta span { max-width: 17rem; color: var(--text); font-size: .88rem; }
+button.map-cta small { max-width: 17rem; color: var(--muted); }
+button.map-cta:hover:not(:disabled) { background: var(--accent-muted); }
 .riding-plan summary h2 { display: inline; margin-inline-start: .2rem; }
 .riding-plan .controls { margin-top: .82rem; }
 .charts-panel { display: flex; flex-direction: column; gap: .55rem; }

@@ -578,6 +578,13 @@ of the environmental sampling. Hovering a route chart moves a marker along
 that track. Results with a time axis first convert the hover time to distance
 using the saved plan. Manual routes can omit the track.
 
+A route without a track shows a large **Route from map** call to action in
+the map card, and the manual editor stays fully usable. A route with a track
+shows its map and a **Change from map** button. The picker then starts from the
+track's first and last point and from the `stop_sign` events whose source reads
+`stop N`, with their waits. Applying the result replaces the draft only after
+confirmation.
+
 
 - Stack graphs with a shared horizontal distance axis from zero to the route
   length. Give each graph its own vertical scale and units. Start with speed
@@ -594,8 +601,12 @@ using the saved plan. Manual routes can omit the track.
   other measurements on their existing curves. Click an existing marker
   to edit or delete its chart's values. Escape closes the point editor
   and discards unapplied changes.
-- Hold and drag an existing point to move it. Clamp movement to the route
-  and keep endpoint points anchored. Left and right arrow keys nudge the
+- Hold and drag an existing point to move it in both directions: along the
+  route for its distance and up or down for its value. Hold Shift to move only
+  in the direction the pointer travelled further. Each direction needs 4 px
+  before it counts. Clamp the distance to the route and the value to its
+  allowed range, and keep endpoint points at their distance while letting
+  their value change. Left and right arrow keys nudge the
   selected point by the configured minimum distance step. Keep authored positions
   at their entered precision. Provide an explicit add or edit action for
   touch and keyboard users.
