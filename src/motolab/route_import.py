@@ -111,11 +111,13 @@ def fetch_patiently(fetch, url, params, notify):
         except RateLimited:
             if attempt == RATE_LIMIT_RETRIES:
                 raise
-            notify(
-                f"{urlsplit(url).hostname} rate limit reached. "
-                f"Retrying in {RATE_LIMIT_WAIT_S} s."
-            )
-            sleep(RATE_LIMIT_WAIT_S)
+            # Count down each second so the wait shows progress.
+            for left in range(RATE_LIMIT_WAIT_S, 0, -1):
+                notify(
+                    f"{urlsplit(url).hostname} rate limit reached. "
+                    f"Retrying in {left} s."
+                )
+                sleep(1)
         else:
             if attempt:
                 notify("")

@@ -648,14 +648,12 @@ def test_rate_limited_elevation_waits_a_minute_and_retries(monkeypatch):
 
     route, _ = import_route(START, END, fetch=throttled, progress=progress)
     assert route.length_m > 0
-    assert waits == [RATE_LIMIT_WAIT_S]
+    # The wait counts down one second at a time, then the note clears.
+    assert waits == [1] * RATE_LIMIT_WAIT_S
     assert notes == [
-        (
-            "elevation",
-            f"api.open-meteo.com rate limit reached. Retrying in {RATE_LIMIT_WAIT_S} s.",
-        ),
-        ("elevation", ""),
-    ]
+        ("elevation", f"api.open-meteo.com rate limit reached. Retrying in {left} s.")
+        for left in range(RATE_LIMIT_WAIT_S, 0, -1)
+    ] + [("elevation", "")]
 
 
 def test_rate_limit_that_persists_fails_the_import(monkeypatch):
@@ -670,7 +668,7 @@ def test_rate_limit_that_persists_fails_the_import(monkeypatch):
 
     with pytest.raises(RateLimited, match="Minutely"):
         import_route(START, END, fetch=throttled)
-    assert len(waits) == RATE_LIMIT_RETRIES
+    assert sum(waits) == RATE_LIMIT_RETRIES * RATE_LIMIT_WAIT_S
 
 
 def test_http_429_is_reported_as_a_rate_limit(monkeypatch):
