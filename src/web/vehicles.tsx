@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import car from "../../docs/wireframes/car.svg?no-inline";
 import motorcycle from "../../docs/wireframes/motorcycle.svg?no-inline";
 import { Check, Field, Numeric } from "./inputs";
 import { api } from "./model";
@@ -130,7 +131,9 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
           {creating && <option value="new" disabled>Unsaved profile</option>}
         </select></Field>
         {readOnly && vehicle?.description && <small className="free-text">{vehicle.description}</small>}
-        <div className="bike"><img src={`${motorcycle}#${area}`} alt={`Motorcycle schematic highlighting its ${area}`} /></div>
+        <div className="bike">{vehicle?.kind === "car"
+          ? <img src={`${car}#${vehicle.chassis.drive_axle}-${area}`} alt={`See-through car highlighting its ${area}`} />
+          : <img src={`${motorcycle}#${area}`} alt={`Motorcycle schematic highlighting its ${area}`} />}</div>
         <div className="part-buttons" aria-label="Vehicle areas">{sections.map(section =>
           <button key={section.key} aria-pressed={section.key === area} onClick={() => setArea(section.key)}>{section.label}</button>)}</div>
       </section>
