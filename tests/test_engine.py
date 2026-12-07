@@ -329,6 +329,34 @@ def test_declutched_gear_clicks_require_time_and_add_cost(vehicle):
     assert model.replay(0, 8.0, 7.0, -1, 5) is None
 
 
+def test_glides_split_by_start_station_match_one_pass(vehicle):
+    model = RouteModel(
+        flat_route(), vehicle, Settings(), estimate_curve(vehicle.engine)
+    )
+    whole = model.all_glides()
+    middle = len(model.segments) // 3
+    head, tail = model.all_glides(0, middle), model.all_glides(middle)
+    for name in ("tails", "heads", "costs", "span"):
+        assert np.array_equal(
+            getattr(whole, name),
+            np.concatenate([getattr(head, name), getattr(tail, name)]),
+        )
+
+
+def test_oversized_grid_fails_before_the_full_glide_pass(vehicle, monkeypatch):
+    from motolab import optimizer
+
+    model = RouteModel(
+        flat_route(), vehicle, Settings(), estimate_curve(vehicle.engine)
+    )
+    monkeypatch.setattr(optimizer, "MAX_TRANSITIONS", 1)
+    stages = []
+    with pytest.raises(optimizer.GridTooLarge):
+        model.build(lambda stage, done, total: stages.append(stage))
+    # Only the cheap probe ran; the slow glide stage never started.
+    assert "glides" not in stages
+
+
 def test_shift_can_finish_across_short_control_intervals(vehicle):
     model = RouteModel(
         flat_route(), vehicle, Settings(), estimate_curve(vehicle.engine)
