@@ -323,6 +323,17 @@ class RouteEvent(Input):
     source: str = Field(default="", max_length=100)
 
 
+class Waypoint(Input):
+    """A stop chosen on the map, kept so the map page can reopen the route.
+
+    A wait above zero also adds a halting stop-sign event. A zero wait passes
+    through: it only steers the road path.
+    """
+
+    distance_m: Annotated[float, Field(gt=0)]
+    wait_s: Annotated[float, Field(ge=0, le=3600)]
+
+
 class Route(Input):
     schema_version: Literal[1]
     osm_data_status: Literal["live", "cached", "unavailable"] | None = None
@@ -341,9 +352,16 @@ class Route(Input):
         default_factory=list, max_length=20000
     )  # (distance_m, latitude_deg, longitude_deg)
     events: list[RouteEvent] = Field(default_factory=list, max_length=20000)
+    # The map stops in route order, with their distance along the track.
+    waypoints: list[Waypoint] = Field(default_factory=list, max_length=10)
 
     @model_validator(mode="after")
     def check_path(self):
+        stops = [waypoint.distance_m for waypoint in self.waypoints]
+        if any(a >= b for a, b in zip(stops, stops[1:])) or (
+            stops and stops[-1] >= self.length_m
+        ):
+            raise ValueError("Waypoint distances must increase inside the route")
         if (
             self.rain_age_override_hours is not None
             and self.road_condition_override != "wet"

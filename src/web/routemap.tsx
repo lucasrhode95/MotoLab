@@ -5,6 +5,10 @@ import type { RouteEvent, Track } from "./model";
 
 export type Spot = { lat: number; lng: number };
 export type MapView = Spot & { zoom: number };
+/** Where a click landed: the map spot and its pixel position inside the map. */
+export type MapClick = Spot & { x: number; y: number };
+/** A route point on the map: the start, the destination, or a stop by its index. */
+export type PointRef = "start" | "end" | number;
 const emptyTrack: Track = [];
 
 export function valueOnTrack(track: Track, distance: number): Spot {
@@ -25,9 +29,11 @@ export function valueOnTrack(track: Track, distance: number): Spot {
 
 const noSpots: Spot[] = [];
 
-export function RouteMap({ label = "Route map", track = emptyTrack, distance = null, distanceRange, events = [], start, end, stops = noSpots, pick, center, onDrag }: {
+export function RouteMap({ label = "Route map", track = emptyTrack, distance = null, distanceRange, events = [], start, end, stops = noSpots, pick, move, center, onDrag }: {
   label?: string; track?: Track; distance?: number | null; start?: Spot | null; end?: Spot | null; stops?: Spot[];
-  distanceRange?: [number, number]; events?: RouteEvent[]; pick?: (spot: Spot) => void; center?: MapView | null; onDrag?: () => void;
+  distanceRange?: [number, number]; events?: RouteEvent[]; pick?: (click: MapClick) => void; center?: MapView | null; onDrag?: () => void;
+  /** Makes the start, destination and stops draggable, and reports where one was dropped. */
+  move?: (point: PointRef, spot: Spot) => void;
 }) {
   const holder = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
@@ -37,6 +43,9 @@ export function RouteMap({ label = "Route map", track = emptyTrack, distance = n
   const marker = useRef<L.CircleMarker | null>(null);
   const onPick = useRef(pick);
   onPick.current = pick;
+  const onMove = useRef(move);
+  onMove.current = move;
+  const draggable = !!move;
   const onDragStart = useRef(onDrag);
   onDragStart.current = onDrag;
 
@@ -50,7 +59,10 @@ export function RouteMap({ label = "Route map", track = emptyTrack, distance = n
     route.current = L.layerGroup().addTo(view);
     picks.current = L.layerGroup().addTo(view);
     eventMarkers.current = L.layerGroup().addTo(view);
-    view.on("click", event => onPick.current?.(view.wrapLatLng(event.latlng)));
+    view.on("click", event => {
+      const spot = view.wrapLatLng(event.latlng);
+      onPick.current?.({ lat: spot.lat, lng: spot.lng, x: event.containerPoint.x, y: event.containerPoint.y });
+    });
     view.on("dragstart", () => onDragStart.current?.());
     const size = new ResizeObserver(() => view.invalidateSize());
     size.observe(holder.current);
@@ -99,16 +111,33 @@ export function RouteMap({ label = "Route map", track = emptyTrack, distance = n
     const group = picks.current;
     if (!group) return;
     group.clearLayers();
-    const marks: [Spot | null | undefined, string, string][] = [
-      [start, "Start", "#187361"],
-      ...stops.map((stop, index): [Spot, string, string] => [stop, `Stop ${index + 1}`, "#5b4bb7"]),
-      [end, "Destination", "#9c4b08"],
+    const marks: [Spot | null | undefined, string, string, PointRef][] = [
+      [start, "Start", "#187361", "start"],
+      ...stops.map((stop, index): [Spot, string, string, PointRef] => [stop, `Stop ${index + 1}`, "#5b4bb7", index]),
+      [end, "Destination", "#9c4b08", "end"],
     ];
-    for (const [point, text, color] of marks) {
-      if (point) L.circleMarker(point, { radius: 7, color: "white", fillColor: color, fillOpacity: 1 })
-        .addTo(group).bindTooltip(text);
+    for (const [point, text, color, ref] of marks) {
+      if (!point) continue;
+      if (!draggable) {
+        L.circleMarker(point, { radius: 7, color: "white", fillColor: color, fillOpacity: 1 }).addTo(group).bindTooltip(text);
+        continue;
+      }
+      const pin = L.marker(point, {
+        draggable: true, keyboard: false, title: `${text}: drag to move`,
+        icon: L.divIcon({ className: "route-pick", html: `<span style="background:${color}"></span>`, iconSize: [18, 18], iconAnchor: [9, 9] }),
+      }).addTo(group).bindTooltip(text);
+      // A click, or a jitter of a few pixels, leaves the point and its address as they are.
+      pin.on("dragend", () => {
+        const view = map.current!;
+        if (view.latLngToContainerPoint(point).distanceTo(view.latLngToContainerPoint(pin.getLatLng())) < 4) {
+          pin.setLatLng(point);
+          return;
+        }
+        const spot = view.wrapLatLng(pin.getLatLng());
+        onMove.current?.(ref, { lat: spot.lat, lng: spot.lng });
+      });
     }
-  }, [start, end, stops]);
+  }, [start, end, stops, draggable]);
 
   useEffect(() => {
     const group = eventMarkers.current;

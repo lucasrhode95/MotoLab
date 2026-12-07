@@ -97,7 +97,10 @@ class Place:
 
 @dataclass(frozen=True)
 class Stop(Place):
-    """An intermediate stop: the trip halts here for ``wait_s`` and drives on."""
+    """An intermediate stop: the trip halts here for ``wait_s`` and drives on.
+
+    A zero wait passes through without halting; it only steers the road path.
+    """
 
     wait_s: float
 
@@ -728,20 +731,30 @@ def preview_route(start, end, stops=()):
 
 
 def with_stops(events, boundaries, stops):
-    """Replace route events next to a stop with the stop itself."""
+    """Replace route events next to a halting stop with the stop itself.
+
+    A pass-through stop (zero wait) adds no event and keeps the ones beside it.
+    """
+    halting = [
+        (number, float(at), stop)
+        for number, (at, stop) in enumerate(zip(boundaries, stops), 1)
+        if stop.wait_s > 0
+    ]
     kept = [
         event
         for event in events
-        if all(abs(event["distance_m"] - at) > MIN_STOP_SPACING_M for at in boundaries)
+        if all(
+            abs(event["distance_m"] - at) > MIN_STOP_SPACING_M for _, at, _ in halting
+        )
     ]
     halts = [
         {
-            "distance_m": round(float(at), 6),
+            "distance_m": round(at, 6),
             "kind": "stop_sign",
             "wait_s": stop.wait_s,
             "source": f"stop {number}",
         }
-        for number, (at, stop) in enumerate(zip(boundaries, stops), 1)
+        for number, at, stop in halting
     ]
     return sorted(kept + halts, key=lambda event: event["distance_m"])
 
@@ -1007,6 +1020,10 @@ def import_route(
             "defaults": {},
             "points": points,
             "events": events,
+            "waypoints": [
+                {"distance_m": round(float(at), 6), "wait_s": stop.wait_s}
+                for at, stop in zip(boundaries, stops)
+            ],
             "osm_data_status": osm_status,
         }
     )

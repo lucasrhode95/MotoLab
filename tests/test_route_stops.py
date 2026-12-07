@@ -155,6 +155,30 @@ def test_stops_become_halting_events_at_the_leg_boundaries():
         [STOPS[0].latitude, STOPS[0].longitude, 90.0],
         [STOPS[1].latitude, STOPS[1].longitude, 30.0],
     ]
+    assert [(w.distance_m, w.wait_s) for w in route.waypoints] == [
+        (first.distance_m, 90.0),
+        (second.distance_m, 30.0),
+    ]
+
+
+def test_a_zero_wait_stop_passes_through():
+    through = Stop(START.latitude, float(LONGITUDES[FIRST]), 0.0)
+    fetch = multi_leg(fake_provider())
+    route, _ = import_route(
+        START,
+        END,
+        stops=(through,),
+        fetch=fetch,
+        overpass_provider=lights(FIRST),
+    )
+    # The router still goes through it, but nothing halts the trip there,
+    # and a traffic light at the same spot stays.
+    assert fetch.waypoints == [3]
+    assert [(event.kind, event.source) for event in route.events] == [
+        ("traffic_light", f"osm-node:{1000 + FIRST}"),
+    ]
+    assert [w.wait_s for w in route.waypoints] == [0.0]
+    assert route.waypoints[0].distance_m == pytest.approx(along_road(FIRST), abs=0.01)
 
 
 def test_a_signal_beside_a_stop_gives_way_to_the_stop():

@@ -175,6 +175,7 @@ function reversedRoute(route: Route): Route {
     points: [...points.values()]
       .filter(point => Object.entries(point).some(([key, value]) => key !== "distance_m" && value != null))
       .sort((left, right) => left.distance_m - right.distance_m),
+    waypoints: route.waypoints?.map(waypoint => ({ ...waypoint, distance_m: route.length_m - waypoint.distance_m })).reverse(),
     track: route.track?.map(([distance, latitude, longitude]) => [
       route.length_m - distance, latitude, longitude,
     ] as [number, number, number]).reverse(),

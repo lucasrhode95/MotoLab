@@ -24,6 +24,8 @@ export type RouteEvent = {
   amber_s?: number | null; countdown?: boolean;
   wait_s?: number | null; source: string;
 };
+/** A stop chosen on the map, at its distance along the track. A 0 s wait passes through. */
+export type Waypoint = { distance_m: number; wait_s: number };
 export type Route = {
   osm_data_status?: "live" | "cached" | "unavailable" | null;
   /** Dry or wet for the whole route, in place of the points' road condition. */
@@ -37,6 +39,8 @@ export type Route = {
   defaults: Conditions;
   points: Point[];
   events: RouteEvent[];
+  /** The map stops in route order; the map page reopens with them. */
+  waypoints?: Waypoint[];
   source?: string;
   track?: Track;
 };
