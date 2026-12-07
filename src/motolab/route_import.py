@@ -84,9 +84,35 @@ class Place:
     longitude: float
 
 
+# Decimal degrees as Google Maps copies them: "-25.59629, -49.40125". Both
+# numbers need decimals, so "Rua 25, 49" stays an address.
+COORDINATE_PAIR = r"\(?\s*([+-]?\d{1,3}\.\d+)\s*[,;\s]\s*([+-]?\d{1,3}\.\d+)\s*\)?"
+
+
+def pasted_coordinates(query: str):
+    """The position in a pasted latitude, longitude pair, or ``None``."""
+    pair = fullmatch(COORDINATE_PAIR, query.strip())
+    if pair is None:
+        return None
+    latitude, longitude = float(pair[1]), float(pair[2])
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        return None
+    return {
+        "label": f"{latitude:.5f}, {longitude:.5f}",
+        "lat": latitude,
+        "lng": longitude,
+    }
+
+
 @lru_cache(maxsize=128)
 def search_places(query: str, near: Place | None):
-    """Return readable addresses from Photon in MotoLab coordinate order."""
+    """Return readable addresses from Photon in MotoLab coordinate order.
+
+    A pasted coordinate pair is its own answer and never reaches the geocoder.
+    """
+    pasted = pasted_coordinates(query)
+    if pasted is not None:
+        return [pasted]
     params = {"q": query, "limit": 5}
     if near is not None:
         params.update(lat=near.latitude, lon=near.longitude)

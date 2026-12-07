@@ -39,7 +39,9 @@ In **Route**, choose **Route from map**. Search for an address or place in the
 The picker can center on your device with browser permission. Without it, the
 picker opens on the current route, the last area you chose on this browser, or a
 world view. Address searches go to [Photon](https://github.com/komoot/photon)
-when submitted, with an approximate area when available.
+when submitted, with an approximate area when available. A pasted pair of decimal
+coordinates, as Google Maps copies them (`-25.59629, -49.40125`), picks that
+point directly and is not sent to Photon.
 
 Review the road path preview and set a departure time for a weather forecast,
 or turn it off. MotoLab uses OSRM for roads and typical speeds and Open-Meteo
