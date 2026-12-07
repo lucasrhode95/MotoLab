@@ -355,6 +355,9 @@ class Route(Input):
     events: list[RouteEvent] = Field(default_factory=list, max_length=20000)
     # The map stops in route order, with their distance along the track.
     waypoints: list[Waypoint] = Field(default_factory=list, max_length=10)
+    # The share of each mapped limit that became a minimum speed target. The
+    # map page reopens with it; the physics reads the points it produced.
+    min_speed_fraction: Fraction | None = None
 
     @model_validator(mode="after")
     def check_path(self):

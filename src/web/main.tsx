@@ -327,6 +327,7 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef, mapPendingRe
   const draftUrl = `${projectPath(id)}?view=draft`;
   if (detail && draft && location.map) return <Layout navigate={navigate} project={detail.project}>
     <MapPage track={draft.route.track} waypoints={draft.route.waypoints}
+      minSpeedFraction={draft.route.min_speed_fraction}
       building={pending => { mapPendingRef.current = pending; }}
       leave={() => navigate(draftUrl)}
       imported={route => {

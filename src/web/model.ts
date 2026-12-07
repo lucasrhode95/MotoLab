@@ -41,6 +41,8 @@ export type Route = {
   events: RouteEvent[];
   /** The map stops in route order; the map page reopens with them. */
   waypoints?: Waypoint[];
+  /** The share of each mapped limit that became a minimum speed; the map page reopens with it. */
+  min_speed_fraction?: number | null;
   source?: string;
   track?: Track;
 };

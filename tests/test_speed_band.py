@@ -12,9 +12,18 @@ from motolab.domain import Route, RouteLookup, Settings
 from motolab.route_import import import_route
 
 
-def test_the_share_is_an_import_option_only():
-    assert "min_speed_fraction" not in Route.model_fields
+def test_the_stored_share_only_reopens_the_map_page():
+    # The route keeps the share for the map page; the targets are its points.
     assert "min_speed_fraction" not in Settings.model_fields
+    route = Route.model_validate(
+        {
+            "schema_version": 1,
+            "length_m": 200,
+            "points": [{"distance_m": 0, "max_speed_mps": 16.0}],
+            "min_speed_fraction": 0.4,
+        }
+    )
+    assert RouteLookup(route).band_at(100)[0] == 0
 
 
 def with_limits(fetch):
@@ -52,6 +61,7 @@ def test_the_importer_saves_the_chosen_share_on_the_route():
         min_speed_fraction=0.4,
     )
     assert RouteLookup(route).band_at(100)[0] == pytest.approx(0.4 * 60 / 3.6, abs=1e-4)
+    assert route.min_speed_fraction == 0.4
 
 
 def test_a_zero_share_adds_no_minimum_points():
