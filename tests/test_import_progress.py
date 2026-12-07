@@ -30,7 +30,9 @@ def with_node_ids(fetch):
     return wrapped
 
 
-def test_import_reports_each_step_in_order_with_exact_batches():
+def test_import_reports_each_step_in_order_with_exact_batches(monkeypatch):
+    # Dense elevation samples on a short route give several batches.
+    monkeypatch.setattr("motolab.route_import.ELEVATION_SPACING_M", 10.0)
     events = []
     fetch = with_node_ids(fake_provider())
     import_route(

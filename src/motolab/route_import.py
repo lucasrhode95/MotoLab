@@ -48,6 +48,9 @@ USER_AGENT = "MotoLab route import"
 MIN_STOP_SPACING_M = 20.0
 EARTH_RADIUS_M = 6_371_000.0
 ELEVATION_BATCH = 100  # Open-Meteo accepts up to 100 points per elevation call.
+# Copernicus DEM cells are about 90 m, so denser elevation samples add calls,
+# not detail. Points in between are interpolated.
+ELEVATION_SPACING_M = 100.0
 # Open-Meteo weighs a call by its number of points and allows 600 per minute, so
 # a long route exceeds the minute's budget. The budget refills a minute later.
 RATE_LIMIT_WAIT_S = 61
@@ -911,11 +914,13 @@ def import_route(
     if total > 250_000:
         raise ImportFailed("Routes longer than 250 km are not supported yet.")
 
+    step = max(1, round(ELEVATION_SPACING_M / spacing_m))
+    sampled = np.unique(np.r_[np.arange(0, len(distances), step), len(distances) - 1])
     elevation = []
-    batches = ceil(len(latitudes) / ELEVATION_BATCH)
+    batches = ceil(len(sampled) / ELEVATION_BATCH)
     report("elevation", 0, batches)
-    for batch, first in enumerate(range(0, len(latitudes), ELEVATION_BATCH)):
-        chunk = slice(first, first + ELEVATION_BATCH)
+    for batch, first in enumerate(range(0, len(sampled), ELEVATION_BATCH)):
+        chunk = sampled[first : first + ELEVATION_BATCH]
         reply = fetch_patiently(
             fetch,
             ELEVATION_URL,
@@ -930,7 +935,10 @@ def import_route(
         elevation += reply["elevation"]
         report("elevation", batch + 1, batches)
     raw["elevation"] = elevation
-    heights = smooth_elevation(distances, np.asarray(elevation, dtype=float))
+    heights = smooth_elevation(
+        distances,
+        np.interp(distances, distances[sampled], np.asarray(elevation, dtype=float)),
+    )
 
     fields = {float(d): {} for d in distances}
     for d, h in zip(distances, heights, strict=True):

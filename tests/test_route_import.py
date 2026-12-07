@@ -10,6 +10,7 @@ from motolab.api import create_app
 from motolab.domain import RouteLookup, Settings
 from motolab.optimizer import solve
 from motolab.route_import import (
+    ELEVATION_SPACING_M,
     MAX_GRADE,
     RATE_LIMIT_RETRIES,
     RATE_LIMIT_WAIT_S,
@@ -546,6 +547,29 @@ def test_import_builds_a_route_the_simulator_accepts(tmp_path):
     vehicle = store.vehicle(BUILTIN)
     result = solve(route, vehicle, Settings(objective="economy"))
     assert result["feasible"]
+
+
+def test_elevation_is_sampled_coarser_and_interpolated():
+    provider, asked = (
+        fake_provider(elevation=lambda lat, lon: 700 + (lon - START.longitude) * 2000),
+        [],
+    )
+
+    def fetch(url, params):
+        if url.endswith("elevation"):
+            asked.extend(float(x) for x in params["longitude"].split(","))
+        return provider(url, params)
+
+    route, _ = import_route(START, END, fetch=fetch)
+    gaps = np.diff(
+        haversine(START.latitude, START.longitude, START.latitude, np.array(asked))
+    )
+    assert gaps[:-1] == pytest.approx(ELEVATION_SPACING_M, rel=0.05)
+    assert 0 < gaps[-1] <= ELEVATION_SPACING_M * 1.05
+    assert asked[-1] == pytest.approx(END.longitude)
+    # Every 50 m point still gets a height, between the 100 m samples too.
+    lookup = RouteLookup(route)
+    assert lookup.at(1025).elevation_m > lookup.at(1000).elevation_m
 
 
 def test_import_without_departure_skips_weather():
