@@ -100,10 +100,10 @@ Map imports also match the route's OpenStreetMap node IDs against Overpass to
 find traffic lights, stop signs, and give-way signs. Stops affect the simulated
 plan; give-way signs are currently recorded for reference. This is best effort:
 OSM coverage varies, especially for stop signs, and you can edit imported events
-in the route editor. MotoLab tries a second Overpass server after a transient
-failure, then checks for a saved lookup on the exact same directed route.
+in the route editor. MotoLab tries up to three public Overpass servers in turn,
+then checks for a saved lookup on the exact same directed route.
 If map data is unavailable, the route still imports and
-the map page shows a warning. Mapillary detection is not enabled.
+the map page shows a warning that names each server and why it failed. Mapillary detection is not enabled.
 
 The importer writes OpenStreetMap's mapped speed limit for that road and
 direction as maximum points, and the share set on the map page (half by

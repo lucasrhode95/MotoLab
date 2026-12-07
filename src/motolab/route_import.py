@@ -18,9 +18,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from math import atan2, ceil, cos, degrees, radians, sin
-from re import IGNORECASE, fullmatch
+from re import DOTALL, IGNORECASE, fullmatch, search
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 import numpy as np
@@ -28,8 +28,16 @@ import numpy as np
 from .domain import Route
 
 OSRM_URL = "https://router.project-osrm.org/route/v1/driving/"
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
-OVERPASS_FALLBACK_URL = "https://overpass.private.coffee/api/interpreter"
+# Public Overpass servers, tried in order with their query timeouts in seconds.
+# Each one fails on its own from time to time: overloaded, or a broken database
+# that answers with an HTML error page.
+OVERPASS_SERVERS = (
+    ("https://overpass-api.de/api/interpreter", 25),
+    ("https://maps.mail.ru/osm/tools/overpass/api/interpreter", 45),
+    ("https://overpass.private.coffee/api/interpreter", 45),
+)
+# HTTP statuses that may pass on another server or later.
+OVERPASS_RETRY_STATUSES = (408, 429, 500, 502, 503, 504)
 ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODER_URL = "https://photon.komoot.io/api/"
@@ -357,12 +365,41 @@ def osrm_route(start, end, fetch, via=()):
     return response
 
 
+def overpass_error_text(body):
+    """The reason in an Overpass error page, or the start of an unexpected body."""
+    text = body.decode("utf-8", "replace")
+    match = search(r"Error</strong>:(.*?)</p>", text, DOTALL) or search(
+        r"<title>(.*?)</title>", text, DOTALL
+    )
+    reason = " ".join((match.group(1) if match else text).split())
+    return reason[:200] or "empty response"
+
+
+def overpass_failure(error):
+    """A short reason for one server's failure."""
+    if isinstance(error, HTTPError):
+        try:
+            body = error.read()
+        except OSError:
+            body = b""
+        return f"HTTP {error.code}, {overpass_error_text(body)}"
+    if isinstance(error, URLError):
+        return str(error.reason)
+    return str(error) or type(error).__name__
+
+
 def fetch_overpass(node_ids, notify=None):
-    """Fetch control nodes and the road ways touching the selected route."""
+    """Fetch control nodes and the road ways touching the selected route.
+
+    Each server in ``OVERPASS_SERVERS`` is tried in turn. When all fail, the
+    error names every server and its reason.
+    """
     ids = ",".join(map(str, node_ids))
-    for url, timeout in ((OVERPASS_URL, 25), (OVERPASS_FALLBACK_URL, 55)):
-        if url == OVERPASS_FALLBACK_URL and notify is not None:
-            notify("Retrying on the mirror server")
+    failures = []
+    for url, timeout in OVERPASS_SERVERS:
+        host = urlsplit(url).hostname
+        if failures and notify is not None:
+            notify(f"Retrying on the mirror {host}")
         query = (
             f"[out:json][timeout:{timeout}];"
             f"node(id:{ids})->.route_nodes;"
@@ -381,20 +418,27 @@ def fetch_overpass(node_ids, notify=None):
         )
         try:
             with urlopen(request, timeout=timeout + 10) as response:
-                result = json.load(response)
-                if not isinstance(result, dict) or not isinstance(
-                    result.get("elements"), list
-                ):
-                    raise ValueError("Overpass returned an unreadable response")
-                if result.get("remark"):
-                    raise TimeoutError(result["remark"])
-                return result
-        except (OSError, ValueError) as error:
-            if timeout == 55 or (
-                isinstance(error, HTTPError)
-                and error.code not in (408, 429, 500, 502, 503, 504)
+                body = response.read()
+            try:
+                result = json.loads(body)
+            except ValueError:
+                raise ValueError(overpass_error_text(body)) from None
+            if not isinstance(result, dict) or not isinstance(
+                result.get("elements"), list
             ):
-                raise ImportFailed(f"Overpass could not be reached: {error}") from error
+                raise ValueError("unreadable response")
+            if result.get("remark"):
+                raise TimeoutError(result["remark"])
+            return result
+        except (OSError, ValueError) as error:
+            failures.append(f"{host}: {overpass_failure(error)}")
+            # A rejected query fails on every server, so stop here.
+            if (
+                isinstance(error, HTTPError)
+                and error.code not in OVERPASS_RETRY_STATUSES
+            ):
+                break
+    raise ImportFailed("Overpass could not be reached. " + "; ".join(failures))
 
 
 def route_events(annotation, overpass):
