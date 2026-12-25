@@ -46,7 +46,7 @@ export const pointKind = (wait: number): PointKind => wait > 0 ? "stop" : "throu
  * The badge as HTML, shared by the map pins and the labels beside the inputs. A stop shows
  * its number: filled with a pause mark when it halts, hollow when it passes through.
  */
-export function pointBadge(kind: PointKind, number?: number, mark = true) {
+function pointBadge(kind: PointKind, number?: number, mark = true) {
   const color = pointColors[kind];
   if (number !== undefined) {
     const pause = kind === "stop" && mark

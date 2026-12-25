@@ -2,7 +2,7 @@ export type Objective = "economy" | "performance" | "balanced";
 export type Stage = "queued" | "running" | "completed" | "infeasible" | "failed" | "interrupted";
 export type SpeedField = "min_speed_mps" | "reference_speed_mps" | "max_speed_mps";
 export type Field = SpeedField | "elevation_m" | "temperature_k" | "headwind_mps" | "curvature_per_m";
-export type Conditions = Partial<Record<Field, number | null>> & {
+type Conditions = Partial<Record<Field, number | null>> & {
   pressure_pa?: number | null; sea_level_pressure_pa?: number | null;
 };
 export type RoadCondition = "dry" | "wet";
@@ -142,7 +142,7 @@ export type Run = {
 };
 export type ImportStepState = "pending" | "running" | "done" | "skipped" | "failed";
 export type ImportStepKey = "route" | "map" | "elevation" | "weather" | "assemble";
-export type ImportStep = {
+type ImportStep = {
   key: ImportStepKey; state: ImportStepState;
   done: number | null; total: number | null; note: string | null;
 };
@@ -193,72 +193,59 @@ export type Vehicle = {
   sources: string;
 };
 export type Profile = { id: string; builtin: boolean; vehicle: Vehicle; error?: never } | { id: string; error: string };
-export type RunRequest = { draft: Draft; vehicle: Vehicle; assumptions: string[]; effective_route: Route; effective_settings: { initial_fuel_l: number | null } };
+type RunRequest = { draft: Draft; vehicle: Vehicle; assumptions: string[]; effective_route: Route; effective_settings: { initial_fuel_l: number | null } };
 export type RunInfo = { status: Run; request: RunRequest };
 export type Sample = {
   distance_m: number; time_s: number; speed_mps: number; gear: number; fuel_kg: number;
-  rpm?: number; load?: number; throttle?: number; brake?: number; fuel_kg_s?: number; clutch?: boolean;
-  lateral_accel_mps2?: number; lateral_grip_fraction?: number; combined_grip_fraction?: number;
+  rpm: number; load: number; brake: number; fuel_kg_s: number; clutch: boolean;
+  lateral_accel_mps2: number; lateral_grip_fraction: number; combined_grip_fraction: number;
+  /** Missing while the vehicle waits at a stop. */
   wet_road?: boolean; effective_grip_coefficient?: number;
 };
-export type SignalColour = "green" | "amber" | "red";
-export type SignalTimeline = {
+type SignalColour = "green" | "amber" | "red";
+type SignalTimeline = {
   distance_m: number; arrival_s: number; departure_s: number; arrival_colour: SignalColour;
   changes: [number, SignalColour][];
 };
 type SignalStatistics = { travel_time_s: number; fuel_l: number; score: number };
-export type ScenarioTrace = {
-  signal_spread?: Result["signal_spread"];
-  feasible: boolean; reason?: string | null; expected_weight?: number;
-  signal_seed?: number; signal_timeline?: SignalTimeline[];
-  summary?: {
-    distance_m: number; travel_time_s: number; fuel_kg?: number; fuel_l: number;
-    max_speed_mps: number; finish_speed_mps: number; event_wait_s?: number;
-    engine_off_wait_s?: number; event_stops?: number; start_stop_restarts?: number;
-    restart_fuel_l?: number; acceleration_to_50_kph_s: number | null;
-    clutch_slip_s: number; clutch_slip_j: number; declutched_time_s?: number;
-    clutch_engagements?: number; launch_rpm: number | null;
+type Goal = { target_s: number; difference_s: number };
+export type SignalSpread = { draws: number; mean: SignalStatistics; p10: SignalStatistics; p90: SignalStatistics };
+/** One complete trip along the route. */
+export type Trip = {
+  feasible: true;
+  solver: {
+    name: string; status: "optimal" | "feasible"; objective: number; best_bound?: number | null;
+    control_intervals: number; detail?: string;
   };
-  solver?: { name: string; status: "optimal" | "feasible" | "infeasible"; objective?: number; best_bound?: number; control_intervals?: number; interval_budget?: number; speed_step_mps?: number; detail?: string };
-  plan?: Record<string, unknown>[]; telemetry?: Sample[];
-  rpm_trace?: (Pick<Sample, "distance_m" | "time_s" | "speed_mps"> & { rpm: number; clutch: boolean })[];
-  shifts?: { time_s: number; distance_m: number; gear: number }[];
-  speed_tracking?: Result["speed_tracking"];
-  goal?: Result["goal"];
-};
-export type Result = {
-  request: RunRequest;
-  feasible: boolean;
-  reason: string | null;
-  solver?: {
-    name: string;
-    status: "optimal" | "feasible" | "infeasible";
-    objective?: number;
-    best_bound?: number;
-    control_intervals?: number;
-    interval_budget?: number;
-    speed_step_mps?: number;
-    detail?: string;
-  };
-  summary?: {
+  summary: {
     distance_m: number; travel_time_s: number; fuel_l: number; max_speed_mps: number;
     finish_speed_mps: number; acceleration_to_50_kph_s: number | null;
-    clutch_slip_s: number; clutch_slip_j: number; declutched_time_s?: number; clutch_engagements?: number;
-    event_wait_s?: number; engine_off_wait_s?: number; event_stops?: number;
-    start_stop_restarts?: number; restart_fuel_l?: number;
+    clutch_slip_s: number; clutch_slip_j: number; declutched_time_s: number; clutch_engagements: number;
+    event_wait_s: number; engine_off_wait_s: number; start_stop_restarts: number; restart_fuel_l: number;
     launch_rpm: number | null;
   };
+  telemetry: Sample[];
+  rpm_trace: Pick<Sample, "distance_m" | "time_s" | "speed_mps" | "rpm" | "clutch">[];
+  shifts: { time_s: number; distance_m: number; gear: number }[];
+  /** Only with speed targets. */
   speed_tracking?: {
     below_s: number; above_s: number; max_below_mps: number; max_above_mps: number; reference_rmse_mps: number;
-  } | null;
-  goal?: { target_s: number; difference_s: number } | null;
-  telemetry?: Sample[];
-  rpm_trace?: (Pick<Sample, "distance_m" | "time_s" | "speed_mps"> & { rpm: number; clutch: boolean })[];
-  shifts?: { time_s: number; distance_m: number; gear: number }[];
-  expected?: { travel_time_s: number | null; fuel_kg: number | null; fuel_l: number | null; score: number | null; evaluation: string; goal?: { target_s: number; difference_s: number } };
-  scenarios?: Record<"all_open" | "all_closed" | "most_likely", ScenarioTrace>;
-  signal_spread?: { draws: number; mean: SignalStatistics; p10: SignalStatistics; p90: SignalStatistics };
+  };
+  /** Only with an arrival target. */
+  goal?: Goal;
+  /** Only on routes with traffic lights. */
+  signal_seed?: number;
+  signal_timeline?: SignalTimeline[];
 };
+export type NoTrip = { feasible: false; reason: string };
+export type Scenario = "sampled" | "all_green" | "worst";
+/** What a route with traffic lights adds: many trips instead of one. */
+export type SignalResult = {
+  expected: { travel_time_s: number; fuel_l: number; score: number; evaluation: string; goal?: Goal };
+  scenarios: Record<Scenario, Trip | NoTrip>;
+  signal_spread: SignalSpread;
+};
+export type Result = { request: RunRequest } & (NoTrip | Trip & Partial<SignalResult>);
 export const objectiveLabel: Record<Objective, string> = { economy: "Economy", performance: "Performance", balanced: "Balanced" };
 export const isPending = (stage: Stage) => stage === "queued" || stage === "running";
 export const projectPath = (id: string) => `/projects/${id}`;

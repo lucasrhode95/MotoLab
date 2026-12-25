@@ -892,11 +892,11 @@ def test_probabilistic_signal_reports_expected_open_closed_mix(vehicle):
     result = solve(route, vehicle, settings)
     assert result["feasible"]
     scenarios = result["scenarios"]
-    opened = scenarios["all_open"]["summary"]
-    closed = scenarios["all_closed"]["summary"]
+    opened = scenarios["all_green"]["summary"]
+    closed = scenarios["worst"]["summary"]
     expected = result["expected"]
-    assert scenarios["all_open"]["feasible"]
-    assert scenarios["all_closed"]["feasible"]
+    assert scenarios["all_green"]["feasible"]
+    assert scenarios["worst"]["feasible"]
     assert expected["travel_time_s"] == pytest.approx(
         0.75 * opened["travel_time_s"] + 0.25 * closed["travel_time_s"]
     )
@@ -904,8 +904,8 @@ def test_probabilistic_signal_reports_expected_open_closed_mix(vehicle):
         0.75 * opened["fuel_l"] + 0.25 * closed["fuel_l"]
     )
     assert expected["score"] == pytest.approx(
-        0.75 * scenarios["all_open"]["solver"]["objective"]
-        + 0.25 * scenarios["all_closed"]["solver"]["objective"]
+        0.75 * scenarios["all_green"]["solver"]["objective"]
+        + 0.25 * scenarios["worst"]["solver"]["objective"]
     )
     visible_100 = solve(
         route, vehicle, settings.model_copy(update={"event_visibility_m": 100})
@@ -917,7 +917,7 @@ def test_probabilistic_signal_reports_expected_open_closed_mix(vehicle):
     assert expected["score"] <= visible_100["expected"]["score"] + 1e-9
     assert visible_100["expected"]["score"] <= visible_20["expected"]["score"] + 1e-9
     assert visible_100["expected"]["score"] <= max(
-        scenarios[key]["solver"]["objective"] for key in ("all_open", "all_closed")
+        scenarios[key]["solver"]["objective"] for key in ("all_green", "worst")
     )
 
 
@@ -972,9 +972,9 @@ def test_overlapping_signal_windows_share_approach_and_average_four_outcomes(veh
             row for row in scenarios[name]["plan"] if row["end_distance_m"] <= reveal
         ]
 
-    assert prefix("all_open", 125) == prefix("all_closed", 125)
-    assert scenarios["all_closed"]["summary"]["event_stops"] == 2
-    assert scenarios["all_closed"]["summary"]["event_wait_s"] == 50
+    assert prefix("all_green", 125) == prefix("worst", 125)
+    assert scenarios["worst"]["summary"]["event_stops"] == 2
+    assert scenarios["worst"]["summary"]["event_wait_s"] == 50
     for scenario in scenarios.values():
         assert abs(scenario["summary"]["energy_residual_j"]) < 1e-6
 

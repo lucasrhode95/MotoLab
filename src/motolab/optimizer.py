@@ -2580,9 +2580,9 @@ def _cycle_result(
         "signal_replay": _pack_cycle_draws(model, edges, saved),
         "signal_spread": signal_spread(totals),
         "scenarios": {
-            "most_likely": first,
-            "all_open": _render_cycle_trace(model, edges, opened, solver),
-            "all_closed": _render_cycle_trace(model, edges, worst, solver),
+            "sampled": first,
+            "all_green": _render_cycle_trace(model, edges, opened, solver),
+            "worst": _render_cycle_trace(model, edges, worst, solver),
         },
     }
 

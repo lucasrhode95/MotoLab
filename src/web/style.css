@@ -168,7 +168,6 @@ button.drag-handle:active { cursor: grabbing; }
 .address-search :is(ul, small) { grid-column: 1 / -1; }
 .address-search ul { display: grid; gap: .25rem; margin: 0; padding: 0; list-style: none; max-height: 10rem; overflow: auto; }
 .address-search li button { width: 100%; text-align: left; overflow-wrap: anywhere; }
-.route-source { overflow-wrap: anywhere; }
 
 .shell { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
 .site-header { background: var(--header); border-bottom: 1px solid var(--divider); display: flex; flex-wrap: wrap; align-items: center; gap: .7rem 1.2rem; padding: .7rem clamp(.75rem, 2vw, 1.6rem); }
@@ -324,7 +323,6 @@ button.marker:hover, button.marker.selected { background: var(--marker); }
 .target-off-options svg { width: 1.6rem; height: .8rem; display: block; fill: currentColor; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .point-editor .actions { justify-content: flex-end; }
 .icon-button { min-width: 2rem; }
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr)); align-items: start; gap: .85rem; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); gap: .65rem; }
 .check { display: flex; gap: .43rem; align-items: center; }
 .vehicle-layout { display: grid; grid-template-columns: minmax(18rem, 42%) minmax(0, 1fr); gap: 1rem; }

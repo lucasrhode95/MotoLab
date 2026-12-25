@@ -9,8 +9,7 @@ import type { Draft, Field, Point, RoadCondition, Route, RouteEvent, Settings, S
 
 /** A point's measurements and speed-target switches, without its distance. */
 type Values = Omit<Point, "distance_m">;
-type Conditions = Values;
-const defaultValues: Conditions = {
+const defaultValues: Values = {
   elevation_m: 0, temperature_k: 293.15, headwind_mps: 0, curvature_per_m: 0,
 };
 type Group = { title: string; unit: string; fields: readonly Field[]; names?: string[]; padding: number };
@@ -104,7 +103,7 @@ function valueAt(route: Route, field: Field, distance: number) {
   return left + (right - left) * (distance - a) / (b - a);
 }
 
-function editedRoute(route: Route, fields: readonly Field[], original: number | null, destination: number, values: Conditions | null): Route {
+function editedRoute(route: Route, fields: readonly Field[], original: number | null, destination: number, values: Values | null): Route {
   const table = new Map<number, Point>(route.points.map(point => [point.distance_m, { ...point }]));
   if (original !== null) {
     const old = table.get(original);
@@ -882,7 +881,7 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
 }
 
 type Anchor = { x: number; y: number };
-type Selection = { distance: number; values: Conditions; anchor?: Anchor } & (
+type Selection = { distance: number; values: Values; anchor?: Anchor } & (
   { original: null; group?: never } | { original: number; group: Group }
 );
 type Gesture = { group: Group; original: number | null; x: number; y: number; bounds: DOMRect; range: [number, number]; hovered: Field };

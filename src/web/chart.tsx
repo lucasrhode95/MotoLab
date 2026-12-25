@@ -72,7 +72,7 @@ export function zeroBasedTicks(top: number): number[] {
   return Array.from({ length: Math.ceil(Math.max(top, 1) / step - 1e-9) + 1 }, (_, i) => i * step);
 }
 
-export function fraction(event: PointerEvent, element = event.currentTarget) {
+function fraction(event: PointerEvent, element = event.currentTarget) {
   const box = element.getBoundingClientRect();
   return bounds((event.clientX - box.left) / box.width, 0, 1);
 }
