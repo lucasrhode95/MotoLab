@@ -1,13 +1,20 @@
 """Local signal clocks on the layered riding graph."""
 
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
-from itertools import product
 from math import floor, prod
 from typing import Any
 
 import numpy as np
 
+from .cycle_kernel import (
+    NO_HANDOVER,
+    Clocks,
+    Handover,
+    advance_waiting,
+    relax,
+    relax_shortcuts,
+)
 from .domain import Numeric
 from .signal_cycle import (
     AMBER,
@@ -20,19 +27,14 @@ from .signal_cycle import (
     advance,
     amber_decision,
 )
-from .signal_policy import EdgeGroup, PolicyGraph, Signal, group_edges, improve
+from .signal_policy import PolicyGraph, Signal
 
 # What the driver sees of a light: its clock, or just whether it is closed.
 Observation = Clock | bool
-# An observation, its probability and the edges or speeds that may act on it.
-Variant = tuple[Any, float, Numeric]
-# By the observations of the lights in view: score, time, fuel and worst fuel
-# per state, and the edge chosen in each state.
-Values = dict[tuple[Observation, ...], np.ndarray]
-Decisions = dict[tuple[Observation, ...], np.ndarray]
-# Edges that take the same whole ticks: the ticks, their positions in the group,
-# their share of the duration, tails and heads.
-TickGroup = tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+# An observation, its probability and the speeds that may act on it.
+Variant = tuple[Observation, float, Numeric]
+# By station: the edge chosen in each node and joint light state, or -1.
+Decisions = list[np.ndarray]
 # Station, seconds, fuel and whether the engine was off.
 SignalWait = tuple[int, float, float, bool]
 
@@ -191,35 +193,19 @@ class CyclePolicy:
             for i, light in enumerate(signals)
             if light.follows is not None
         }
-        self.handover_cache = {}
         self.states = [light.states() for light in signals]
-        self.waits = [
-            {state: self._wait_totals(light, state) for state in states}
-            for light, states in zip(signals, self.states)
+        self.positions = [
+            {state: k for k, state in enumerate(states)} for states in self.states
         ]
         self.max_span = max(
             dest - stage for stage, layer in enumerate(graph.layers) for dest in layer
         )
         self.dead_reveal = signals[0].base.reveal
-        self.packed_timings = {}
+        self.edge_ticks = {}
+        self.edge_clocks = {}
+        self.initial_variants = {}
         self.replay_kernels = {}
         self.replay_stretches = {}
-        self.clock_maxima = {}
-        for stage, layer in enumerate(graph.layers):
-            active = self.active[stage]
-            if len(active) != 1 or stage in self.stops:
-                continue
-            cycle = signals[active[0]].cycle
-            if cycle:
-                limit = max(
-                    (
-                        int(self.edges.time_s[group[0]].max() / bucket_s) + 2
-                        for dest, group in layer.items()
-                        if dest != stage
-                    ),
-                    default=0,
-                )
-                self.clock_maxima[cycle] = max(limit, self.clock_maxima.get(cycle, 0))
 
     @property
     def count(self) -> int:
@@ -234,22 +220,8 @@ class CyclePolicy:
             clock = Clock(AMBER, clock.remaining, clock.known)
         cycle = light.cycle
         shift = (-round(light.lag_s / self.bucket_s)) % sum(cycle.ticks)
-        if shift == 0:
-            return ((clock, 1.0),)
-        key = (light_index, clock)
-        if key not in self.handover_cache:
-            self.handover_cache[key] = tuple(
-                (step.clock, step.probability) for step in advance(cycle, clock, shift)
-            )
-        return self.handover_cache[key]
-
-    @staticmethod
-    def _wait_totals(light: TimedSignal, state: Observation) -> np.ndarray:
-        waits = light.waits(state)
-        fuel = [light.fuel(seconds)[0] for seconds in waits]
-        time, mass = sum(waits) / len(waits), sum(fuel) / len(fuel)
-        return np.array(
-            [light.time_cost * time + light.fuel_cost * mass, time, mass, max(fuel)]
+        return tuple(
+            (step.clock, step.probability) for step in advance(cycle, clock, shift)
         )
 
     def _onset(
@@ -333,362 +305,288 @@ class CyclePolicy:
             else:
                 yield state, probability, True
 
-    @staticmethod
-    def _expect(
-        values: Values, columns: np.ndarray, variants: Iterable[Variant]
-    ) -> np.ndarray:
-        """Average some columns of the values over the observations that can follow."""
-        from .cycle_kernel import add_branch
+    def _shape(self, lights: Sequence[int]) -> tuple[int, ...]:
+        return tuple(len(self.states[i]) for i in lights)
 
-        width = len(columns)
-        expected = np.zeros((4, width))
-        probability = np.zeros(width)
-        for value, weight, allowed in variants:
-            allowed = np.broadcast_to(allowed, (width,))
-            if not allowed.any() or weight <= 0:
-                continue
-            add_branch(values[value], columns, weight, allowed, expected, probability)
-        # Every possible branch must have a legal action.
-        expected[0, probability < 1 - 1e-9] = np.inf
-        return expected
+    def _row(self, stage: int, clocks: dict[int, Observation]) -> int:
+        """Joint state of the lights in view at a station."""
+        row = 0
+        for i in self.active[stage]:
+            row = row * len(self.states[i]) + self.positions[i][clocks[i]]
+        return row
 
-    def _reveal(self, stage: int, local_values: Values) -> Values:
-        if not self.reveals[stage]:
-            return local_values
-        before, after = self.before[stage], self.active[stage]
-        variants = {
-            i: tuple(self._initial_variants(stage, i, self.speeds))
-            for i in self.reveals[stage]
-        }
-        values = {}
-        for known in product(*(self.states[i] for i in before)):
-            observation = dict(zip(before, known, strict=True))
-            branches = [
-                ((observation[i], 1, True),) if i in observation else variants[i]
-                for i in after
-            ]
-            values[known] = self._expect(
-                local_values, np.arange(self.graph.size), self._joint(branches)
+    def _clocks(self, stage: int, lights: Sequence[int]) -> Clocks:
+        """The running cycles among ``lights`` for edges that leave a station."""
+        shape = self._shape(lights)
+        rows = [
+            (
+                prod(shape[k + 1 :]),
+                shape[k],
+                *self.signals[i].cycle.ticks,
+                int(not self.signals[i].cycle.countdown),
+                self.stations[self.signals[i].base.station] - self.stations[stage],
+                self.signals[i].cycle.seconds[AMBER],
             )
-        return values
+            for k, i in enumerate(lights)
+            if self.signals[i].cycle
+        ]
+        table = np.array(rows).reshape(-1, 8)
+        return Clocks(table[:, :6].astype(np.int64), table[:, 6:])
 
-    @staticmethod
-    def _joint(branches: Iterable[Iterable[tuple]]) -> Iterator[Variant]:
-        for choice in product(*branches):
-            state = tuple(item[0] for item in choice)
-            probability = prod(item[1] for item in choice)
-            legal = True
-            for item in choice:
-                legal = legal & item[2]
-            yield state, probability, legal
+    def _edge_context(self, stage: int, dest: int) -> tuple[Clocks, Handover, list]:
+        """The clocks that run on the way to ``dest``, and the order of their axes.
 
-    def _by_ticks(self, group: EdgeGroup) -> list[TickGroup]:
-        """The edges by duration, shared between the two nearest whole ticks."""
-        ids, tail, head, _, _ = group
-        duration = self.edges.time_s[ids] / self.bucket_s
-        whole = np.floor(duration + 1e-10).astype(np.int32)
-        remainder = np.maximum(0.0, duration - whole)
-        groups = []
-        for extra, weight in ((0, 1 - remainder), (1, remainder)):
-            offsets = whole + extra
-            for tick in np.unique(offsets[weight > 1e-10]):
-                members = np.flatnonzero((offsets == tick) & (weight > 1e-10))
-                groups.append(
-                    (tick, members, weight[members], tail[members], head[members])
+        The order follows the lights in view at ``stage``. A wave's next light
+        takes the place of the one being left there.
+        """
+        key = stage, dest
+        if key not in self.edge_clocks:
+            ahead = self.before[dest] if dest < self.count else ()
+            stop = self.stops.get(stage)
+            follower = self.successor.get(stop)
+            order = [follower if i == stop else i for i in self.active[stage]]
+            order = [i for i in order if i in ahead]
+            clocks, handover = self._clocks(stage, order), NO_HANDOVER
+            if follower in order:
+                axis = sum(
+                    self.signals[i].cycle is not None
+                    for i in order[: order.index(follower)]
                 )
-        return groups
-
-    def _onward(
-        self,
-        stage: int,
-        dest: int,
-        tick_groups: list[TickGroup],
-        width: int,
-        clocks: dict[int, Observation],
-        continuation: Values,
-    ) -> np.ndarray:
-        """Average each edge's continuation over the observations it can produce."""
-        expected = np.zeros((4, width))
-        start, end = self.stations[stage], self.stations[dest]
-        for tick, members, weight, tails, heads in tick_groups:
-            origin, target = self.speeds[tails], self.speeds[heads]
-            branches = []
-            for i in self.before[dest]:
-                if i in clocks:
-                    branches.append(
-                        tuple(
-                            self._choices(
-                                self.signals[i],
-                                clocks[i],
-                                tick,
-                                start,
-                                end,
-                                origin,
-                                target,
-                            )
-                        )
-                    )
-                    continue
-                # This light is the successor of the stop at this stage: its
-                # clock is handed over from the one that follows.
-                handed = self._handover(i, clocks[self.signals[i].follows])
-                branches.append(
-                    tuple(
-                        (after, chance * probability, legal)
-                        for state, chance in handed
-                        for after, probability, legal, _ in self._choices(
-                            self.signals[i],
-                            state,
-                            tick,
-                            start,
-                            end,
-                            origin,
-                            target,
-                        )
-                    )
+                # Riders who stopped leave on a fresh green, so only the open
+                # states hand a clock over.
+                rows = [
+                    []
+                    if self.signals[stop].stop(state)
+                    else [
+                        (self.positions[follower][clock], chance)
+                        for clock, chance in self._handover(follower, state)
+                    ]
+                    for state in self.states[stop]
+                ]
+                handover = Handover(
+                    axis,
+                    np.cumsum([0, *map(len, rows)]),
+                    np.array([state for row in rows for state, _ in row]),
+                    np.array([chance for row in rows for _, chance in row]),
                 )
-            values = self._expect(continuation, heads, self._joint(branches))
-            expected[:3, members] += weight * values[:3]
-            expected[3, members] = np.maximum(expected[3, members], values[3])
-        return expected
+            axes = [ahead.index(i) for i in order]
+            self.edge_clocks[key] = clocks, handover, axes
+        return self.edge_clocks[key]
 
-    def _single_clock(
-        self,
-        stage: int,
-        index: int,
-        layer: dict[int, EdgeGroup],
-        packed: dict[int, np.ndarray],
-        price: np.ndarray,
-    ) -> tuple[Values, Decisions]:
-        from .cycle_kernel import clock_kernel, relax_clock, relax_shortcuts
-
-        states = self.states[index]
-        light = self.signals[index]
-        best = np.zeros((len(states), 4, self.graph.size))
-        best[:, 0] = np.inf
-        actions = np.full((len(states), self.graph.size), -1, dtype=np.int32)
-        for dest, (ids, tail, head, _, _) in layer.items():
+    def _ride(
+        self, stage: int, pending: dict[int, np.ndarray], price: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Best control in each node and state after any wait at a station."""
+        graph, edges = self.graph, self.edges
+        stop = self.stops.get(stage)
+        shape = [
+            # Where a light has no successor, its state no longer matters.
+            1 if i == stop and stop not in self.successor else len(self.states[i])
+            for i in self.active[stage]
+        ]
+        totals = np.zeros((graph.size, 4, prod(shape)))
+        totals[:, 0] = np.inf
+        chosen = np.full((graph.size, prod(shape)), -1, dtype=np.int32)
+        for dest, (ids, tail, head, unique, start) in graph.layers[stage].items():
             if dest == stage:
                 continue
+            clocks, handover, axes = self._edge_context(stage, dest)
+            onward = pending[dest]
+            if axes != sorted(axes):
+                ahead = self._shape(self.before[dest])
+                onward = onward.reshape(graph.size, 4, *ahead)
+                onward = onward.transpose(0, 1, *(axis + 2 for axis in axes))
+                onward = np.ascontiguousarray(onward).reshape(graph.size, 4, -1)
             key = stage, dest
-            if key not in self.packed_timings:
-                duration = self.edges.time_s[ids] / self.bucket_s
+            if key not in self.edge_ticks:
+                duration = edges.time_s[ids] / self.bucket_s
+                if not len(clocks.layout):
+                    duration = np.zeros(len(ids))
                 ticks = np.floor(duration + 1e-10).astype(np.int32)
-                fractions = np.maximum(0.0, duration - ticks)
-                self.packed_timings[key] = ticks, fractions
-            ticks, fractions = self.packed_timings[key]
-            limit = self.clock_maxima[light.cycle]
-            relax_clock(
+                self.edge_ticks[key] = ticks, np.maximum(0.0, duration - ticks)
+            relax(
                 ids,
-                tail,
                 head,
-                ticks,
-                fractions,
+                unique,
+                start,
+                *self.edge_ticks[key],
                 price,
-                self.edges.time_s,
-                self.edges.fuel_kg,
-                packed[dest],
-                best,
-                actions,
+                edges.time_s,
+                edges.fuel_kg,
+                onward,
+                totals,
+                chosen,
                 self.speeds,
-                self.stations[dest] - self.stations[stage],
-                self.stations[light.base.station] - self.stations[stage],
-                light.cycle.seconds[AMBER],
+                self.stations[min(dest, self.count - 1)] - self.stations[stage],
                 self.deceleration,
-                limit + 1,
-                clock_kernel(light.cycle, limit),
+                clocks,
+                handover,
             )
-        if stage in layer:
-            relax_shortcuts(*layer[stage][:3], best, actions)
-        return {(state,): best[i] for i, state in enumerate(states)}, {
-            (state,): actions[i] for i, state in enumerate(states)
-        }
+        shortcuts = graph.layers[stage].get(stage)
+        if stop is None:
+            if shortcuts:
+                relax_shortcuts(*shortcuts[:3], price, totals, chosen)
+            return totals, chosen
+        # A light that shows green allows only some of the launches.
+        variants = []
+        for stopped in (False, True):
+            values, taken = totals.copy(), chosen.copy()
+            if shortcuts:
+                ids, tail, head = shortcuts[:3]
+                if not stopped and graph.open_launch is not None:
+                    keep = graph.open_launch(tail, head)
+                    ids, tail, head = ids[keep], tail[keep], head[keep]
+                relax_shortcuts(ids, tail, head, price, values, taken)
+            axis = self.active[stage].index(stop)
+            full = [*shape[:axis], len(self.states[stop]), *shape[axis + 1 :]]
+            variants.append(
+                tuple(
+                    np.broadcast_to(x.reshape(*lead, *shape), (*lead, *full)).reshape(
+                        *lead, -1
+                    )
+                    for x, lead in ((values, (graph.size, 4)), (taken, (graph.size,)))
+                )
+            )
+        closed = np.array([self.signals[stop].stop(s) for s in self.states[stop]])
+        inner = prod(shape[axis + 1 :])
+        closed = np.tile(np.repeat(closed, inner), prod(shape[:axis]))
+        (open_values, open_taken), (closed_values, closed_taken) = variants
+        return (
+            np.where(closed, closed_values, open_values),
+            np.where(closed, closed_taken, open_taken),
+        )
 
-    def _waiting_values(
+    def _wait(
         self,
         stage: int,
         stop: int,
-        departure: Values,
+        departure: np.ndarray,
         time_price: float,
         fuel_price: float,
-    ) -> Values:
+    ) -> np.ndarray:
+        """Values on arrival at a light, where closed states wait first."""
         active, light = self.active[stage], self.signals[stop]
-        position = self.stations[stage]
-        stopping = active.index(stop)
-        fresh = (
-            Clock(GREEN, light.cycle.ticks[GREEN], True)
-            if stop in self.successor
-            else None
-        )
-        served = {}
-        for key, following in departure.items():
-            state = key[stopping]
-            if not light.stop(state):
-                served[key] = following
-                continue
-            if not any(i != stop and self.signals[i].cycle for i in active):
-                if fresh is not None:
-                    departure_key = key[:stopping] + (fresh,) + key[stopping + 1 :]
-                    values = departure[departure_key].copy()
-                else:
-                    values = following.copy()
-                wait = self.waits[stop][state]
-                values += wait[:, None]
-                values[0] += time_price * wait[1] + fuel_price * wait[2]
-            else:
-                waits = light.waits(state)
-                values = np.zeros_like(following)
-                for seconds in waits:
-                    fuel, _ = light.fuel(seconds)
-                    for ticks, probability in _ticks_for(seconds, self.bucket_s):
-                        branches = [
-                            ((fresh if fresh is not None else clock, 1, True),)
-                            if i == stop
-                            else tuple(
-                                self._choices(
-                                    self.signals[i],
-                                    clock,
-                                    ticks,
-                                    position,
-                                    position,
-                                    0,
-                                    0,
-                                )
-                            )
-                            for i, clock in zip(active, key, strict=True)
-                        ]
-                        onward = self._expect(
-                            departure,
-                            np.arange(self.graph.size),
-                            self._joint(branches),
+        shape, axis = self._shape(active), self.active[stage].index(stop)
+        others = [i for i in active if i != stop]
+        values = departure.reshape(self.graph.size, 4, *shape)
+        values = np.moveaxis(values, axis + 2, 2)
+        values = values.reshape(self.graph.size, 4, shape[axis], -1).copy()
+        states = self.states[stop]
+        closed = [k for k, state in enumerate(states) if light.stop(state)]
+        # Every closed state leaves alike: in a wave, on a fresh green.
+        leaving = closed[0]
+        if stop in self.successor:
+            green = Clock(GREEN, light.cycle.ticks[GREEN], True)
+            leaving = self.positions[stop][green]
+        stopped = self.graph.stopped
+        rows = np.ascontiguousarray(values[stopped, :, leaving])
+        clocks = self._clocks(stage, others)
+        # Ticks the other lights may run for, with the chance and the most fuel
+        # of each closed state's wait.
+        ticks: dict[int, int] = {}
+        entries = []
+        for k in closed:
+            waits = light.waits(states[k])
+            for seconds in waits:
+                burnt, _ = light.fuel(seconds)
+                split = (
+                    _ticks_for(seconds, self.bucket_s)
+                    if len(clocks.layout)
+                    else ((0, 1.0),)
+                )
+                for tick, chance in split:
+                    column = ticks.setdefault(tick, len(ticks))
+                    entries.append((k, column, chance / len(waits), seconds, burnt))
+        chances = np.zeros((len(states), len(ticks)))
+        most_fuel = np.full(chances.shape, -np.inf)
+        waited = np.zeros((len(states), 2))
+        for k, column, chance, seconds, burnt in entries:
+            chances[k, column] += chance
+            most_fuel[k, column] = max(most_fuel[k, column], burnt)
+            waited[k] += chance * seconds, chance * burnt
+        after = np.stack([advance_waiting(rows, clocks, tick) for tick in ticks])
+        score = waited @ (light.time_cost + time_price, light.fuel_cost + fuel_price)
+        values[np.ix_(~stopped, [0], closed)] = np.inf
+        for k in closed:
+            used = np.flatnonzero(chances[k])
+            reached = after[used]
+            total = np.tensordot(chances[k, used], reached[:, :, :3], 1)
+            total += np.array([score[k], *waited[k]])[:, None]
+            worst = (reached[:, :, 3] + most_fuel[k, used, None, None]).max(axis=0)
+            values[stopped, :3, k] = total
+            values[stopped, 3, k] = worst
+        rest = self._shape(others)
+        values = values.reshape(self.graph.size, 4, shape[axis], *rest)
+        return np.moveaxis(values, 2, axis + 2).reshape(self.graph.size, 4, -1)
+
+    def _reveal(self, stage: int, values: np.ndarray) -> np.ndarray:
+        """Average over what lights that come into view here may show."""
+        lights = list(self.active[stage])
+        for light in self.reveals[stage]:
+            axis = lights.index(light)
+            shape = self._shape(lights)
+            values = values.reshape(
+                self.graph.size, 4, prod(shape[:axis]), shape[axis], -1
+            )
+            key = stage, light
+            if key not in self.initial_variants:
+                self.initial_variants[key] = [
+                    (self.positions[light][state], chance, np.flatnonzero(legal))
+                    for state, chance, legal in (
+                        (state, chance, np.broadcast_to(legal, self.graph.size))
+                        for state, chance, legal in self._initial_variants(
+                            stage, light, self.speeds
                         )
-                        immediate = (
-                            (light.time_cost + time_price) * seconds
-                            + (light.fuel_cost + fuel_price) * fuel,
-                            seconds,
-                            fuel,
-                        )
-                        values[:3] += (
-                            probability
-                            / len(waits)
-                            * (onward[:3] + np.array(immediate)[:, None])
-                        )
-                        values[3] = np.maximum(values[3], onward[3] + fuel)
-            values[0, ~self.graph.stopped] = np.inf
-            served[key] = values
-        return served
+                    )
+                ]
+            expected = np.zeros((*values.shape[:3], values.shape[4]))
+            chances = np.zeros(self.graph.size)
+            for state, chance, nodes in self.initial_variants[key]:
+                chances[nodes] += chance
+                shown = values[nodes, :, :, state]
+                expected[nodes, :3] += chance * shown[:, :3]
+                expected[nodes, 3] = np.maximum(expected[nodes, 3], shown[:, 3])
+            # Every possible colour must have a legal action.
+            expected[chances < 1 - 1e-9, 0] = np.inf
+            values = expected
+            lights.remove(light)
+        return np.ascontiguousarray(values.reshape(self.graph.size, 4, -1))
 
     def backward(
         self,
         time_price=0.0,
         fuel_price=0.0,
         progress: Callable[[int], None] | None = None,
-    ) -> tuple[np.ndarray, list[Decisions]]:
+    ) -> tuple[np.ndarray, Decisions]:
+        """Expected score, time and fuel and the worst fuel of the best controls."""
         graph, edges = self.graph, self.edges
         price = edges.costs + time_price * edges.time_s + fuel_price * edges.fuel_kg
-        pending, packed, decisions = {}, {}, [None] * graph.count
+        pending = {graph.count: np.zeros((graph.size, 4, 1))}
+        decisions = [np.empty(0)] * graph.count
         dead = None
         for stage in range(graph.count - 1, -1, -1):
             if progress is not None:
                 progress(graph.count - stage)
-            layer = graph.layers[stage]
-            active, stop = self.active[stage], self.stops.get(stage)
-            local, actions = {}, {}
-            single_clock = (
-                len(active) == 1
-                and stop is None
-                and self.signals[active[0]].cycle
-                and all(dest == stage or dest in packed for dest in layer)
-            )
-            if single_clock:
-                local, actions = self._single_clock(
-                    stage, active[0], layer, packed, price
-                )
-            # Light states share how each edge's duration splits into ticks.
-            by_ticks = {
-                dest: self._by_ticks(group)
-                for dest, group in layer.items()
-                if not single_clock
-                and dest not in (stage, graph.count)
-                and any(self.signals[i].cycle for i in self.before[dest])
-            }
-            shared_departure = {}
-            for key in (
-                () if single_clock else product(*(self.states[i] for i in active))
-            ):
-                clocks = dict(zip(active, key, strict=True))
-                stopped = stop is not None and self.signals[stop].stop(clocks[stop])
-                if (
-                    stop is not None
-                    and len(active) == 1
-                    and stopped in shared_departure
-                    and stop not in self.successor
-                ):
-                    local[key], actions[key] = shared_departure[stopped]
-                    continue
-                totals = np.zeros((4, graph.size))
-                totals[0] = np.inf
-                chosen = np.full(graph.size, -1, dtype=np.int32)
-                for dest, group in layer.items():
-                    if dest == stage:
-                        continue
-                    if dest == graph.count:
-                        onward = np.zeros((4, len(group[0])))
-                    elif dest in by_ticks:
-                        onward = self._onward(
-                            stage,
-                            dest,
-                            by_ticks[dest],
-                            len(group[0]),
-                            clocks,
-                            pending[dest],
-                        )
-                    else:
-                        observed = tuple(clocks[i] for i in self.before[dest])
-                        onward = pending[dest][observed][:, group[2]]
-                    improved = improve(group, onward, price, totals, chosen)
-                    if improved is not None:
-                        origin, taken = improved
-                        totals[1, origin] += edges.time_s[taken]
-                        totals[2:, origin] += edges.fuel_kg[taken]
-                if stage in layer:
-                    group = layer[stage]
-                    if (
-                        stop is not None
-                        and not stopped
-                        and graph.open_launch is not None
-                    ):
-                        ids, tail, head, _, _ = group
-                        keep = graph.open_launch(tail, head)
-                        group = group_edges(ids[keep], tail[keep], head[keep])
-                    if len(group[0]):
-                        # These edges only enter coast or launch states. They
-                        # carry no fuel or time and cannot follow each other.
-                        improve(group, totals[:, group[2]], price, totals, chosen)
-                local[key], actions[key] = totals, chosen
-                if stop is not None and len(active) == 1:
-                    shared_departure[stopped] = totals, chosen
+            values, decisions[stage] = self._ride(stage, pending, price)
+            stop = self.stops.get(stage)
             if stop is not None:
-                local = self._waiting_values(stage, stop, local, time_price, fuel_price)
-            pending[stage], decisions[stage] = self._reveal(stage, local), actions
-            before = self.before[stage]
-            if len(before) == 1 and self.signals[before[0]].cycle:
-                packed[stage] = np.stack(tuple(pending[stage].values()))
-            if self.reveals[stage] and not any(
-                np.isfinite(v[0]).any() for v in pending[stage].values()
+                values = self._wait(stage, stop, values, time_price, fuel_price)
+            pending[stage] = self._reveal(stage, values)
+            if (
+                dead is None
+                and self.reveals[stage]
+                and not np.isfinite(pending[stage][:, 0]).any()
             ):
                 # Stages descend, so the first dead reveal is the deepest one.
                 # Later ones are dead only because infeasibility propagates.
-                if dead is None:
-                    dead = stage
+                dead = stage
             pending.pop(stage + self.max_span, None)
-            packed.pop(stage + self.max_span, None)
         if dead is not None:
             self.dead_reveal = dead
-        return pending[0][()][:, graph.source], decisions
+        return pending[0][graph.source, :, 0], decisions
 
     def follow(
-        self, decisions: list[Decisions], rng: np.random.Generator, *, green_only=False
+        self, decisions: Decisions, rng: np.random.Generator, *, green_only=False
     ) -> tuple[np.ndarray, list[SignalWait], list[dict[str, Any]]] | None:
         """Sample the same conditional transitions used in the backward pass."""
         graph, edges = self.graph, self.edges
@@ -783,7 +681,7 @@ class CyclePolicy:
                             # The plan leaves on the green that just started.
                             clocks[index] = Clock(GREEN, light.cycle.ticks[GREEN], True)
                     trace["departure_s"] = elapsed
-            edge = decisions[stage][tuple(clocks[i] for i in self.active[stage])][local]
+            edge = decisions[stage][local, self._row(stage, clocks)]
             if edge < 0:
                 raise RuntimeError("A sampled signal observation has no legal control.")
             path.append(edge)
@@ -831,7 +729,7 @@ class CyclePolicy:
         return np.asarray(path, dtype=np.int32), waits, list(observed.values())
 
     def _ordinary_stretch(
-        self, decisions: list[Decisions], start: int
+        self, decisions: Decisions, start: int
     ) -> tuple[list[int], int, float]:
         if start in self.replay_stretches:
             return self.replay_stretches[start]
@@ -840,7 +738,7 @@ class CyclePolicy:
             stage, local = divmod(node, self.graph.size)
             if self.active[stage]:
                 break
-            edge = int(decisions[stage][()][local])
+            edge = int(decisions[stage][local, 0])
             if edge < 0:
                 raise RuntimeError("A sampled trip has no continuation.")
             path.append(edge)
