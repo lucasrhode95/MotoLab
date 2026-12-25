@@ -40,11 +40,11 @@ from .physics import (
 from .progress import ProgressCallback, StageProgress
 from .signal_cycle import Cycle, amber_seconds
 from .signal_policy import PolicyGraph, Signal, price_policy
-from .solver_adapter import PathProblem, solve_path
+from .solver_adapter import PathProblem, PathSolution, solve_path
 from .speed_lp import refine
 
 MODEL_VERSION = "spatial-physics-v8"
-OPTIMIZER_VERSION = "spatial-path-v16"
+OPTIMIZER_VERSION = "spatial-path-v17"
 SHIFT_COST_S = 0.25
 BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}
 BRAKE_PENALTY_WEIGHT = 20.0
@@ -58,7 +58,14 @@ TIP_IN_WEIGHT = 1.0
 STOP_SPEED = 0.35
 LAUNCH_GRID_SPEED = 4.0  # m/s. Below this the speed grid always stays fine.
 MAX_TRANSITIONS = 8_000_000
-MAX_SPEED_STEP = 2.0  # m/s. Coarsest grid tried automatically for long routes.
+MAX_SPEED_STEP = 4.0  # m/s. Coarsest grid tried automatically for long routes.
+# After the whole grid, passes with finer steps look only near the best plan.
+FINEST_SPEED_STEP = 0.0625  # m/s
+FINEST_LIGHT_STEP = 0.125  # m/s. Routes with lights gain little beyond this.
+STEP_DIVISION = 4  # how much finer each pass may be than the one before
+CORRIDOR_TRIPS = 200  # sampled trips that mark where to look on routes with lights
+MIN_CORRIDOR = 0.75  # m/s
+CORRIDOR_STEPS = 3  # steps of the previous grid kept on either side of its plan
 # Longest edge that holds the throttle closed or fully open, in control
 # intervals. Motion is exact inside it, so speed-grid rounding happens once.
 GLIDE_SEGMENTS = 12
@@ -106,6 +113,10 @@ def light_phases(
     return green, amber, red
 
 
+# Start and end speeds, then their positions on the speed grid.
+SpeedPairs = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+
+
 class GridTooLarge(ValueError):
     """The route graph would exceed the transition limit."""
 
@@ -124,6 +135,27 @@ class Edges:
 
     def take(self, selection: np.ndarray | slice) -> "Edges":
         return Edges(*(getattr(self, name)[selection] for name in EDGE_TYPES))
+
+
+# Distances along a plan and the speeds there.
+Profile = tuple[np.ndarray, np.ndarray]
+
+
+@dataclass(frozen=True, slots=True)
+class Corridor:
+    """Speeds near plans already found, the only ones a finer grid looks at."""
+
+    plans: Sequence[Profile]
+    margin: float  # m/s either side of each plan
+
+    def allows(self, stations: Sequence[float], speeds: np.ndarray) -> np.ndarray:
+        """Which speeds are inside, by station."""
+        inside = np.zeros((len(stations), len(speeds)), dtype=bool)
+        for distances, planned in self.plans:
+            # Speed squared is linear in distance at constant acceleration.
+            centre = np.sqrt(np.interp(stations, distances, planned**2))
+            inside |= abs(speeds - centre[:, None]) <= self.margin + 1e-9
+        return inside
 
 
 def _free_edges(tails: np.ndarray, heads: np.ndarray, span: int = 0) -> Edges:
@@ -274,6 +306,7 @@ class RouteModel:
         curve: TorqueCurve,
         grid_scale: float = 1.0,
         signals: Sequence[RouteEvent] = (),
+        corridor: Corridor | None = None,
     ):
         self.route = RouteLookup(route)
         self.vehicle = vehicle
@@ -356,7 +389,14 @@ class RouteModel:
             acceleration,
             vehicle.chassis.brake_limit_mps2,
             MAX_TRANSITIONS,
-            max(1, ceil(powered_limit / settings.speed_step_mps)) ** 2
+            max(
+                1,
+                ceil(
+                    (2 * corridor.margin if corridor else powered_limit)
+                    / settings.speed_step_mps
+                ),
+            )
+            ** 2
             * len(self.ratios)
             * 2,
             grid_scale,
@@ -420,11 +460,20 @@ class RouteModel:
             ] / sqrt(2)
             midpoints = np.round(midpoints, 9)
             self.speeds = np.union1d(regular_speeds, midpoints)
-            self.half_launch_speeds = np.isin(self.speeds, midpoints)
         else:
+            midpoints = np.empty(0)
             self.speeds = regular_speeds
+        # By station, the speeds the plan may pass at.
+        if corridor is None:
+            self.allowed = np.ones((len(self.stations), len(self.speeds)), dtype=bool)
+        else:
+            allowed = corridor.allows(self.stations, self.speeds)
+            used = allowed.any(axis=0)
+            self.speeds, self.allowed = self.speeds[used], allowed[:, used]
+        self.half_launch_speeds = np.isin(self.speeds, midpoints)
         self.regular_speeds = np.isin(self.speeds, regular_speeds)
         self.speed_count = len(self.speeds)
+        self.corridor = corridor
         self.gear_count = len(self.ratios)
         self.physical_nodes = 2 * self.gear_count * self.speed_count
         self.launch_nodes = self.physical_nodes + self.gear_count * self.speed_count
@@ -434,9 +483,6 @@ class RouteModel:
         )
         self.source = self._node(self.initial_gear, start_speed_index)
         self.sink = len(self.stations) * self.layer_size
-        self.v0, self.v1 = np.broadcast_arrays(
-            self.speeds[:, None], self.speeds[None, :]
-        )
         self.wheel_torque_ratios = (
             np.array(self.ratios) / self.vehicle.chassis.wheel_radius_m
         )
@@ -625,6 +671,16 @@ class RouteModel:
         # Mode 0 is declutched; its placeholder ratio keeps arithmetic finite.
         self.mode_ratio = np.r_[1.0, self.wheel_torque_ratios]
         self.mode_factor = np.r_[0.0, self.rpm_factors]
+
+    def time_penalty(self) -> tuple[np.ndarray, np.ndarray] | None:
+        """Slopes and offsets of lines under the squared lateness cost."""
+        if self.goal is None:
+            return None
+        ratios = np.r_[
+            0, np.geomspace(0.01, max(0.011, self.time_limit_s / self.goal), 36)
+        ]
+        slopes = 10 * ratios / self.goal
+        return slopes, -5 * ratios**2 - slopes * self.goal
 
     def _stop_fuel(self, seconds: float, density: float) -> Wait:
         start_stop = self.vehicle.start_stop
@@ -974,9 +1030,9 @@ class RouteModel:
         initial_mode, initial_column = np.nonzero(
             (grid >= 1) & rpm_ok(grid, gears) & ((gears > 0) | (not pull))
         )
-        start = np.repeat(np.arange(first, last), len(initial_mode))
-        mode = np.tile(initial_mode, last - first)
-        column = np.tile(initial_column, last - first)
+        offset, chosen = np.nonzero(self.allowed[first:last, initial_column])
+        start = first + offset
+        mode, column = initial_mode[chosen], initial_column[chosen]
         speed = self.speeds[column]
         totals = np.zeros((3, len(start)))  # time, fuel, cost
         possible_stop = np.zeros(count + 1, dtype=bool)
@@ -1015,6 +1071,7 @@ class RouteModel:
                     valid = (
                         np.isfinite(natural)
                         & finish
+                        & self.allowed[index + 1, target]
                         & rpm_ok(landing, mode)
                         & (brake >= -1e-7)
                         & (brake <= road["brake_capacity"] + 1e-9)
@@ -1308,7 +1365,7 @@ class RouteModel:
     def spin_up(self, rpm: float, density: float) -> tuple[float, float]:
         idle = self.vehicle.engine.idle_rpm
         midpoint = (idle + rpm) / 2
-        torque = float(self.engine.limits(midpoint, density)[1])
+        torque = float(self.engine.torque(1.0, midpoint, density))
         time = self.crank_inertia * (rpm - idle) * RPM_TO_RAD_S / max(torque, 1e-9)
         return time, time * float(self.engine.operate(midpoint, torque, density)[2])
 
@@ -1316,6 +1373,8 @@ class RouteModel:
         self,
         v0: np.ndarray,
         v1: np.ndarray,
+        rows: np.ndarray,
+        cols: np.ndarray,
         acceleration: np.ndarray,
         force: np.ndarray,
         duration: np.ndarray,
@@ -1345,6 +1404,8 @@ class RouteModel:
         )
         if self.settings.launch_max_accel_mps2 is not None:
             base &= acceleration <= self.settings.launch_max_accel_mps2
+        if not base.any():
+            return
         for option, rpm in enumerate(self.launch_rpms):
             lock = rpm / factor
             valid = base & (v0 < lock) & (v1 * factor <= engine.redline_rpm)
@@ -1353,25 +1414,25 @@ class RouteModel:
                     lock - self.settings.start_speed_mps
                 ) / self.settings.launch_release_time_s
                 valid &= acceleration <= max_accel
-            valid &= demand <= self.engine.limits(rpm, density)[1]
+            valid &= demand <= self.engine.torque(1.0, rpm, density)
             locked_rpm = np.maximum(rpm, (lock + v1) * factor / 2)
             valid &= (v1 <= lock) | (
-                locked_demand <= self.engine.limits(locked_rpm, density)[1]
+                locked_demand <= self.engine.torque(1.0, locked_rpm, density)
             )
-            rows, cols = np.nonzero(valid)
-            if not len(rows):
+            k = np.flatnonzero(valid)
+            if not len(k):
                 continue
-            start, end = v0[rows, cols], v1[rows, cols]
-            travel = duration[rows, cols]
+            start, end = v0[k], v1[k]
+            travel = duration[k]
             slip = travel * np.divide(
                 lock - start,
                 end - start,
                 out=np.ones_like(travel),
                 where=end > lock,
             )
-            _, load, flow = self.engine.operate(rpm, demand[rows, cols], density)
+            _, load, flow = self.engine.operate(rpm, demand[k], density)
             _, _, locked_flow = self.engine.operate(
-                locked_rpm[rows, cols], locked_demand[rows, cols], density
+                locked_rpm[k], locked_demand[k], density
             )
             elapsed, fuel = travel.copy(), flow * slip + locked_flow * (travel - slip)
             # The throttle opens once, as the launch leaves rest.
@@ -1392,18 +1453,18 @@ class RouteModel:
                 + tip_cost
             )
             heads = np.where(
-                end < lock, self._launch_node(option, cols), self._node(1, cols)
+                end < lock, self._launch_node(option, cols[k]), self._node(1, cols[k])
             )
             yield Edges(
-                self._launch_node(option, rows),
+                self._launch_node(option, rows[k]),
                 heads,
                 costs,
                 elapsed,
                 fuel,
                 load,
-                np.zeros(len(rows)),
-                force[rows, cols],
-                np.ones(len(rows)),
+                np.zeros(len(k)),
+                force[k],
+                np.ones(len(k)),
             )
 
     def _segment(
@@ -1413,20 +1474,16 @@ class RouteModel:
         headwind: float,
         band: Band | None,
         ends_route: bool,
-        stop_at_end=False,
-        wait: Wait | None = None,
-        curvature=0.0,
-        grip_scale=1.0,
-        pair: tuple[np.ndarray, np.ndarray] | None = None,
+        stop_at_end: bool,
+        wait: Wait | None,
+        curvature: float,
+        grip_scale: float,
+        pairs: SpeedPairs,
         *,
-        starting=False,
+        starting: bool,
     ) -> Edges:
-        """Edges of one interval between grid speeds, or between ``pair`` speeds.
-
-        ``pair`` holds broadcast start and end speed arrays, which lets the
-        exact physics evaluate any continuous plan, not only grid speeds.
-        """
-        v0, v1 = (self.v0, self.v1) if pair is None else pair
+        """Edges of one interval between some pairs of speeds."""
+        v0, v1, rows, cols = pairs
         mean_speed = (v0 + v1) / 2
         vehicle = self.vehicle
         engine = vehicle.engine
@@ -1473,6 +1530,24 @@ class RouteModel:
             allowed &= v1 >= self.finish_min - 1e-8
         else:
             allowed &= v1 > 0
+        # Drop the pairs no gear can drive before the work per gear.
+        strongest = self.clutch_torque_limit * self.wheel_torque_ratios[0] * efficiency
+        k = np.flatnonzero(allowed & (force <= np.minimum(traction, strongest) + 1e-6))
+        v0, v1, rows, cols, mean_speed, acceleration, force, traction, front = (
+            values[k]
+            for values in (
+                v0,
+                v1,
+                rows,
+                cols,
+                mean_speed,
+                acceleration,
+                force,
+                traction,
+                front,
+            )
+        )
+        duration, allowed = duration[k], allowed[k]
         tracking = self.tracking_cost(v0, v1, duration, band)
         base_cost = (tracking + self.time_weight * duration) / self.time_scale
         if curvature:
@@ -1483,7 +1558,7 @@ class RouteModel:
             base_cost += self._corner_cost(fraction, duration)
         blocks = []
         valid_open = allowed & (force <= 0)
-        coast_rows, coast_cols = np.nonzero(valid_open)
+        coasting = np.flatnonzero(valid_open)
         coast_fuel = idle_flow * duration
         coast_costs = (
             base_cost
@@ -1494,31 +1569,29 @@ class RouteModel:
             for prior in range(1, self.gear_count + 1):
                 clicks = abs(gear - prior)
                 keep = (
-                    duration[coast_rows, coast_cols]
-                    >= clicks * vehicle.drivetrain.click_time_s
+                    duration[coasting] >= clicks * vehicle.drivetrain.click_time_s
                     if clicks
                     else slice(None)
                 )
-                r, c = coast_rows[keep], coast_cols[keep]
-                costs = coast_costs[r, c] + clicks * SHIFT_COST_S / self.time_scale
-                zeros = np.zeros(len(r))
+                k = coasting[keep]
+                costs = coast_costs[k] + clicks * SHIFT_COST_S / self.time_scale
+                zeros = np.zeros(len(k))
                 blocks.append(
                     Edges(
-                        self._coast_node(prior, r),
-                        self._node(-gear, c),
+                        self._coast_node(prior, rows[k]),
+                        self._node(-gear, cols[k]),
                         costs,
-                        duration[r, c],
-                        coast_fuel[r, c],
+                        duration[k],
+                        coast_fuel[k],
                         zeros,
-                        -force[r, c],
+                        -force[k],
                         zeros,
-                        np.ones(len(r)),
+                        np.ones(len(k)),
                     )
                 )
             ratio = self.wheel_torque_ratios[gear - 1]
             factor = self.rpm_factors[gear - 1]
             rpm = mean_speed * factor
-            full = self.engine.limits(rpm, density)[1]
             # Damp high-RPM drive near the governor.
             governor = np.clip((engine.redline_rpm - rpm) / 150, 0, 1)
             crank_torque = self.crank_inertia * ratio * acceleration
@@ -1528,6 +1601,9 @@ class RouteModel:
                 & ((v0 * factor >= engine.idle_rpm) | (force <= 0))
                 & ((rpm >= 1.15 * engine.idle_rpm) | (force <= 0) | (gear == 1))
             )
+            if not usable_rpm.any():
+                continue
+            full = self.engine.torque(1.0, rpm, density)
             modes = [gear, -gear] + [
                 prior for prior in (gear - 1, gear + 1) if 1 <= prior <= self.gear_count
             ]
@@ -1566,51 +1642,45 @@ class RouteModel:
                     & (np.abs(demand - crank_torque) <= self.clutch_torque_limit)
                     & (demand <= full * governor + 1e-9)
                 )
-                rows, cols = np.nonzero(valid)
-                if not len(rows):
+                k = np.flatnonzero(valid)
+                if not len(k):
                     continue
-                demand, rpm_rc = demand[rows, cols], rpm[rows, cols]
-                shaft, load, flow = self.engine.operate(rpm_rc, demand, density)
-                wheel = shaft - crank_torque[rows, cols]
+                demand, rpm_k = demand[k], rpm[k]
+                shaft, load, flow = self.engine.operate(rpm_k, demand, density)
+                wheel = shaft - crank_torque[k]
                 drive = wheel * ratio * np.where(wheel >= 0, efficiency, 1 / efficiency)
-                work_rc = work[rows, cols] if np.ndim(work) else work
-                share_rc = share[rows, cols]
-                net_drive = drive * share_rc - work_rc / length
-                brakes = np.maximum(0, net_drive - force[rows, cols])
-                keep = (brakes <= brake_capacity + 1e-9) & (
-                    drive <= traction[rows, cols] + 1e-9
-                )
+                work_k = work[k] if np.ndim(work) else work
+                share_k = share[k]
+                net_drive = drive * share_k - work_k / length
+                brakes = np.maximum(0, net_drive - force[k])
+                keep = (brakes <= brake_capacity + 1e-9) & (drive <= traction[k] + 1e-9)
                 if curvature:
-                    keep &= abs(drive) <= capacity[rows, cols] + 1e-9
+                    keep &= abs(drive) <= capacity[k] + 1e-9
                 keep &= np.abs(wheel) <= self.clutch_torque_limit + 1e-9
-                keep &= (drive <= 0) | (front[rows, cols] >= 0)
+                keep &= (drive <= 0) | (front[k] >= 0)
                 if prior < 0:
                     # Braking through re-engagement matches braking declutched
                     # and engaging in the next interval, so omit it to bound the graph.
                     keep &= brakes <= 1e-9
-                delay_rc = delay[rows, cols] if np.ndim(delay) else delay
-                duration_rc = duration[rows, cols]
-                fuel = flow * engaged[rows, cols] + idle_flow * np.minimum(
-                    duration_rc, delay_rc
-                )
+                delay_k = delay[k] if np.ndim(delay) else delay
+                duration_k = duration[k]
+                fuel = flow * engaged[k] + idle_flow * np.minimum(duration_k, delay_k)
                 tip_cost = 0.0
                 if prior != gear:
                     # The throttle was closed for the shift or the glide.
                     tip_cost, extra = self.tip_in(
-                        np.maximum(v0[rows, cols] * factor, engine.idle_rpm),
+                        np.maximum(v0[k] * factor, engine.idle_rpm),
                         load,
                         flow,
-                        engaged[rows, cols],
+                        engaged[k],
                     )
                     fuel = fuel + extra
                 costs = (
-                    base_cost[rows, cols]
+                    base_cost[k]
                     + self.fuel_weight * fuel / self.fuel_scale
-                    + self.brake_cost(brakes, brake_capacity, duration_rc)
-                    + self.rev_cost(
-                        v0[rows, cols] * factor, v1[rows, cols] * factor, duration_rc
-                    )
-                    + self.lug_cost(rpm_rc, load, engaged[rows, cols])
+                    + self.brake_cost(brakes, brake_capacity, duration_k)
+                    + self.rev_cost(v0[k] * factor, v1[k] * factor, duration_k)
+                    + self.lug_cost(rpm_k, load, engaged[k])
                     + tip_cost
                 )
                 if shifting:
@@ -1621,10 +1691,10 @@ class RouteModel:
                     costs = costs + self.clutch_penalty / self.fuel_scale
                 blocks.append(
                     Edges(
-                        self._node(prior, rows[keep]),
-                        self._node(gear, cols[keep]),
+                        self._node(prior, rows[k][keep]),
+                        self._node(gear, cols[k][keep]),
                         costs[keep],
-                        duration_rc[keep],
+                        duration_k[keep],
                         fuel[keep],
                         load[keep],
                         brakes[keep],
@@ -1636,6 +1706,8 @@ class RouteModel:
             self._launch_edges(
                 v0,
                 v1,
+                rows,
+                cols,
                 acceleration,
                 force,
                 duration,
@@ -1659,6 +1731,20 @@ class RouteModel:
             )
         return edges
 
+    def _grid_segment(
+        self, segment: tuple, starts: bytes, ends: bytes, starting: bool
+    ) -> Edges:
+        """Edges of one interval between the grid speeds its ends allow.
+
+        ``starts`` and ``ends`` hold a row of ``allowed`` each, as cache keys.
+        """
+        rows, cols = (
+            np.flatnonzero(np.frombuffer(row, dtype=bool)) for row in (starts, ends)
+        )
+        rows, cols = np.repeat(rows, len(cols)), np.tile(cols, len(rows))
+        pairs = self.speeds[rows], self.speeds[cols], rows, cols
+        return self._segment(*segment, pairs, starting=starting)
+
     def replay(
         self, index: int, v0: float, v1: float, previous_gear: int, gear: int
     ) -> tuple[PlanRow, float] | None:
@@ -1669,7 +1755,7 @@ class RouteModel:
         """
         edges = self._segment(
             *self.segments[index],
-            pair=(np.array([[v0]]), np.array([[v1]])),
+            pairs=(np.array([v0]), np.array([v1]), np.array([0]), np.array([0])),
             starting=index == 0 and self.settings.start_speed_mps == 0,
         )
         option = self.launch_option(gear)
@@ -1710,7 +1796,8 @@ class RouteModel:
             )
             reachable[0, starts] = True
             blocks.append(_free_edges(np.full(len(starts), self.source), starts))
-        template = lru_cache(maxsize=12)(self._segment)
+        # Steady stretches repeat the same interval.
+        shared_segment = lru_cache(maxsize=12)(self._grid_segment)
         # The size projection needs only the glides that start in its first
         # intervals. The rest, the slow part, waits until it has passed, so an
         # oversized grid fails in seconds instead of after every glide.
@@ -1718,7 +1805,7 @@ class RouteModel:
         glides = self.all_glides(0, min(projected, len(self.segments)))
         glide_layers = None if glides is None else glides.tails // size
         graph = StageProgress(progress, "graph", len(self.segments))
-        for index, segment in enumerate(self.segments):
+        for index in range(len(self.segments)):
             if index >= projected:
                 # Project the final size early so an oversized grid fails fast.
                 if transition_count / index * len(self.segments) > MAX_TRANSITIONS:
@@ -1760,8 +1847,11 @@ class RouteModel:
                 _free_edges(active_nodes + index * size, coast_nodes + index * size)
             )
             transition_count += len(active_nodes)
-            block = template(
-                *segment, starting=index == 0 and self.settings.start_speed_mps == 0
+            block = shared_segment(
+                self.segments[index],
+                self.allowed[index].tobytes(),
+                self.allowed[index + 1].tobytes(),
+                index == 0 and self.settings.start_speed_mps == 0,
             )
             candidates = [
                 replace(
@@ -2333,6 +2423,69 @@ def build_graph(
     return model, edges, metadata, coarsened_to
 
 
+def _best_path(
+    model: RouteModel,
+    edges: Edges,
+    progress: ProgressCallback | None = None,
+    exact=True,
+) -> PathSolution:
+    return solve_path(
+        PathProblem(
+            model.source,
+            model.sink,
+            edges.tails,
+            edges.heads,
+            edges.costs,
+            edges.time_s,
+            edges.fuel_kg,
+            model.time_limit_s,
+            model.initial_fuel,
+            model.time_penalty(),
+            edges.tails // model.layer_size,
+        ),
+        progress=progress,
+        exact=exact,
+    )
+
+
+def _build_near(
+    model: RouteModel,
+    route: Route,
+    signals: Sequence[RouteEvent],
+    step: float,
+    margin: float,
+    plans: Sequence[Profile],
+) -> tuple[RouteModel, Edges] | None:
+    """The graph of a finer speed grid near some plans, if it fits and connects."""
+    settings = model.settings.model_copy(update={"speed_step_mps": step})
+    while margin >= 2 * step:
+        near = RouteModel(
+            route,
+            model.vehicle,
+            settings,
+            model.curve,
+            signals=signals,
+            corridor=Corridor(plans, margin),
+        )
+        try:
+            edges = near.build()
+        except GridTooLarge:
+            margin /= 2
+            continue
+        return None if edges is None else (near, edges)
+    return None
+
+
+def _finer_steps(step: float, finest: float) -> list[tuple[float, float]]:
+    """The speed step and corridor margin of each pass after a grid."""
+    passes = []
+    while step > finest:
+        finer = max(finest, step / STEP_DIVISION)
+        passes.append((finer, max(MIN_CORRIDOR, CORRIDOR_STEPS * step)))
+        step = finer
+    return passes
+
+
 def _solve_single(
     route: Route,
     vehicle: Vehicle,
@@ -2349,31 +2502,9 @@ def _solve_single(
             "reason": model.unreachable_reason,
             "solver": {**metadata, "name": "Route model", "status": "infeasible"},
         }
-    time_penalty = None
-    if model.goal is not None:
-        ratios = np.r_[
-            0, np.geomspace(0.01, max(0.011, model.time_limit_s / model.goal), 36)
-        ]
-        slopes = 10 * ratios / model.goal
-        time_penalty = slopes, -5 * ratios**2 - slopes * model.goal
     path_stage = StageProgress(progress, "path", 1)
     path_stage.advance(0)
-    solution = solve_path(
-        PathProblem(
-            model.source,
-            model.sink,
-            edges.tails,
-            edges.heads,
-            edges.costs,
-            edges.time_s,
-            edges.fuel_kg,
-            model.time_limit_s,
-            model.initial_fuel,
-            time_penalty,
-            edges.tails // model.layer_size,
-        ),
-        progress=progress,
-    )
+    solution = _best_path(model, edges, progress)
     path_stage.finish()
     solver = {
         **metadata,
@@ -2396,17 +2527,43 @@ def _solve_single(
         )
     solver.update(objective=solution.objective, best_bound=solution.best_bound)
     rows = _path_rows(model, edges, solution.path)
+    passes = _finer_steps(metadata["speed_step_mps"], FINEST_SPEED_STEP)
+    finer_stage = StageProgress(progress, "finer", len(passes))
+    for done, (step, margin) in enumerate(passes):
+        finer_stage.advance(done)
+        plan = np.array([rows[0].v0, *(row.v1 for row in rows)])
+        near = _build_near(
+            model, route, (), step, margin, [(np.array(model.stations), plan)]
+        )
+        if near is None:
+            continue
+        finer = _best_path(*near, exact=False)
+        if finer.path is None or finer.objective >= solver["objective"]:
+            continue
+        model, edges = near
+        rows = _path_rows(model, edges, finer.path)
+        solver.update(
+            status="feasible",
+            objective=finer.objective,
+            best_bound=None,
+            grid_objective=solution.objective,
+            control_intervals=len(model.stations) - 1,
+            finest_speed_step_mps=step,
+        )
+    finer_stage.finish()
     mode = settings.continuous_speeds
     has_events = any(event.may_stop for event in route.events)
     if not has_events and (mode == "on" or mode == "auto" and coarsened_to is not None):
         refine_stage = StageProgress(progress, "refine", 1)
         refine_stage.advance(0)
-        refinement, info = refine(model, rows, solution.objective, time_penalty)
+        refinement, info = refine(
+            model, rows, solver["objective"], model.time_penalty()
+        )
         refine_stage.finish()
         solver["refinement"] = info
         if refinement is not None:
             rows = refinement.rows
-            gain = 1 - refinement.cost / solution.objective
+            gain = 1 - refinement.cost / solver["objective"]
             solver.update(
                 name=f"{solution.method} + GLOP linear program",
                 status="feasible",
@@ -2477,6 +2634,47 @@ def _expected_goal(model: RouteModel, time: float) -> dict[str, Any]:
     return {"goal": {"target_s": model.goal, "difference_s": time - model.goal}}
 
 
+def _light_policy(model: RouteModel, edges: Edges) -> CyclePolicy:
+    settings = model.settings
+    stopped = (
+        model.speeds[np.arange(model.layer_size) % model.speed_count] == STOP_SPEED
+    )
+
+    def open_launch(tail: np.ndarray, head: np.ndarray) -> np.ndarray:
+        # At an open light the rider can also creep through in first gear.
+        in_first = tail // model.speed_count % model.gear_count == 0
+        return (head < model.launch_nodes) | in_first
+
+    return CyclePolicy(
+        PolicyGraph(
+            edges, model.layer_size, model.source, model.sink, stopped, open_launch
+        ),
+        model.stations,
+        model.speeds[np.arange(model.layer_size) % model.speed_count],
+        model.timed_signals,
+        settings.stop_deceleration_mps2,
+        settings.signal_bucket_s,
+    )
+
+
+def _trip_profiles(
+    model: RouteModel, edges: Edges, policy: CyclePolicy, decisions: list
+) -> list[Profile]:
+    """Speeds of sampled trips through the lights."""
+    seed = model.settings.signal_seed
+    stations = np.array(model.stations)
+    profiles = {}
+    for i in range(CORRIDOR_TRIPS):
+        path, _, _ = policy.follow(decisions, np.random.default_rng(seed + i))
+        if path.tobytes() not in profiles:
+            layers, local = np.divmod(edges.tails[path], model.layer_size)
+            profiles[path.tobytes()] = (
+                stations[layers],
+                model.speeds[local % model.speed_count],
+            )
+    return list(profiles.values())
+
+
 def _solve_signals(
     route: Route,
     vehicle: Vehicle,
@@ -2508,25 +2706,7 @@ def _solve_signals(
         solver["detail"] += (
             f" Wave {name} syncs {count} lights at {speed * 3.6:.1f} km/h."
         )
-    stopped = (
-        model.speeds[np.arange(model.layer_size) % model.speed_count] == STOP_SPEED
-    )
-
-    def open_launch(tail: np.ndarray, head: np.ndarray) -> np.ndarray:
-        # At an open light the rider can also creep through in first gear.
-        in_first = tail // model.speed_count % model.gear_count == 0
-        return (head < model.launch_nodes) | in_first
-
-    policy = CyclePolicy(
-        PolicyGraph(
-            edges, model.layer_size, model.source, model.sink, stopped, open_launch
-        ),
-        model.stations,
-        model.speeds[np.arange(model.layer_size) % model.speed_count],
-        model.timed_signals,
-        settings.stop_deceleration_mps2,
-        settings.signal_bucket_s,
-    )
+    policy = _light_policy(model, edges)
     fallback = [
         f"{model.stations[light.base.station]:g} m"
         for light in model.timed_signals
@@ -2568,10 +2748,35 @@ def _solve_signals(
             "solver": {**solver, "status": "infeasible"},
         }
 
+    passes = _finer_steps(metadata["speed_step_mps"], FINEST_LIGHT_STEP)
+    finer_stage = StageProgress(progress, "finer", len(passes))
+    for done, (step, margin) in enumerate(passes):
+        finer_stage.advance(done)
+        trips = _trip_profiles(model, edges, policy, selected[3])
+        near = _build_near(model, route, signals, step, margin, trips)
+        if near is None:
+            continue
+        finer_policy = _light_policy(*near)
+        finer, _ = price_policy(
+            finer_policy,
+            near[0].time_limit_s,
+            near[0].initial_fuel,
+            near[0].goal,
+            prices=selected[4:],
+        )
+        if finer is None or finer[0] >= selected[0]:
+            continue
+        solver.setdefault("grid_objective", selected[0])
+        solver.update(
+            control_intervals=len(near[0].stations) - 1, finest_speed_step_mps=step
+        )
+        (model, edges), policy, selected = near, finer_policy, finer
+    finer_stage.finish()
     score, time, fuel, decisions, time_price, fuel_price = selected
     priced = bool(time_price or fuel_price or (model.goal and time > model.goal))
     solver.update(
-        status="feasible" if priced else "optimal", transitions=len(edges.tails)
+        status="feasible" if priced or "grid_objective" in solver else "optimal",
+        transitions=len(edges.tails),
     )
     if priced:
         solver["detail"] += (
@@ -2688,6 +2893,13 @@ def _pack_cycle_draws(
     payload = {
         "speed_step_mps": model.settings.speed_step_mps,
         "grid_scale": model.grid_scale,
+        "corridor": model.corridor
+        and {
+            "plans": [
+                [axis.tolist() for axis in plan] for plan in model.corridor.plans
+            ],
+            "margin": model.corridor.margin,
+        },
         "edges": [getattr(edges, field)[used].tolist() for field in EDGE_TYPES],
         "samples": [
             (
@@ -2740,6 +2952,10 @@ def replay_cycle_draw(
         raise ValueError("The sampled trip index is outside this run.")
     if draws is not None and not 1 <= draws <= len(samples):
         raise ValueError("The requested draw count exceeds the saved sampling bank.")
+    corridor = payload["corridor"]
+    if corridor is not None:
+        plans = [tuple(map(np.array, plan)) for plan in corridor["plans"]]
+        corridor = Corridor(plans, corridor["margin"])
     model = RouteModel(
         route,
         vehicle,
@@ -2747,6 +2963,7 @@ def replay_cycle_draw(
         curve,
         payload["grid_scale"],
         signal_events(route),
+        corridor,
     )
     edges = Edges(
         *(

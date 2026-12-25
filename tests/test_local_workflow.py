@@ -84,7 +84,7 @@ def test_project_run_profile_history_import_and_restart(tmp_path):
         assert api.get("/api/projects").json()[0]["vehicle_name"] == "Bench bike"
         assert result["summary"]["clutch_slip_s"] > 0
         assert result["summary"]["clutch_slip_j"] > 0
-        assert result["solver"]["status"] == "optimal"
+        assert result["solver"]["objective"] < result["solver"]["grid_objective"]
         assert result["summary"]["fuel_kg"] == pytest.approx(
             sum(step["fuel_kg"] for step in result["plan"])
         )

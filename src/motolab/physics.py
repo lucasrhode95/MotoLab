@@ -186,6 +186,10 @@ class EngineModel:
         self.mep_to_torque = engine.displacement_cc * 1e-6 / (4 * pi)
         self.pumping = engine.closed_pumping_mep_bar * 1e5
         self.energy = engine.indicated_efficiency * fuel.lower_heating_value_mj_kg * 1e6
+        self.idle_losses = self.fmep(engine.idle_rpm) + self.pumping
+        self.idle_imep = self._full_imep(
+            engine.idle_rpm, AIR_REFERENCE, self.fmep(engine.idle_rpm)
+        )
         if not 0 < self._idle_charge(AIR_REFERENCE) < 1:
             raise ValueError(
                 "Engine friction and pumping exceed the full-load torque at idle"
@@ -205,28 +209,30 @@ class EngineModel:
             + friction.per_krpm2_bar * krpm**2
         )
 
-    def _full_imep(self, rpm: Numeric, density: Numeric) -> Numeric:
+    def _full_imep(self, rpm: Numeric, density: Numeric, friction: Numeric) -> Numeric:
         """Gross indicated MEP with a full air charge at this density."""
-        reference = self.curve.at(rpm) / self.mep_to_torque + self.fmep(rpm)
+        reference = self.curve.at(rpm) / self.mep_to_torque + friction
         return reference * np.asarray(density) / AIR_REFERENCE
 
     def torque(self, charge: Numeric, rpm: Numeric, density: Numeric) -> Numeric:
-        imep = self._full_imep(rpm, density)
-        bmep = charge * imep - self.fmep(rpm) - self.pumping * (1 - charge)
+        friction = self.fmep(rpm)
+        return self._shaft(charge, self._full_imep(rpm, density, friction), friction)
+
+    def _shaft(self, charge: Numeric, imep: Numeric, friction: Numeric) -> Numeric:
+        bmep = charge * imep - friction - self.pumping * (1 - charge)
         return bmep * self.mep_to_torque
 
     def _idle_charge(self, density: Numeric) -> Numeric:
         """Air charge that holds idle speed with no brake load."""
-        idle = self.engine.idle_rpm
-        losses = self.fmep(idle) + self.pumping
-        return losses / (self._full_imep(idle, density) + self.pumping)
+        imep = self.idle_imep * np.asarray(density) / AIR_REFERENCE
+        return self.idle_losses / (imep + self.pumping)
 
-    def _closed_charge(self, rpm: Numeric, density: Numeric) -> Numeric:
+    def _closed_charge(self, rpm: Numeric, density: Numeric, imep: Numeric) -> Numeric:
         """Choked flow past a closed throttle keeps the idle air mass rate."""
         idle = self.engine.idle_rpm
-        rpm = np.maximum(rpm, idle)
-        idle_air = self._idle_charge(density) * self._full_imep(idle, density) * idle
-        return idle_air / (self._full_imep(rpm, density) * rpm)
+        charge = self._idle_charge(density)
+        idle_air = charge * self.idle_imep * np.asarray(density) / AIR_REFERENCE * idle
+        return np.where(np.asarray(rpm) <= idle, charge, idle_air / (imep * rpm))
 
     def _equivalence(
         self, charge: Numeric, closed: Numeric, density: Numeric
@@ -252,28 +258,26 @@ class EngineModel:
         charge: Numeric,
         rpm: Numeric,
         density: Numeric,
-        closed: Numeric | None = None,
+        closed: Numeric,
+        imep: Numeric,
     ) -> Numeric:
-        closed = self._closed_charge(rpm, density) if closed is None else closed
         indicated_w = (
-            charge
-            * self._full_imep(rpm, density)
-            * self.engine.displacement_cc
-            * 1e-6
-            * np.asarray(rpm)
-            / 120
+            charge * imep * self.engine.displacement_cc * 1e-6 * np.asarray(rpm) / 120
         )
         return indicated_w / self.energy * self._equivalence(charge, closed, density)
 
     def idle_fuel(self, density: Numeric) -> Numeric:
         """Fuel flow at governed idle with the clutch disengaged."""
         charge = self._idle_charge(density)
-        return self._fuel_rate(charge, self.engine.idle_rpm, density, closed=charge)
+        imep = self.idle_imep * np.asarray(density) / AIR_REFERENCE
+        return self._fuel_rate(charge, self.engine.idle_rpm, density, charge, imep)
 
     def limits(self, rpm: Numeric, density: Numeric) -> tuple[Numeric, Numeric]:
         """Lowest fired and full-load brake torque at a coupled engine speed."""
-        closed = self._closed_charge(rpm, density)
-        return self.torque(closed, rpm, density), self.torque(1.0, rpm, density)
+        friction = self.fmep(rpm)
+        imep = self._full_imep(rpm, density, friction)
+        closed = self._closed_charge(rpm, density, imep)
+        return self._shaft(closed, imep, friction), self._shaft(1.0, imep, friction)
 
     def operate(
         self, rpm: Numeric, torque: Numeric, density: Numeric, *, shaft_only=False
@@ -285,24 +289,25 @@ class EngineModel:
         of the range between the closed and full-load torque.
         """
         rpm, torque = np.broadcast_arrays(np.asarray(rpm, float), torque)
-        closed = self._closed_charge(rpm, density)
-        imep = self._full_imep(rpm, density)
-        losses = self.fmep(rpm) + self.pumping
+        friction = self.fmep(rpm)
+        imep = self._full_imep(rpm, density, friction)
+        closed = self._closed_charge(rpm, density, imep)
         charge = np.clip(
-            (torque / self.mep_to_torque + losses) / (imep + self.pumping), closed, 1
+            (torque / self.mep_to_torque + friction + self.pumping)
+            / (imep + self.pumping),
+            closed,
+            1,
         )
-        shaft = self.torque(charge, rpm, density)
+        shaft = self._shaft(charge, imep, friction)
         cutoff, cut = self.fuel_cut_rpm, False
         if cutoff is not None:
             # With fuel cut, the closed throttle pumps air without combustion.
-            motoring = -(self.fmep(rpm) + self.pumping * (1 - closed)) * (
-                self.mep_to_torque
-            )
+            motoring = -(friction + self.pumping * (1 - closed)) * self.mep_to_torque
             cut = (torque <= motoring) & (rpm >= cutoff)
             shaft = np.where(cut, motoring, shaft)
         if shaft_only:
             return shaft
-        fuel = self._fuel_rate(charge, rpm, density, closed)
+        fuel = self._fuel_rate(charge, rpm, density, closed, imep)
         load = np.divide(
             charge - closed,
             1 - closed,

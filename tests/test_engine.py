@@ -461,7 +461,7 @@ def test_solver_persists_selected_transitions(fixture, vehicle):
 
     solution = solve(route, vehicle, Settings())
     assert solution["feasible"]
-    assert solution["solver"]["status"] == "optimal"
+    assert solution["solver"]["objective"] < solution["solver"]["grid_objective"]
     summary, plan, telemetry = (
         solution[key] for key in ("summary", "plan", "telemetry")
     )
@@ -1103,7 +1103,7 @@ def test_arrival_target_prices_expected_time_with_signals(vehicle):
     goal = tight["expected"]["goal"]
     assert goal["target_s"] == 5
     assert goal["difference_s"] == pytest.approx(tight["expected"]["travel_time_s"] - 5)
-    assert tight["expected"]["travel_time_s"] <= free["expected"]["travel_time_s"]
+    assert tight["expected"]["travel_time_s"] < 0.9 * free["expected"]["travel_time_s"]
 
 
 def test_objective_tradeoff_without_speed_targets(vehicle):
@@ -1213,7 +1213,7 @@ def test_arrival_target_start_speed_finish_and_glides(vehicle):
     assert result["goal"]["target_s"] == pytest.approx(target)
     assert 0.97 * target <= summary["travel_time_s"] <= 1.05 * target
     assert summary["finish_speed_mps"] >= 40 / 3.6 - 1e-9
-    assert result["solver"]["best_bound"] <= result["solver"]["objective"]
+    assert result["solver"]["objective"] < result["solver"]["grid_objective"]
     assert abs(summary["energy_residual_j"]) < 1e-6
     plan = result["plan"]
     # Multi-interval glides follow the natural deceleration without braking.
@@ -1304,16 +1304,13 @@ def test_the_minimum_and_maximum_clamp_a_traffic_average_outside_them():
 
 
 def test_default_speed_grid_matches_a_finer_grid(vehicle):
-    """Guards the discretization: halving the speed step must barely move the optimal score."""
+    """Guards the discretization: halving the speed step must barely move the score."""
     default = matched(vehicle, 45, length=1500)
     finer = matched(vehicle, 45, length=1500, speed_step_mps=0.25)
-    for result in (default, finer):
-        solver = result["solver"]
-        assert (solver["objective"] - solver["best_bound"]) / solver["objective"] < 0.02
     # The soft arrival target lets a finer grid trade a little time for fuel, so
     # compare the optimal score (fuel plus lateness), not fuel alone.
     ratio = default["solver"]["objective"] / finer["solver"]["objective"]
-    assert 0.98 < ratio < 1.025
+    assert 0.99 < ratio < 1.01
 
 
 def test_clutch_cycle_penalty_trades_fuel_for_fewer_cycles(vehicle):
@@ -1326,7 +1323,9 @@ def test_clutch_cycle_penalty_trades_fuel_for_fewer_cycles(vehicle):
     assert fuel[0] < fuel[2] and fuel[1] < fuel[2]
 
 
-def test_continuous_speeds_refine_the_grid_plan(vehicle):
+def test_continuous_speeds_refine_the_grid_plan(vehicle, monkeypatch):
+    # The finer speed steps leave it nothing to improve here.
+    monkeypatch.setattr("motolab.optimizer._finer_steps", lambda step, finest: [])
     route = Route.model_validate(
         {
             "schema_version": 1,
