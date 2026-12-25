@@ -771,8 +771,10 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
           aria-label={eventLabel(item) + " at " + number(distance) + " m" + (item.wave ? ", wave " + item.wave : "") + (item.source ? ", " + item.source : "")}
           onPointerDown={eventPointer => {
             if (readonly || eventPointer.button !== 0) return;
+            // The chart behind adds a new event on every press that reaches it.
+            eventPointer.stopPropagation();
             if (eventPointer.ctrlKey || eventPointer.metaKey) return;
-            eventPointer.preventDefault(); eventPointer.stopPropagation();
+            eventPointer.preventDefault();
             eventPointer.currentTarget.setPointerCapture(eventPointer.pointerId);
             eventPointer.currentTarget.focus();
             dragMoved.current = false; setDrag({ index, distance });
