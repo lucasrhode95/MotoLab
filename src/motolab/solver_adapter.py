@@ -54,16 +54,18 @@ class _ShortestPath:
     """Solve the unit-flow model with SciPy's compiled shortest-path solver."""
 
     def __init__(self, problem: PathProblem):
-        self.source = problem.source
-        self.sink = problem.sink
-        self.order = np.lexsort((problem.heads, problem.tails))
-        heads = problem.heads[self.order].astype(np.int32)
-        offsets = np.r_[
-            0, np.cumsum(np.bincount(problem.tails, minlength=problem.sink + 1))
-        ]
+        # Number only the nodes in use: most of a layered graph is unreachable.
+        used = np.zeros(problem.sink + 1, dtype=bool)
+        used[problem.tails] = used[problem.heads] = True
+        compact = np.cumsum(used, dtype=np.int32) - 1
+        tails, heads = compact[problem.tails], compact[problem.heads]
+        self.source, self.sink = compact[[problem.source, problem.sink]]
+        self.order = np.lexsort((heads, tails))
+        count = int(used.sum())
+        offsets = np.r_[0, np.cumsum(np.bincount(tails, minlength=count))]
         self.matrix = csr_matrix(
-            (problem.costs[self.order], heads, offsets),
-            shape=(problem.sink + 1, problem.sink + 1),
+            (problem.costs[self.order], heads[self.order], offsets),
+            shape=(count, count),
         )
 
     def solve(self, costs: np.ndarray) -> tuple[np.ndarray, float] | None:
@@ -376,9 +378,12 @@ def _constrained_path(problem: PathProblem, initial: np.ndarray) -> PathSolution
 
 
 def solve_path(
-    problem: PathProblem, progress: ProgressCallback | None = None
+    problem: PathProblem, progress: ProgressCallback | None = None, exact=True
 ) -> PathSolution:
-    """Solve the neutral model, keeping proof status distinct from feasibility."""
+    """Solve the neutral model, keeping proof status distinct from feasibility.
+
+    Without ``exact``, the best plan of the shortest-path solves is enough.
+    """
     shortest_path = _ShortestPath(problem)
     shortest = shortest_path.solve(problem.costs)
     if shortest is None:
@@ -399,6 +404,8 @@ def solve_path(
         _, minimum_time = shortest_path.solve(problem.time_s)
         if minimum_fuel > problem.max_fuel_kg or minimum_time > problem.max_time_s:
             return PathSolution("SciPy shortest path", "infeasible")
+    if not exact:
+        return incumbent
     if len(problem.tails) > MAX_MIP_TRANSITIONS:
         return replace(
             incumbent, detail="The coupled model exceeded the SCIP size limit."

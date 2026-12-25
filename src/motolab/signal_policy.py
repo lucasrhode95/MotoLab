@@ -12,6 +12,9 @@ if TYPE_CHECKING:
     from .cycle_policy import CyclePolicy
 
 PRICE_PASSES = 256
+PRICE_STEPS = 30  # most passes for one fuel price
+PRICE_PRECISION = 1e-3  # share of the price
+MIN_PRICE_GAP = 1e-4  # score per second
 
 # The edges from one station to another: ids, tail and head states sorted by
 # tail, the distinct tails and where each one starts.
@@ -106,8 +109,12 @@ def price_policy(
     fuel_budget: float,
     goal: float | None,
     progress: ProgressCallback | None = None,
+    prices: tuple[float, float] = (0.0, 0.0),
 ) -> tuple[tuple | None, tuple | None]:
-    """Bracket the expected-time constraint and the marginal lateness cost."""
+    """Bracket the expected-time constraint and the marginal lateness cost.
+
+    ``prices`` of time and fuel that suited a similar policy narrow the search.
+    """
     best = None
     stage = StageProgress(progress, "pricing", PRICE_PASSES)
     stations = StageProgress(progress, "policy", policy.count)
@@ -129,28 +136,31 @@ def price_policy(
                 best = score, elapsed, fuel, decisions, time_price, fuel_price
         return elapsed, 10 * late / goal if goal else 0.0, worst_fuel
 
-    def price_time(fuel_price: float) -> tuple | None:
-        first = evaluate(0, fuel_price)
-        if first is None or (first[0] <= limit and first[1] == 0):
-            return first
-        low, high = 0.0, 1e-3
-        for _ in range(20):
-            result = evaluate(high, fuel_price)
-            if result[0] <= limit and high >= result[1]:
-                break
-            low, high = high, high * 2
-        else:
-            return result
-        for _ in range(20):
-            mid = (low + high) / 2
-            result = evaluate(mid, fuel_price)
-            if result[0] > limit or mid < result[1]:
-                low = mid
+    def price_time(fuel_price: float, price=0.0) -> tuple | None:
+        """The time price that equals the marginal lateness cost it leads to.
+
+        A higher price gives a faster trip and so a lower marginal cost.
+        """
+        low, high = 0.0, np.inf
+        for _ in range(PRICE_STEPS):
+            result = evaluate(price, fuel_price)
+            if result is None:
+                return None
+            elapsed, marginal, _ = result
+            if elapsed <= limit and price >= marginal:
+                low, high = max(low, marginal), price
             else:
-                high = mid
+                low = price
+            if np.isinf(high):
+                price = max(marginal, 2 * price, 1e-3)
+            elif high - low <= max(PRICE_PRECISION * high, MIN_PRICE_GAP):
+                break
+            else:
+                price = (low + high) / 2
         return result
 
-    first = price_time(0.0)
+    time_price, fuel_price = prices
+    first = price_time(fuel_price, time_price)
     if best is None and first is not None and first[2] > fuel_budget:
         for price in (0.1, 1.0, 10.0, 100.0, 1000.0):
             price_time(price)
