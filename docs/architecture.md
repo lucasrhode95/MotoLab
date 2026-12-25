@@ -589,6 +589,9 @@ when they would replace a draft that differs from the newest run. If the run's
 vehicle profile was changed or deleted since, its vehicle returns as a new
 profile.
 
+Results opens with travel time, fuel used and fuel economy. With traffic
+lights it adds the average and the range that covers 8 in 10 trips.
+
 Use the full available workspace. On wide screens, keep controls and result
 summaries in narrower columns beside the charts. Give charts the remaining
 width and let them grow with the available height. Stack controls and charts

@@ -6,7 +6,7 @@ import { RouteMap } from "./routemap";
 import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Detail, Series, View } from "./chart";
 import { api, bounds, isPending, number, objectiveLabel, runPath, speedFields, speedTargetValues } from "./model";
-import type { Project, Result, Run, RunProgress, Sample, Scenario, Settings, SignalSpread, Trip } from "./model";
+import type { Project, Result, Run, RunProgress, Sample, Scenario, Settings, SignalResult, SignalSpread, Trip } from "./model";
 
 function elapsed(value: number) {
   const seconds = Math.round(value);
@@ -22,6 +22,28 @@ const stageLabels: Record<string, string> = {
   refine: "Refining speeds",
   draws: "Sampling trips",
 };
+
+function lateness(seconds: number) {
+  return `${elapsed(Math.abs(seconds))} ${seconds > 0 ? "late" : "early"}`;
+}
+
+/** The numbers a run is for: how long the trip takes and what it burns. */
+function KeyNumbers({ trip, result, spread }: { trip: Trip; result: Trip & Partial<SignalResult>; spread?: SignalSpread }) {
+  const { summary, goal } = trip;
+  const { expected } = result;
+  const ml = (litres: number) => number(litres * 1000);
+  return <section className="panel key-numbers" aria-label="Key numbers"><dl>
+    <div><dt>Travel time</dt><dd>{elapsed(summary.travel_time_s)}</dd>
+      {goal && <dd className="key-note">{lateness(goal.difference_s)} for the {elapsed(goal.target_s)} target</dd>}
+      {expected && <dd className="key-note">On average {elapsed(expected.travel_time_s)}{expected.goal && ` (${lateness(expected.goal.difference_s)})`}</dd>}
+      {spread && <dd className="key-note">8 in 10 trips: {elapsed(spread.p10.travel_time_s)} – {elapsed(spread.p90.travel_time_s)}</dd>}</div>
+    <div><dt>Fuel used</dt><dd>{ml(summary.fuel_l)} mL</dd>
+      {expected && <dd className="key-note">On average {ml(expected.fuel_l)} mL</dd>}
+      {spread && <dd className="key-note">8 in 10 trips: {ml(spread.p10.fuel_l)} – {ml(spread.p90.fuel_l)} mL</dd>}</div>
+    <div><dt>Fuel economy</dt><dd>{summary.fuel_l > 0 ? `${number(summary.distance_m / 1000 / summary.fuel_l)} km/L` : "—"}</dd>
+      <dd className="key-note">{number(summary.fuel_l * 100000 / summary.distance_m, 2)} L/100 km</dd></div>
+  </dl></section>;
+}
 
 /** What the solver is doing right now, and how far it has got. */
 function RunProgressBar({ progress }: { progress?: RunProgress | null }) {
@@ -198,7 +220,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
     <Info label="Traffic signal scenario" help={scenarioHelp} />
     <p>{selected.reason}</p>
   </div></div>;
-  const { summary, goal, speed_tracking: tracking, telemetry, shifts } = selected;
+  const { summary, speed_tracking: tracking, telemetry, shifts } = selected;
   const length = byTime ? summary.travel_time_s : summary.distance_m;
   const density = request.vehicle.fuel.density_kg_l;
   const x = (sample: Pick<Sample, "time_s" | "distance_m">) => byTime ? sample.time_s : sample.distance_m;
@@ -296,6 +318,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
     ? zoom.view.map(position => convert(telemetry, position, false)) as View
     : zoom.view;
   return <div className="workspace split">
+    <KeyNumbers trip={selected} result={trip} spread={spread} />
     <aside className="workspace-sidebar results-sidebar">
       <section className="panel map-panel">
         <h2>Map</h2>
@@ -315,10 +338,6 @@ export function Results({ project, run, result, error, defaults, edit }: {
             {selected.solver.detail && <p>{selected.solver.detail}</p>}
           </Balloon>
           <dl className="stats">
-            <div><dt>Travel time</dt><dd>{elapsed(summary.travel_time_s)}</dd></div>
-            <div><dt>Fuel used</dt><dd>{number(summary.fuel_l * 1000)} mL</dd></div>
-            <div><dt>Consumption</dt><dd>{number(summary.fuel_l * 100000 / summary.distance_m, 2)} L/100 km</dd></div>
-            <div><dt>Fuel economy</dt><dd>{summary.fuel_l > 0 ? `${number(summary.distance_m / 1000 / summary.fuel_l, 2)} km/L` : "—"}</dd></div>
             <div><dt>Average speed</dt><dd>{summary.travel_time_s > 0 ? `${number(summary.distance_m / summary.travel_time_s * 3.6)} km/h` : "—"}</dd></div>
             <div><dt>Peak speed</dt><dd>{number(summary.max_speed_mps * 3.6)} km/h</dd></div>
             <div><dt>Finish speed</dt><dd>{number(summary.finish_speed_mps * 3.6)} km/h</dd></div>
@@ -332,19 +351,13 @@ export function Results({ project, run, result, error, defaults, edit }: {
             <div><dt>Clutch slip energy</dt><dd>{number(summary.clutch_slip_j / 1000, 2)} kJ</dd></div>
             {summary.acceleration_to_50_kph_s !== null && <div><dt>First 50 km/h</dt><dd>{number(summary.acceleration_to_50_kph_s)} s</dd></div>}
           </dl>
-          {goal && <p>Arrives {goal.difference_s > 0 ? `${elapsed(goal.difference_s)} late` : `${elapsed(-goal.difference_s)} early`} against the {elapsed(goal.target_s)} arrival target.</p>}
           {trip.expected && <section className="scenario-totals">
             <h3>Expected trip</h3>
             <dl className="stats">
-              <div><dt>Travel time</dt><dd>{elapsed(trip.expected.travel_time_s)}</dd></div>
-              {trip.expected.goal && <div><dt>Against arrival target</dt><dd>{trip.expected.goal.difference_s > 0 ? `${elapsed(trip.expected.goal.difference_s)} late` : `${elapsed(-trip.expected.goal.difference_s)} early`}</dd></div>}
-              <div><dt>Fuel</dt><dd>{number(trip.expected.fuel_l * 1000)} mL</dd></div>
               <div><dt>Score</dt><dd>{number(trip.expected.score, 4)}</dd></div>
             </dl>
             {spread && <dl className="stats">
               <div><dt>Sampled trips</dt><dd>{spread.draws}</dd></div>
-              <div><dt>Time P10–P90</dt><dd>{elapsed(spread.p10.travel_time_s)} – {elapsed(spread.p90.travel_time_s)}</dd></div>
-              <div><dt>Fuel P10–P90</dt><dd>{number(spread.p10.fuel_l * 1000)} – {number(spread.p90.fuel_l * 1000)} mL</dd></div>
               <div><dt>Score P10–P90</dt><dd>{number(spread.p10.score, 3)} – {number(spread.p90.score, 3)}</dd></div>
             </dl>}
             <small>{trip.expected.evaluation}</small>
