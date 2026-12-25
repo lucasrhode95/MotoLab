@@ -55,9 +55,31 @@ GLIDE_SEGMENTS = 12
 def signal_probability(event, settings):
     if event.probability_closed is not None:
         return event.probability_closed
-    if event.closed_s is not None and event.open_s is not None:
-        return event.closed_s / (event.closed_s + event.open_s)
-    return settings.traffic_light_probability_closed
+    return 1 - (event.green_share or settings.traffic_light_green_share)
+
+
+def signal_wait(event, settings):
+    if event.wait_s is not None:
+        return event.wait_s
+    if event.cycle_s is not None:
+        share = event.green_share or settings.traffic_light_green_share
+        return event.cycle_s * (1 - share) / 2
+    return settings.traffic_light_wait_s
+
+
+def light_phases(event, settings, limit_mps):
+    """Green, amber and red seconds of a light's cycle."""
+    cycle = event.cycle_s or settings.traffic_light_cycle_s
+    share = event.green_share or settings.traffic_light_green_share
+    amber = event.amber_s or amber_seconds(limit_mps)
+    green = share * cycle
+    red = cycle - green - amber
+    if green < 5 or red < 5:
+        raise ValueError(
+            f"The light at {event.distance_m:g} m needs at least 5 s of green and "
+            f"5 s of red; it has {green:.1f} s and {red:.1f} s"
+        )
+    return green, amber, red
 
 
 def validate_first_stop(route, vehicle, settings):
@@ -473,15 +495,7 @@ class RouteModel:
                 and departure_event.kind == "traffic_light"
                 and (departure_event.mode or "probabilistic") == "closed"
             ):
-                wait_s = (
-                    (
-                        departure_event.closed_s / 2
-                        if departure_event.closed_s is not None
-                        else self.settings.traffic_light_wait_s
-                    )
-                    if departure_event.wait_s is None
-                    else departure_event.wait_s
-                )
+                wait_s = signal_wait(departure_event, self.settings)
             loads = road_loads(road, self.vehicle, 0, self.mass)
             wait_fuel, off = self.stop_fuel(wait_s, loads.density)
             self.stop_at.append(stops)
@@ -551,18 +565,27 @@ class RouteModel:
                 dtype=float,
             )
         self.road["idle_flow"] = self.engine.idle_fuel(self.road["density"])
+        wave_heads = {}
+        for event in route.events:
+            if event.wave:
+                head = wave_heads.get(event.wave)
+                if head is None or event.distance_m < head.distance_m:
+                    wave_heads[event.wave] = event
+        wave_speeds = {wave.name: wave.speed_mps for wave in route.waves}
+        previous_member = {}
         self.signals = []
         timed = []
         for event, station, reveal in zip(
             signals, signal_stations, reveal_distances, strict=True
         ):
-            wait = self.signal_wait(event)
+            timing = wave_heads.get(event.wave, event)
+            wait = signal_wait(timing, self.settings)
             fuel, off = self.stop_fuel(wait, self.road["density"][station])
             self.signals.append(
                 Signal(
                     bisect_left(self.stations, reveal),
                     station,
-                    signal_probability(event, settings),
+                    signal_probability(timing, settings),
                     wait,
                     fuel,
                     self.time_weight * wait / self.time_scale
@@ -570,18 +593,24 @@ class RouteModel:
                     off,
                 )
             )
-            limit = self.route.authored_band_at(np.nextafter(event.distance_m, 0.0))[2]
+            limit = self.route.authored_band_at(np.nextafter(timing.distance_m, 0.0))[2]
+            follows = None
+            lag_s = 0.0
+            if event.wave:
+                previous = previous_member.get(event.wave)
+                if previous is not None:
+                    follows = previous[0]
+                    lag_s = (self.stations[station] - previous[1]) / wave_speeds[
+                        event.wave
+                    ]
+                previous_member[event.wave] = (len(timed), self.stations[station])
             timed.append(
                 TimedSignal(
                     self.signals[-1],
                     Cycle(
-                        (
-                            event.open_s or settings.traffic_light_open_s,
-                            event.amber_s or amber_seconds(limit),
-                            event.closed_s or settings.traffic_light_closed_s,
-                        ),
+                        light_phases(timing, settings, limit),
                         settings.signal_bucket_s,
-                        event.countdown,
+                        timing.countdown,
                     ),
                     float(self.road["idle_flow"][station]),
                     float(self.road["idle_flow"][station])
@@ -591,8 +620,18 @@ class RouteModel:
                     else float("inf"),
                     self.time_weight / self.time_scale,
                     self.fuel_weight / self.fuel_scale,
+                    follows=follows,
+                    lag_s=lag_s,
                 )
             )
+        self.wave_summaries = [
+            (
+                wave.name,
+                sum(1 for event in signals if event.wave == wave.name),
+                wave.speed_mps,
+            )
+            for wave in route.waves
+        ]
         self.timed_signals = (
             choose_cycles(timed, settings.signal_state_limit) if timed else ()
         )
@@ -604,13 +643,6 @@ class RouteModel:
         # Mode 0 is declutched; its placeholder ratio keeps arithmetic finite.
         self.mode_ratio = np.r_[1.0, self.wheel_torque_ratios]
         self.mode_factor = np.r_[0.0, self.rpm_factors]
-
-    def signal_wait(self, event):
-        if event.wait_s is not None:
-            return event.wait_s
-        if event.closed_s is not None:
-            return event.closed_s / 2
-        return self.settings.traffic_light_wait_s
 
     def stop_fuel(self, seconds, density):
         if not seconds:
@@ -2393,6 +2425,13 @@ def signal_events(route):
     for light in candidates:
         if not signals or light.distance_m - signals[-1].distance_m > 30:
             signals.append(light)
+    kept = {id(light) for light in signals}
+    for light in candidates:
+        if id(light) not in kept and light.wave is not None:
+            raise ValueError(
+                f"The light at {light.distance_m:g} m in wave {light.wave} is "
+                "within 30 m of another light; move it or take it out of the wave"
+            )
     return signals
 
 
@@ -2433,6 +2472,10 @@ def solve_signals(route, vehicle, settings, curve, signals, progress=None):
         }
     if coarsened:
         solver["detail"] += f" The speed grid was coarsened to {coarsened:g} m/s."
+    for name, count, speed in model.wave_summaries:
+        solver["detail"] += (
+            f" Wave {name} syncs {count} lights at {speed * 3.6:.1f} km/h."
+        )
     stopped = (
         model.speeds[np.arange(model.layer_size) % model.speed_count] == STOP_SPEED
     )

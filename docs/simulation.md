@@ -437,14 +437,20 @@ estimate. Stationary waiting does not count as a speed-band violation. Open
 lights do not add a stop or wait. Give-way events are displayed but do not yet
 alter the riding plan.
 
-Probabilistic lights cycle through green, amber, and red. Estimated
-defaults are 40 s green and 50 s red (including clearance). Signalized
-pedestrian crossings use 45 s green and 25 s red. Amber defaults to 3 s
-through 40 km/h, 4 s through 60 km/h, and 5 s above that, using the
-authored maximum speed as a proxy for the posted limit. With no speed
-profile it uses 3 s. The amber estimates follow the intervals discussed
-in section 6.7 of [Brazilian MBST Volume V](https://www.gov.br/transportes/pt-br/assuntos/transito/arquivos-senatran/docs/Sinalizacao_semaforicavol_V_alterado.pdf/%40%40display-file/file).
-Actual timings are specific to each intersection.
+Probabilistic lights run one cycle: green, then amber, then red. A light
+sets the whole cycle (30-300 s) and the share of it that is green; red is
+what is left after green and amber, and every light needs at least 5 s of
+green and 5 s of red. Blank values fall back to the solver defaults: a 93 s
+cycle at 43% green. Amber defaults to 3 s through 40 km/h, 4 s through
+60 km/h, and 5 s above that, using the authored maximum speed as a proxy
+for the posted limit. With no speed profile it uses 3 s. The amber
+estimates follow the intervals discussed in section 6.7 of
+[Brazilian MBST Volume V](https://www.gov.br/transportes/pt-br/assuntos/transito/arquivos-senatran/docs/Sinalizacao_semaforicavol_V_alterado.pdf/%40%40display-file/file).
+Actual timings are specific to each intersection. Signalized pedestrian
+crossings import with a 75 s cycle at 60% green. In the binary fallback
+model the chance of red is the share of the cycle that is not green; an
+explicit chance still wins, and the fixed-wait default is half of the time
+that is not green.
 
 At the first control station within sight (100 m by default), a random
 arrival sees each colour with probability proportional to its duration.
@@ -478,6 +484,21 @@ continuous speed refinement are skipped for probabilistic routes. When no
 policy can handle every outcome, the failure reports the deepest dead
 visibility station; every reveal in front of it is dead only because
 infeasibility propagates backward.
+
+### Synced lights (waves)
+
+Lights on one road can be timed as a wave so a rider at its wave speed meets
+green at every light after the first. The head light, the first by distance,
+sets the timing: its cycle, green share, amber, countdown and binary chance
+of red apply to every member, and the others carry no timing of their own.
+Each light runs late against the one before it by the distance between them
+divided by the wave speed, aligned to the start of green. The rider knows
+the wave speed and the colours seen, but never a countdown, unless the head
+shows one. The solver hands one clock from light to light at departure, so a
+wave costs no more states than a single light, and the lag rounds to the
+clock bucket (1 s by default). If the joint state budget cannot keep one
+member, the whole wave falls back to the binary model. Create waves by hand
+in the Events tab: Ctrl+click the lights and press Sync lights.
 
 Expected fuel, time, and score come from the backward pass. Expected time
 is used for the safety bound and the arrival target. Penalizing the

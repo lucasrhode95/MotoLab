@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties, FormEvent, MutableRefObject, PointerEvent } from "react";
+import type { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, MutableRefObject, PointerEvent } from "react";
 import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, zeroBasedTicks, ZoomBar, ZoomControls } from "./chart";
 import type { Series } from "./chart";
 import { Balloon, Check, Field as InputField, Info, Notice, Numeric } from "./inputs";
 import { RouteMap } from "./routemap";
 import { api, bounds, downloadRoute, isSpeedField, number, offField, speedFields, speedTargetAt, speedTargetValues } from "./model";
-import type { Draft, Field, Point, RoadCondition, Route, RouteEvent, Settings, SpeedField, TargetOff } from "./model";
+import type { Draft, Field, Point, RoadCondition, Route, RouteEvent, Settings, SpeedField, TargetOff, Wave } from "./model";
 
 /** A point's measurements and speed-target switches, without its distance. */
 type Values = Omit<Point, "distance_m">;
@@ -383,6 +383,151 @@ function RainAgeInput({ label, value, disabled, change }: {
     help="Hours since the rain stopped. Blank or 0 means the road is fully wet. Grip comes back in a straight line over the drying time in Simulation → Road & weather." />;
 }
 
+/** Amber time from the posted limit, as the solver takes it: 3 s up to 40 km/h, 4 s to 60, 5 s above. */
+const amberFromLimit = (limit: number | null) =>
+  limit == null || limit <= 40 / 3.6 ? 3 : limit <= 60 / 3.6 ? 4 : 5;
+
+const waveColors = ["#a78bfa", "#60a5fa", "#e879f9", "#38bdf8", "#c084fc"];
+
+/** The lights of one wave in route order. */
+const waveMembers = (events: RouteEvent[], name: string) =>
+  events
+    .map((item, index) => ({ item, index }))
+    .filter(entry => entry.item.wave === name)
+    .sort((left, right) => left.item.distance_m - right.item.distance_m);
+
+/** Two lights of one wave must sit more than 30 m apart. */
+const waveSpacingOk = (events: RouteEvent[], name: string) =>
+  waveMembers(events, name).every(
+    (entry, index, members) => index === 0 || entry.item.distance_m - members[index - 1].item.distance_m > 30,
+  );
+
+/** Which member carries the wave's timing: the head, if anyone does. */
+function retimeWaves(events: RouteEvent[]) {
+  const carries = (item: RouteEvent) =>
+    item.cycle_s != null || item.green_share != null || item.amber_s != null ||
+    (item.countdown ?? false) || item.probability_closed != null;
+  let next = events;
+  for (const name of new Set(events.flatMap(item => (item.wave ? [item.wave] : [])))) {
+    const members = waveMembers(next, name);
+    if (members.length < 2) continue;
+    const carrier = members.find(entry => carries(entry.item));
+    const timing = carrier && {
+      cycle_s: carrier.item.cycle_s,
+      green_share: carrier.item.green_share,
+      amber_s: carrier.item.amber_s,
+      countdown: carrier.item.countdown ?? false,
+      probability_closed: carrier.item.probability_closed ?? null,
+    };
+    next = next.map(item => {
+      if (item.wave !== name) return item;
+      if (item === members[0].item) {
+        return timing ? { ...item, ...timing } : { ...item, cycle_s: null, green_share: null, amber_s: null, countdown: false, probability_closed: null };
+      }
+      return { ...item, cycle_s: null, green_share: null, amber_s: null, countdown: false, probability_closed: null };
+    });
+  }
+  return next;
+}
+
+/**
+ * Take one light out of its wave. The timing follows the head: a non-head
+ * keeps a copy, and when the head leaves the next member takes it over. A
+ * wave with fewer than two lights disappears.
+ */
+function leaveWave(events: RouteEvent[], waves: Wave[], index: number) {
+  const name = events[index].wave;
+  if (!name) return { events, waves };
+  const members = waveMembers(events, name);
+  const head = members[0];
+  const timing = {
+    cycle_s: head.item.cycle_s,
+    green_share: head.item.green_share,
+    amber_s: head.item.amber_s,
+    countdown: head.item.countdown ?? false,
+    probability_closed: head.item.probability_closed ?? null,
+  };
+  let next = events.map((item, i) => {
+    if (i === index) {
+      return head.index === index
+        ? { ...item, wave: null }
+        : { ...item, wave: null, ...timing };
+    }
+    if (head.index === index && i === members[1].index) return { ...item, ...timing };
+    return item;
+  });
+  if (waveMembers(next, name).length < 2) {
+    next = next.map(item => (item.wave === name ? { ...item, wave: null } : item));
+    return { events: next, waves: waves.filter(wave => wave.name !== name) };
+  }
+  return { events: next, waves };
+}
+
+/** The three-colour timing bar: drag green and amber, red takes the rest. */
+function LightTiming({ cycle, share, amber, change }: {
+  cycle: number; share: number; amber: number;
+  change: (next: { share?: number; amber?: number }) => void;
+}) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [dragging, setDragging] = useState<"green" | "amber" | null>(null);
+  const green = share * cycle;
+  const red = Math.max(0, cycle - green - amber);
+  const widestGreen = Math.max(5, Math.floor(cycle - amber - 5));
+  const widestAmber = Math.max(3, Math.min(6, cycle - green - 5));
+  const setGreen = (seconds: number) =>
+    change({ share: bounds(Math.round(seconds), 5, widestGreen) / cycle });
+  const setAmber = (seconds: number) =>
+    change({ amber: bounds(Math.round(seconds * 2) / 2, 3, widestAmber) });
+  const secondsAt = (clientX: number) => {
+    const plot = bar.current!.getBoundingClientRect();
+    return bounds((clientX - plot.left) / plot.width, 0, 1) * cycle;
+  };
+  const width = (seconds: number) => (100 * seconds) / cycle + "%";
+  const label = (seconds: number) => (seconds / cycle >= 0.12 ? `${Math.round(seconds)} s` : "");
+  const handle = (which: "green" | "amber") => ({
+    role: "slider" as const,
+    tabIndex: 0,
+    className: "light-handle",
+    "aria-label": which === "green" ? "Green end" : "Amber end",
+    "aria-valuemin": which === "green" ? 5 : 3,
+    "aria-valuemax": which === "green" ? widestGreen : widestAmber,
+    "aria-valuenow": Math.round((which === "green" ? green : amber) * 10) / 10,
+    "aria-valuetext": `${(which === "green" ? green : amber).toFixed(which === "green" ? 0 : 1)} s`,
+    style: { left: width(which === "green" ? green : green + amber) },
+    onPointerDown: (pointer: PointerEvent<HTMLDivElement>) => {
+      if (pointer.button !== 0) return;
+      pointer.preventDefault();
+      pointer.currentTarget.setPointerCapture(pointer.pointerId);
+      setDragging(which);
+    },
+    onPointerMove: (pointer: PointerEvent<HTMLDivElement>) => {
+      if (dragging !== which || !pointer.currentTarget.hasPointerCapture(pointer.pointerId)) return;
+      const seconds = secondsAt(pointer.clientX);
+      if (which === "green") setGreen(seconds); else setAmber(seconds);
+    },
+    onPointerUp: () => setDragging(null),
+    onPointerCancel: () => setDragging(null),
+    onKeyDown: (key: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (key.key !== "ArrowLeft" && key.key !== "ArrowRight") return;
+      key.preventDefault();
+      const step = key.key === "ArrowRight" ? 1 : -1;
+      if (which === "green") setGreen(green + step); else setAmber(amber + step / 2);
+    },
+  });
+  return <>
+    <div className="light-bar" ref={bar}>
+      <div className="light-segment green" style={{ width: width(green) }}>{label(green)}</div>
+      <div className="light-segment amber" style={{ width: width(amber) }}>{label(amber)}</div>
+      <div className="light-segment red" style={{ width: width(red) }}>{label(red)}</div>
+      <div {...handle("green")} />
+      <div {...handle("amber")} />
+    </div>
+    <div className="light-readout">
+      <small>Green {Math.round(green)} s · Amber {Math.round(amber * 10) / 10} s · Red {Math.round(red)} s</small>
+    </div>
+  </>;
+}
+
 function eventLabel(event: RouteEvent) {
   return event.kind === "traffic_light" ? "Traffic light" : event.kind === "stop_sign" ? "Stop sign"
     : event.kind === "give_way" ? "Give way" : "Level crossing";
@@ -422,10 +567,64 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
   const [issue, setIssue] = useState("");
   const [anchor, setAnchor] = useState<Anchor>({ x: 8, y: 8 });
   const [drag, setDrag] = useState<{ index: number; distance: number } | null>(null);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [waveSpeed, setWaveSpeed] = useState(50);
+  const [waveIssue, setWaveIssue] = useState("");
+  const [editWaveSpeed, setEditWaveSpeed] = useState(50);
   const dragMoved = useRef(false);
+  // Indices shift with every edit, so a pick never outlives the event list.
+  useEffect(() => { setPicked(new Set()); }, [route.events]);
+  useEffect(() => {
+    if (!picked.size) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPicked(new Set());
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [picked]);
+  const editedMember = editingIndex !== null ? route.events[editingIndex] : null;
+  const editedWave = editedMember?.wave ? (route.waves ?? []).find(wave => wave.name === editedMember.wave) : undefined;
+  const editedMembers = editedWave ? waveMembers(route.events, editedWave.name) : [];
+  const headDistance = editedMembers[0]?.item.distance_m ?? 0;
+  const isHead = editedMember !== null && editedMembers[0]?.index === editingIndex;
+  // A wave runs the timing of its head, so the other members have none to edit.
+  const ownTiming = !editedMember?.wave || isHead;
+  const waveColor = (name: string) => {
+    const index = (route.waves ?? []).findIndex(wave => wave.name === name);
+    return waveColors[Math.max(index, 0) % waveColors.length];
+  };
+  const waveHead = (name: string) => waveMembers(route.events, name)[0]?.item ?? null;
+  const syncLights = () => {
+    const chosen = [...picked]
+      .map(index => ({ item: route.events[index], index }))
+      .filter(entry => entry.item)
+      .sort((left, right) => left.item.distance_m - right.item.distance_m);
+    if (chosen.some((entry, index) => index > 0 && entry.item.distance_m - chosen[index - 1].item.distance_m <= 30)) {
+      setWaveIssue("Lights in a wave must be more than 30 m apart.");
+      return;
+    }
+    const name = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].find(letter => !(route.waves ?? []).some(wave => wave.name === letter));
+    if (!name) {
+      setWaveIssue("Every wave letter is in use.");
+      return;
+    }
+    let events = route.events;
+    let waves = route.waves ?? [];
+    for (const entry of chosen) {
+      if (events[entry.index].wave) ({ events, waves } = leaveWave(events, waves, entry.index));
+    }
+    events = events.map((item, index) => {
+      if (!picked.has(index)) return item;
+      if (index === chosen[0].index) return { ...item, wave: name };
+      return { ...item, wave: name, cycle_s: null, green_share: null, amber_s: null, probability_closed: null, countdown: false };
+    });
+    change({ ...route, events, waves: [...waves, { name, speed_mps: bounds(waveSpeed, 5, 180) / 3.6 }] });
+    setPicked(new Set());
+    setWaveIssue("");
+  };
   const defaultLight = (distance: number): RouteEvent => ({
     distance_m: distance, kind: "traffic_light", mode: "probabilistic",
-    closed_s: settings.traffic_light_closed_s, open_s: settings.traffic_light_open_s, source: "",
+    cycle_s: null, green_share: null, source: "",
   });
   const openNew = (kind: "traffic_light" | "stop_sign", distance: number, place: Anchor) => {
     const at = rounded(bounds(distance, 0, route.length_m));
@@ -433,29 +632,68 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
     setForm(kind === "traffic_light" ? defaultLight(at) : { distance_m: at, kind, wait_s: settings.stop_sign_wait_s, source: "" });
     setIssue("");
     setAnchor(place);
+    setPicked(new Set());
   };
   adder.current = readonly ? null : (place: Anchor) => openNew("stop_sign", cursor ?? (zoom.view[0] + zoom.view[1]) / 2, place);
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!form) return;
-    const events = route.events.map((item, index) => index === editingIndex ? form : item);
-    if (editingIndex === null) events.push(form);
-    events.sort((left, right) => left.distance_m - right.distance_m);
-    if (events.some(item => item.distance_m < 0 || item.distance_m > route.length_m) ||
-        events.some((item, index) => index > 0 && item.distance_m - events[index - 1].distance_m < 5)) {
+    let events = route.events;
+    let waves = route.waves ?? [];
+    const canJoin = form.kind === "traffic_light" && (form.mode ?? "probabilistic") === "probabilistic";
+    let stored = form;
+    if (editedMember?.wave && !canJoin) {
+      // The light can no longer stay in its wave: leave first, keeping the timing.
+      ({ events, waves } = leaveWave(events, waves, editingIndex!));
+      const copy = events[editingIndex!];
+      stored = {
+        ...form, wave: null, cycle_s: copy.cycle_s, green_share: copy.green_share,
+        amber_s: copy.amber_s, countdown: copy.countdown, probability_closed: copy.probability_closed,
+      };
+    }
+    const list = events.map((item, index) => index === editingIndex ? stored : item);
+    if (editingIndex === null) list.push(stored);
+    list.sort((left, right) => left.distance_m - right.distance_m);
+    if (list.some(item => item.distance_m < 0 || item.distance_m > route.length_m) ||
+        list.some((item, index) => index > 0 && item.distance_m - list[index - 1].distance_m < 5)) {
       setIssue("Route events must be at least 5 m apart and within the route.");
       return;
     }
-    if (stopAtEndpoint(form, route.length_m)) {
+    if (stopAtEndpoint(stored, route.length_m)) {
       setIssue("Place this event between the start and finish so there is room to stop and continue.");
       return;
     }
-    change({ ...route, events });
-    setForm(null); setEditingIndex(null); setIssue("");
+    if (list.some(item => item.wave && !waveSpacingOk(list, item.wave))) {
+      setIssue("Lights in a wave must be more than 30 m apart.");
+      return;
+    }
+    if (stored.kind === "traffic_light" && (stored.mode ?? "probabilistic") === "probabilistic") {
+      const cycle = stored.cycle_s ?? settings.traffic_light_cycle_s;
+      const share = stored.green_share ?? settings.traffic_light_green_share;
+      const amber = stored.amber_s ?? amberFromLimit(speedTargetAt(route, "max_speed_mps", stored.distance_m));
+      if (share * cycle < 5 || cycle - share * cycle - amber < 5) {
+        setIssue("A light needs at least 5 s of green and 5 s of red.");
+        return;
+      }
+    }
+    if (editedMember?.wave && canJoin) {
+      waves = waves.map(wave => wave.name === editedMember.wave
+        ? { ...wave, speed_mps: bounds(editWaveSpeed, 5, 180) / 3.6 }
+        : wave);
+    }
+    change({ ...route, events: retimeWaves(list), waves });
+    setForm(null); setEditingIndex(null); setIssue(""); setPicked(new Set());
   };
   const remove = () => {
     if (editingIndex === null) return;
-    change({ ...route, events: route.events.filter((_, index) => index !== editingIndex) });
+    let events = route.events;
+    let waves = route.waves ?? [];
+    if (events[editingIndex].wave) {
+      const left = leaveWave(events, waves, editingIndex);
+      events = left.events;
+      waves = left.waves;
+    }
+    change({ ...route, events: events.filter((_, index) => index !== editingIndex), waves });
     setForm(null); setEditingIndex(null); setIssue("");
   };
   /** Move an event; the event being edited follows to its new place in the sorted list. */
@@ -465,10 +703,21 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
       .sort((left, right) => left.distance_m - right.distance_m);
     if (events.some((event, i) => stopAtEndpoint(event, route.length_m) ||
         i > 0 && event.distance_m - events[i - 1].distance_m < 5)) return;
-    change({ ...route, events });
+    if (moved.wave && !waveSpacingOk(events, moved.wave)) {
+      if (editingIndex === index) setIssue("Lights in a wave must be more than 30 m apart.");
+      return;
+    }
+    const settled = retimeWaves(events);
+    change({ ...route, events: settled });
     if (editingIndex === index) {
-      setEditingIndex(events.indexOf(moved));
-      setForm(previous => previous && { ...previous, distance_m: moved.distance_m });
+      const place = settled.findIndex(item => item.distance_m === moved.distance_m);
+      const current = settled[place];
+      setEditingIndex(place);
+      setForm(previous => previous && {
+        ...previous, distance_m: current.distance_m, cycle_s: current.cycle_s,
+        green_share: current.green_share, amber_s: current.amber_s,
+        countdown: current.countdown, probability_closed: current.probability_closed,
+      });
     }
   };
   const distanceAt = (clientX: number, plot: DOMRect) =>
@@ -480,6 +729,13 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
     const step = (event.key === "ArrowRight" ? 1 : -1) * settings.step_min_m;
     moveEvent(editingIndex, bounds(route.events[editingIndex].distance_m + step, 0, route.length_m));
   }}>
+    {picked.size >= 2 && <div className="wave-bar">
+      <span>{picked.size} lights picked</span>
+      <Numeric label="Wave speed (km/h)" value={waveSpeed} min={5} max={180} step={1} change={value => value !== null && setWaveSpeed(value)} />
+      <button type="button" className="primary" onClick={syncLights}>Sync lights</button>
+      <button type="button" onClick={() => { setPicked(new Set()); setWaveIssue(""); }}>Clear</button>
+      {waveIssue && <p className="error" role="alert">{waveIssue}</p>}
+    </div>}
     {eventCharts.map((chart, chartIndex) => <Chart key={chart.title} title={chart.title} unit="" series={[]} range={[0, 1]} ticks={[]}
       length={route.length_m} help={chart.help} disabled={!enabled}
       cursor={cursor} move={move} clear={() => { if (!drag) clear(); }} zoom={zoom}
@@ -488,19 +744,37 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
         openNew(chart.add, distanceAt(event.clientX, event.currentTarget.getBoundingClientRect()), { x: event.clientX, y: event.clientY });
       }}
       headingAction={chartIndex === 0 ? <button type="button" role="switch" aria-label="Use events" aria-checked={enabled} disabled={locked}
-        className="speed-switch" onClick={() => { setForm(null); setEditingIndex(null); setIssue(""); toggle(); }} /> : undefined}>
+        className="speed-switch" onClick={() => { setForm(null); setEditingIndex(null); setIssue(""); setPicked(new Set()); toggle(); }} /> : undefined}>
+      {chartIndex === 0 && (route.waves ?? []).map(wave => {
+        const members = waveMembers(route.events, wave.name);
+        if (members.length < 2) return null;
+        const places = members.map(entry => bounds(percentIn(entry.item.distance_m, zoom.view), 0, 100));
+        const left = Math.min(...places);
+        const width = Math.max(Math.max(...places) - left, 0.1);
+        return <div key={"wave:" + wave.name} className="wave-bracket" aria-hidden="true"
+          style={{ left: left + "%", width: width + "%", "--wave-color": waveColor(wave.name) } as CSSProperties}>
+          <span className="wave-label">Wave {wave.name} · {Math.round(wave.speed_mps * 3.6)} km/h</span>
+          {places.map((place, order) => <i key={order} className="wave-tick" style={{ left: ((place - left) / width) * 100 + "%" }} />)}
+        </div>;
+      })}
       {route.events.map((item, index) => {
         if ((item.kind === "traffic_light") !== (chart.add === "traffic_light")) return null;
         const distance = drag?.index === index ? drag.distance : item.distance_m;
         if (!visibleIn(distance, zoom.view)) return null;
         const color = item.kind === "traffic_light" ? item.mode === "open" ? "#39bd8b" : item.mode === "closed" ? "#ef6868" : "#f2b84b"
           : item.kind === "stop_sign" ? "#ef6868" : "#a7b4c0";
-        return <button key={item.source + ":" + index} type="button" className={`route-event-marker${editingIndex === index ? " selected" : ""}`}
-          style={{ left: percentIn(distance, zoom.view) + "%", top: "50%", "--event-color": color } as CSSProperties}
-          aria-label={eventLabel(item) + " at " + number(distance) + " m" + (item.source ? ", " + item.source : "")}
+        const wave = item.wave ? waveColor(item.wave) : undefined;
+        const member = item.wave !== null && item.wave !== undefined && item !== waveHead(item.wave);
+        return <button key={item.source + ":" + index} type="button"
+          className={`route-event-marker${editingIndex === index ? " selected" : ""}${picked.has(index) ? " picked" : ""}${member ? " wave-member" : ""}`}
+          style={{ left: percentIn(distance, zoom.view) + "%", top: "50%", "--event-color": color, "--wave-color": wave } as CSSProperties}
+          aria-label={eventLabel(item) + " at " + number(distance) + " m" + (item.wave ? ", wave " + item.wave : "") + (item.source ? ", " + item.source : "")}
           onPointerDown={eventPointer => {
             if (readonly || eventPointer.button !== 0) return;
-            eventPointer.preventDefault(); eventPointer.stopPropagation();
+            // The chart behind adds a new event on every press that reaches it.
+            eventPointer.stopPropagation();
+            if (eventPointer.ctrlKey || eventPointer.metaKey) return;
+            eventPointer.preventDefault();
             eventPointer.currentTarget.setPointerCapture(eventPointer.pointerId);
             eventPointer.currentTarget.focus();
             dragMoved.current = false; setDrag({ index, distance });
@@ -514,9 +788,23 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
             if (drag?.index === index) { if (dragMoved.current) moveEvent(index, drag.distance); setDrag(null); }
           }} onPointerCancel={() => setDrag(null)} onClick={click => {
             if (readonly || dragMoved.current) { dragMoved.current = false; return; }
-            setEditingIndex(index); setForm({ ...item }); setIssue(""); setAnchor({ x: click.clientX, y: click.clientY });
+            const canPick = item.kind === "traffic_light" && (item.mode ?? "probabilistic") === "probabilistic";
+            if (click.ctrlKey || click.metaKey) {
+              if (!canPick) return;
+              setPicked(previous => {
+                const next = new Set(previous);
+                if (next.has(index)) next.delete(index); else next.add(index);
+                return next;
+              });
+              return;
+            }
+            setEditingIndex(index); setForm({ ...item }); setIssue("");
+            setAnchor({ x: click.clientX, y: click.clientY });
+            setEditWaveSpeed(item.wave ? Math.round(((route.waves ?? []).find(wave => wave.name === item.wave)?.speed_mps ?? 12.5) * 3.6) : 50);
+            setPicked(new Set());
           }}>
           {eventSymbol(item)}
+          {item.wave && <span className="wave-badge">{item.wave}</span>}
         </button>;
       })}
     </Chart>)}
@@ -541,23 +829,49 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
         <InputField label="Signal state" help="Probabilistic: the light cycles green, amber, red, and the rider only learns its colour on seeing it. The plan prepares for every colour, weighted by how long each lasts. Always open: the rider never stops here. Always closed: the rider always stops and waits."><select value={form.mode ?? "probabilistic"} onChange={event => setForm({ ...form, mode: event.target.value as RouteEvent["mode"] })}>
           <option value="probabilistic">Probabilistic</option><option value="open">Always open</option><option value="closed">Always closed</option>
         </select></InputField>
-        {(form.mode ?? "probabilistic") === "probabilistic" && <div className="form-grid">
-          <Numeric label="Closed phase (s)" help="Red time in each cycle. A longer red makes a stop more likely and the wait longer. Arriving at a random moment, the chance of red is red ÷ (green + amber + red)." value={form.closed_s ?? settings.traffic_light_closed_s} min={1} max={600} change={value => value !== null && setForm({ ...form, closed_s: value, probability_closed: null })} />
-          <Numeric label="Open phase (s)" help="Green time in each cycle. The rider passes without stopping." value={form.open_s ?? settings.traffic_light_open_s} min={1} max={600} change={value => value !== null && setForm({ ...form, open_s: value, probability_closed: null })} />
-          <Numeric label="Amber phase (s)" value={form.amber_s ?? null} min={0.1} max={60} dismiss
-            help="Amber time between green and red. On amber the rider stops if the comfortable braking in Simulation → Traffic signals can stop before the line; otherwise the rider goes on only if the line can be crossed before red. Blank uses 3 s up to 40 km/h, 4 s up to 60 km/h and 5 s above, from the maximum speed target here."
-            change={value => setForm({ ...form, amber_s: value })} />
+        {editedWave && <>
+          <p className="muted">{isHead
+            ? `Head of wave ${editedWave.name} with ${editedMembers.length} lights. Its timing applies to all of them.`
+            : `In wave ${editedWave.name}. It runs the timing of the head light at ${number(headDistance)} m.`}</p>
+          <Numeric label="Wave speed (km/h)" value={editWaveSpeed} min={5} max={180} step={1}
+            help="The speed a rider holds to meet green at every light of the wave after the head light."
+            change={value => value !== null && setEditWaveSpeed(value)} />
+        </>}
+        {(form.mode ?? "probabilistic") === "probabilistic" && ownTiming && <div className="form-grid">
+          <Numeric label="Cycle (s)" help="The whole cycle: green, then amber, then red." value={form.cycle_s ?? settings.traffic_light_cycle_s} min={30} max={300}
+            change={value => value !== null && setForm({ ...form, cycle_s: value, probability_closed: null })} />
           <Check label="Countdown display" checked={form.countdown ?? false}
             help="The light shows the seconds left in its colour. The rider then knows exactly when it will change and can time the arrival. Without it the rider sees only the colour."
             change={countdown => setForm({ ...form, countdown })} />
         </div>}
-        {form.mode === "closed" && <Numeric label="Wait if closed (s)" help="Seconds the rider waits at this light before riding on. The default is half the red time." value={form.wait_s ?? (form.closed_s != null ? form.closed_s / 2 : settings.traffic_light_wait_s)} min={0} max={600} change={value => value !== null && setForm({ ...form, wait_s: value })} />}
+        {(form.mode ?? "probabilistic") === "probabilistic" && ownTiming && <>
+          <InputField label="Timing" help="Drag the two handles to set how long the light is green and amber. Red is the rest of the cycle. Amber blank follows the speed limit. Arriving at a random moment, the chance of red is the share that is not green.">
+            <LightTiming
+              cycle={form.cycle_s ?? settings.traffic_light_cycle_s}
+              share={form.green_share ?? settings.traffic_light_green_share}
+              amber={form.amber_s ?? amberFromLimit(speedTargetAt(route, "max_speed_mps", form.distance_m))}
+              change={next => setForm({
+                ...form,
+                ...(next.share !== undefined ? { green_share: next.share } : { amber_s: next.amber }),
+                probability_closed: null,
+              })} />
+          </InputField>
+          {form.amber_s != null && <div className="light-action">
+            <button type="button" onClick={() => setForm({ ...form, amber_s: null })}>Auto amber</button>
+          </div>}
+        </>}
+        {form.mode === "closed" && <Numeric label="Wait if closed (s)" help="Seconds the rider waits at this light before riding on. The default is half of the time that is not green." value={form.wait_s ?? (form.cycle_s != null ? form.cycle_s * (1 - (form.green_share ?? settings.traffic_light_green_share)) / 2 : settings.traffic_light_wait_s)} min={0} max={600} change={value => value !== null && setForm({ ...form, wait_s: value })} />}
       </>}
       {form.kind === "stop_sign" && <Numeric label="Wait (s)" help="Seconds stopped at this sign before riding on." value={form.wait_s ?? settings.stop_sign_wait_s} min={0} max={600}
         change={value => value !== null && setForm({ ...form, wait_s: value })} />}
       {form.source && <small>Source {form.source}</small>}
       {issue && <p className="error" role="alert">{issue}</p>}
       <div className="actions">{editingIndex !== null && <button type="button" className="danger" onClick={remove}>Delete</button>}
+        {editedMember?.wave && <button type="button" onClick={() => {
+          const left = leaveWave(route.events, route.waves ?? [], editingIndex!);
+          change({ ...route, events: left.events, waves: left.waves });
+          setForm(null); setEditingIndex(null); setIssue(""); setPicked(new Set());
+        }}>Leave wave</button>}
         <button type="submit" className="primary">Apply event</button></div>
     </form>}
   </div>;

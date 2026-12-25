@@ -66,8 +66,8 @@
   {
    "distance_m": 161.931604,
    "kind": "traffic_light",
-   "closed_s": 50.0,
-   "open_s": 40.0,
+   "cycle_s": 93.0,
+   "green_share": 0.43,
    "countdown": false,
    "source": "osm-node:269256542;osm-way:356132818"
   }
