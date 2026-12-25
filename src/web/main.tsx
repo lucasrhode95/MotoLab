@@ -405,6 +405,7 @@ function Workspace({ location, navigate, unsavedRef }: {
         }} />}
       {tab === "Simulation" && displayed && defaults && <Advanced settings={displayed.settings} defaults={defaults}
         tankCapacity={(snapshot ?? activeProfile?.vehicle)?.chassis.tank_l}
+        automatic={(snapshot ?? activeProfile?.vehicle)?.drivetrain.kind === "automatic"}
         update={settings => { edit({ ...displayed, settings }); }} />}
     </main>
   </Layout>;
