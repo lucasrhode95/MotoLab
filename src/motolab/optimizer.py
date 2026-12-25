@@ -44,7 +44,7 @@ from .signal_policy import PolicyGraph, price_policy
 from .solver_adapter import PathProblem, PathSolution, solve_path
 
 MODEL_VERSION = "spatial-physics-v10"
-OPTIMIZER_VERSION = "spatial-path-v21"
+OPTIMIZER_VERSION = "spatial-path-v22"
 MAX_SPEED_STEP = 4.0  # m/s. Coarsest grid tried automatically for long routes.
 # After the whole grid, passes with finer steps look only near the best plan.
 FINEST_SPEED_STEP = 0.0625  # m/s

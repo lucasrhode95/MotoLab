@@ -281,6 +281,8 @@ class RouteModel:
     through the gearbox and each click consumes time.
     """
 
+    picks_gears = False  # An automatic does, so no plan can order one.
+
     def __init__(
         self,
         route: Route,
@@ -2326,7 +2328,7 @@ class RouteModel:
             self.unreachable_reason = self.describe_gap(last)
             return None
         arrivals = reachable[final]
-        if self.ends[1]:
+        if self.ends[1] and not self.picks_gears:
             arrivals &= (
                 np.arange(size) // self.speed_count
                 == self._node(self.ends[1].gear, 0) // self.speed_count

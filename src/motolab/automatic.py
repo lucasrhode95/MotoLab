@@ -100,6 +100,8 @@ class Ride:
 class AutomaticModel(RouteModel):
     """Route graph whose nodes are a speed and the gear the gearbox is in."""
 
+    picks_gears = True
+
     def _set_gearbox(self) -> None:
         self.clutch_torque_limit = float("inf")
         self.launch_rpms = ()

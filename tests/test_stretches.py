@@ -157,6 +157,49 @@ def test_lights_in_separate_stretches_keep_their_statistics(vehicle):
     assert first["summary"] == trip["scenarios"]["sampled"]["summary"]
 
 
+def test_a_stretch_that_misses_its_end_is_planned_with_the_next(vehicle, monkeypatch):
+    route = hilly(6000)
+    first = stretches._Planner._meetings
+
+    def out_of_reach(planner, cuts, hurry):
+        """No motorcycle gets there at 140 km/h in first gear."""
+        (distance, _), *others = first(planner, cuts, hurry)
+        return [(distance, stretches.State(39.0, 1)), *others]
+
+    monkeypatch.setattr(stretches._Planner, "_meetings", out_of_reach)
+    trip = solve_trip(route, vehicle, QUICK)
+    assert trip["feasible"]
+    check_joined(trip, route)
+
+
+def test_a_cut_after_a_sharp_curve_is_still_found(vehicle):
+    route = hilly(6000)
+    cut = find_cuts(route, 1)[0]
+    curve = [
+        point.model_copy(update={"curvature_per_m": 0.03})
+        if abs(point.distance_m - cut.start_m) < 150
+        else point
+        for point in route.points
+    ]
+    route = route.model_copy(update={"points": curve})
+    window = Stretch(cut.start_m, cut.end_m)
+    trip = stretches._solve_window(
+        route, vehicle, QUICK, estimate_curve(vehicle.engine), window
+    )
+    assert trip["feasible"]
+    assert trip["plan"][0]["start_speed_mps"] < 16
+
+
+def test_an_automatic_joins_its_stretches(tmp_path):
+    car = Store(tmp_path).vehicle("hyundai-hb20-1-6-at-2018")
+    route = hilly(6000)
+    trip = solve_trip(route, car, QUICK)
+    check_joined(trip, route)
+    gears = [step["gear"] for step in trip["plan"]]
+    changes = sum(a != b for a, b in pairwise(gears))
+    assert len(trip["shifts"]) == changes
+
+
 def test_an_arrival_target_works_as_on_a_whole_route(vehicle):
     route = hilly(6000)
     usual = solve(route, vehicle, QUICK)["summary"]["travel_time_s"]

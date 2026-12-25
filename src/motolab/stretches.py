@@ -8,7 +8,7 @@ Each stretch then starts and ends in those states, and the plans join up.
 
 import os
 from base64 import b64decode, b64encode
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from gzip import compress, decompress
@@ -209,6 +209,26 @@ def _solve_stretch(
     )
 
 
+def _solve_window(
+    route: Route,
+    vehicle: Vehicle,
+    settings: Settings,
+    curve: TorqueCurve,
+    window: Stretch,
+) -> Trip:
+    """Plan the road around a cut, coming at a plausible speed."""
+    usual = _cruising_speed(route, window.start_m)
+    # In a sharp curve or up a steep hill, the usual speed can be impossible.
+    for share in (1, 0.75, 0.5):
+        changes = {"start_speed_mps": share * usual, "finish": "rolling"}
+        trip = _solve_stretch(
+            route, vehicle, settings.model_copy(update=changes), curve, window
+        )
+        if trip["feasible"]:
+            break
+    return trip
+
+
 def _expected(trip: Trip) -> dict[str, Any]:
     """Averages over the lights, or the only trip there is."""
     return trip.get("expected") or trip["summary"]
@@ -239,17 +259,32 @@ class _Planner:
     def plan(self, cuts: Sequence[Cut], hurry: float | None = None) -> Trip:
         """The joined plan. ``hurry`` is the share of the usual time to take."""
         meetings = self._meetings(cuts, hurry)
-        bounds = [(0.0, None), *meetings, (self.route.length_m, None)]
-        stretches = [
-            Stretch(start, end, (begin, finish), seed=100_003 * i)
-            for i, ((start, begin), (end, finish)) in enumerate(pairwise(bounds))
-        ]
-        stretches = [self._with_goal(stretch, hurry) for stretch in stretches]
-        trips = self._solve([(self.settings, stretch) for stretch in stretches])
-        for stretch, trip in zip(stretches, trips):
-            if not trip["feasible"]:
-                span = f"km {stretch.start_m / 1000:.1f} and {stretch.end_m / 1000:.1f}"
+        solved = {}
+        for last_try in (False, True):
+            bounds = [(0.0, None), *meetings, (self.route.length_m, None)]
+            stretches = [
+                self._with_goal(
+                    Stretch(start, end, (begin, finish), seed=int(start)), hurry
+                )
+                for (start, begin), (end, finish) in pairwise(bounds)
+            ]
+            new = [stretch for stretch in stretches if stretch not in solved]
+            jobs = [(self.settings, stretch) for stretch in new]
+            solved.update(zip(new, self._solve(jobs, _solve_stretch)))
+            failed = [s for s in stretches if not solved[s]["feasible"]]
+            if not failed:
+                break
+            if last_try or not meetings:
+                span = f"km {failed[0].start_m / 1000:.1f} and {failed[0].end_m / 1000:.1f}"
+                trip = solved[failed[0]]
                 return {**trip, "reason": f"Between {span}: {trip['reason']}"}
+            # The state at a cut can be out of reach on the coarser grid of a
+            # whole stretch. Plan such a stretch together with the next one.
+            ends = {stretch.end_m for stretch in failed}
+            if self.route.length_m in ends:
+                ends.add(meetings[-1][0])
+            meetings = [meeting for meeting in meetings if meeting[0] not in ends]
+        trips = [solved[stretch] for stretch in stretches]
         trip = _join_plans(
             self.route, self.vehicle, self.settings, self.curve, stretches, trips
         )
@@ -267,11 +302,10 @@ class _Planner:
         jobs = []
         for cut in cuts:
             window = self._with_goal(Stretch(cut.start_m, cut.end_m), hurry)
-            speed = _cruising_speed(self.route, cut.start_m)
-            changes = {"start_speed_mps": speed, "finish": "rolling"}
-            jobs.append((self.settings.model_copy(update=changes), window))
+            jobs.append((self.settings, window))
         meetings = [
-            self._meeting(trip, cut) for cut, trip in zip(cuts, self._solve(jobs))
+            self._meeting(trip, cut)
+            for cut, trip in zip(cuts, self._solve(jobs, _solve_window))
         ]
         return [meeting for meeting in meetings if meeting]
 
@@ -301,10 +335,12 @@ class _Planner:
         seconds = hurry * pace * (stretch.end_m - stretch.start_m)
         return replace(stretch, goal_s=seconds)
 
-    def _solve(self, jobs: Sequence[tuple[Settings, Stretch]]) -> list[Trip]:
+    def _solve(
+        self, jobs: Sequence[tuple[Settings, Stretch]], task: Callable[..., Trip]
+    ) -> list[Trip]:
         futures = [
             self.pool.submit(
-                _solve_stretch, self.route, self.vehicle, settings, self.curve, stretch
+                task, self.route, self.vehicle, settings, self.curve, stretch
             )
             for settings, stretch in jobs
         ]
@@ -504,6 +540,20 @@ DISTANCES = ("distance_m", "start_distance_m", "end_distance_m")
 CLOCKS = ("time_s", "start_time_s", "arrival_s", "departure_s")
 
 
+def _new_gear(before: list[dict[str, Any]], trip: Trip) -> int:
+    """The gear a trip opens in if it differs and has no shift of its own, or 0.
+
+    An automatic can arrive at a cut in another gear than the next stretch
+    expects.
+    """
+    first = trip["plan"][0]
+    if not before or before[-1]["gear"] == first["gear"]:
+        return 0
+    shifts = trip["shifts"]
+    recorded = shifts and shifts[0]["distance_m"] <= first["end_distance_m"]
+    return 0 if recorded else first["gear"]
+
+
 def _join_trips(
     route: Route, stretches: Sequence[Stretch], trips: Sequence[Trip]
 ) -> Trip:
@@ -525,6 +575,9 @@ def _join_trips(
                     row[key] += clock
             return row
 
+        if new_gear := _new_gear(traces["plan"], trip):
+            row = {"distance_m": stretch.start_m, "time_s": clock}
+            traces["shifts"].append({**row, "gear": new_gear})
         for key, rows in traces.items():
             rows.extend(map(moved, trip[key]))
         for sample in traces["telemetry"][-len(trip["telemetry"]) :]:
