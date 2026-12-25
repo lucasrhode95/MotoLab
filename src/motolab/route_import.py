@@ -132,8 +132,10 @@ def _fetch_patiently(
     for attempt in range(RATE_LIMIT_RETRIES + 1):
         try:
             reply = fetch(url, params)
-        except RateLimited:
-            if attempt == RATE_LIMIT_RETRIES:
+        except RateLimited as error:
+            # Waiting a few minutes does not bring back an hourly or daily quota.
+            used_up = any(quota in str(error) for quota in ("Hourly", "Daily"))
+            if used_up or attempt == RATE_LIMIT_RETRIES:
                 raise
             # Count down each second so the wait shows progress.
             for left in range(RATE_LIMIT_WAIT_S, 0, -1):

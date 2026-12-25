@@ -683,6 +683,22 @@ def test_rate_limit_that_persists_fails_the_import(monkeypatch):
     assert sum(waits) == RATE_LIMIT_RETRIES * RATE_LIMIT_WAIT_S
 
 
+@pytest.mark.parametrize("quota", ["Hourly", "Daily"])
+def test_a_spent_quota_fails_at_once(monkeypatch, quota):
+    waits = []
+    monkeypatch.setattr("motolab.route_import.sleep", waits.append)
+    provider = fake_provider()
+
+    def spent(url, params):
+        if url.endswith("elevation"):
+            raise RateLimited(MINUTELY.replace("Minutely", quota))
+        return provider(url, params)
+
+    with pytest.raises(RateLimited, match=quota):
+        import_route(START, END, fetch=spent)
+    assert not waits
+
+
 def test_http_429_is_reported_as_a_rate_limit(monkeypatch):
     from urllib.error import HTTPError
 
