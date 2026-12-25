@@ -765,6 +765,9 @@ class CyclePolicy:
                             skip=index,
                         )
                         elapsed += wait
+                        if index in self.successor:
+                            # The plan leaves on the green that just started.
+                            clocks[index] = Clock(GREEN, light.cycle.ticks[GREEN], True)
                     trace["departure_s"] = elapsed
             edge = decisions[stage][tuple(clocks[i] for i in self.active[stage])][local]
             if edge < 0:
@@ -778,13 +781,9 @@ class CyclePolicy:
                     if follower is not None:
                         # Hand the clock to the next light of the wave, shifted
                         # so it describes that light at this moment.
-                        state = clocks[index]
-                        departure = (
-                            Clock(GREEN, self.signals[index].cycle.ticks[GREEN], True)
-                            if self.signals[index].stop(state)
-                            else state
+                        clock = self._sample(
+                            self._handover(follower, clocks[index]), rng
                         )
-                        clock = self._sample(self._handover(follower, departure), rng)
                         clocks[follower] = clock
                         observed[follower] = {
                             "distance_m": self.stations[
