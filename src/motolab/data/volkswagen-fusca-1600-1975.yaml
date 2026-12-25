@@ -1,0 +1,65 @@
+schema_version: 3
+kind: car
+name: Volkswagen Fusca 1600 1975
+description: Brazilian Volkswagen Beetle, air-cooled 1600 with a single carburetor, 4-speed manual, rear engine and rear drive.
+engine:
+  displacement_cc: 1584
+  cylinders: 4
+  compression_ratio: 7.2
+  idle_rpm: 850
+  redline_rpm: 4800
+  peak_power: {value: 37, unit: kW, rpm: 4000}
+  peak_torque: {value: 103, unit: Nm, rpm: 2000}
+  fuel_system:
+    kind: carburetor
+    part_load_equivalence: 1.08
+    idle_equivalence: 1.25
+    full_load_equivalence: 1.15
+    jetting_air_density_kg_m3: 1.225
+  friction: {constant_bar: 0.7, per_krpm_bar: 0.10, per_krpm2_bar: 0.030}
+  closed_pumping_mep_bar: 0.7
+  crank_inertia_kg_m2: 0.16
+  accessory_power_w: 250
+drivetrain:
+  primary_ratio: 1.0
+  final_ratio: 4.125
+  gears: [3.80, 2.06, 1.32, 0.89]
+  efficiency: 0.95
+  drag_nm: 1.0
+  drag_nm_per_krpm: 0.5
+  shift_time_s: 0.6
+  click_time_s: 0.35
+  clutch_capacity_nm: 160
+  clutch_engage_s: 0.1
+chassis:
+  reference_mass_kg: 804
+  mass_basis: running_order
+  reference_fuel_l: 37
+  tank_l: 41
+  wheel_inertia_kg_m2: 3.6
+  wheel_radius_m: 0.312
+  wheelbase_m: 2.4
+  rear_share: 0.59
+  cg_height_m: 0.52
+  drag_area_m2: 0.86
+  rolling_coefficient: 0.015
+  grip_coefficient: 0.75
+  brake_limit_mps2: 6.5
+  drive_axle: rear
+fuel:
+  name: Brazilian gasoline C, E30 (assumed)
+  density_kg_l: 0.755
+  lower_heating_value_mj_kg: 38.4
+sources: |-
+  Displacement, 37 kW at 4,000 rpm and 103 N·m at 2,000 rpm (net, DIN): Volkswagen's data for the 1973 to 1975 Beetle 1600. Brazilian brochures quote 65 cv at 4,600 rpm, a gross SAE figure measured without the fan, exhaust and air filter.
+  https://www.volkswagen-newsroom.com/en/vehicle-data-beetle-kaefer-16001600i-profile-19604
+
+  Gear ratios, final drive 4.125 and compression ratio 7.2:1.
+  http://carburadosecia.blogspot.com/2014/03/ficha-tecnica-vw-fusca-1600_3.html
+  https://fuscaclubedejundiai.webnode.com.br/news/motores-volkswagen-fusca/
+
+  Mass, tank, wheelbase, 0 to 100 km/h in 18.3 s and 138 km/h top speed: fichacompleta.com.br. Listings range from 16.5 to 20 s and from 138 to 140 km/h.
+
+  Estimates, not measured on this car: drag coefficient 0.48 and frontal area 1.8 m², rolling coefficient for bias-ply tyres, mixture, friction, pumping, inertias, gearbox losses, clutch, shift times, weight distribution, center of gravity and grip. Friction includes the cooling fan, which is why it grows quickly with engine speed.
+
+  The fuel assumes today's Brazilian gasoline C with 30% ethanol by volume and a carburetor jetted for it.

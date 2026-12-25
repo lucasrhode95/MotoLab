@@ -174,15 +174,15 @@ export type Vehicle = {
   name: string;
   description: string;
   engine: {
-    displacement_cc: number; idle_rpm: number; redline_rpm: number; fuel_system: FuelSystem;
-    indicated_efficiency: number; closed_pumping_mep_bar: number; crank_inertia_kg_m2: number; accessory_power_w: number;
+    displacement_cc: number; cylinders: number; compression_ratio: number; idle_rpm: number; redline_rpm: number; fuel_system: FuelSystem;
+    indicated_efficiency: number | null; closed_pumping_mep_bar: number; crank_inertia_kg_m2: number; accessory_power_w: number;
     friction: { constant_bar: number; per_krpm_bar: number; per_krpm2_bar: number };
     peak_power: { value: number; unit: PowerUnit; rpm: number } | null;
     peak_torque: { value: number; unit: TorqueUnit; rpm: number } | null;
     samples: { rpm: number; torque_nm?: number | null; power_w?: number | null }[];
   };
   drivetrain: {
-    primary_ratio: number; final_ratio: number; gears: number[]; efficiency: number; shift_time_s: number; click_time_s: number; clutch_capacity_nm: number; clutch_engage_s: number;
+    primary_ratio: number; final_ratio: number; gears: number[]; efficiency: number; drag_nm: number; drag_nm_per_krpm: number; shift_time_s: number; click_time_s: number; clutch_capacity_nm: number; clutch_engage_s: number;
   };
   chassis: {
     reference_mass_kg: number; mass_basis: "running_order" | "dry"; reference_fuel_l: number;

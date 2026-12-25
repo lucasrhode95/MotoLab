@@ -51,7 +51,7 @@ def chassis_with(vehicle, **changes):
 
 
 def test_the_catalog_lists_both_vehicle_types(store, hb20, bike):
-    assert BUILTIN_VEHICLES == (BUILTIN, HB20)
+    assert BUILTIN_VEHICLES[:2] == (BUILTIN, HB20)
     listed = {record["id"]: record for record in store.vehicles()}
     assert listed[BUILTIN]["builtin"] and listed[HB20]["builtin"]
     assert isinstance(bike, Motorcycle) and bike.kind == "motorcycle"
