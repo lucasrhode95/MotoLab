@@ -1,10 +1,10 @@
 import { ArrowLeftRight, Ellipsis, FileDown, FileUp, Route as RouteIcon, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, MutableRefObject, PointerEvent } from "react";
-import { Axis, Chart, chartColors, chartRange, percentIn, useZoom, visibleIn, zeroBasedTicks, ZoomBar, ZoomControls } from "./chart";
-import type { Series } from "./chart";
+import { Axis, Chart, chartColors, chartRange, percentIn, useCursor, useZoom, visibleIn, zeroBasedTicks, ZoomBar, ZoomControls } from "./chart";
+import type { Cursor, Series } from "./chart";
 import { Balloon, Check, Field as InputField, IconButton, Info, Notice, Numeric } from "./inputs";
-import { EventSign, RouteMap, eventKinds } from "./routemap";
+import { EventSign, CursorMap, eventKinds } from "./routemap";
 import { api, bounds, downloadRoute, isSpeedField, number, offField, speedFields, speedTargetAt, speedTargetValues } from "./model";
 import type { Draft, Field, Point, RoadCondition, Route, RouteEvent, Settings, SpeedField, TargetOff, Wave } from "./model";
 
@@ -21,6 +21,8 @@ const groups: Group[] = [
   { title: "Headwind", unit: "km/h", fields: ["headwind_mps"], padding: 5 },
   { title: "Curvature", unit: "1/km", fields: ["curvature_per_m"], padding: 2 },
 ];
+/** Above this many point handles in view they overlap, so a chart hides them until you zoom in. */
+const HANDLE_LIMIT = 200;
 /** One group per speed target, so editing or dragging a marker changes only its own line. */
 const speedFieldGroup = (index: number): Group => ({ ...groups[0], fields: [speedFields[index]], names: [groups[0].names![index]] });
 const speedFieldGroups: Record<SpeedField, Group> = {
@@ -193,10 +195,13 @@ function routeError(route: Route) {
       return `Altitude changes must be smaller than the road distance near ${number(elevation[i - 1][0])} m.`;
     }
   }
-  const positions = new Set([0, ...route.points.filter(point => speedFields.some(field => point[field] != null)).map(point => point.distance_m)]);
-  for (const x of positions) {
-    const min = speedTargetAt(route, "min_speed_mps", x), max = speedTargetAt(route, "max_speed_mps", x);
-    if (min !== null && max !== null && min > max) return `The minimum speed must not exceed the maximum at ${number(x)} m.`;
+  const lowest = speedTargetValues(route, "min_speed_mps"), highest = speedTargetValues(route, "max_speed_mps");
+  let [low, high] = [0, 0];
+  // Both lines hold their value until their next point, so only the points can start a clash.
+  for (const [x] of [...lowest, ...highest].sort(([left], [right]) => left - right)) {
+    while (lowest[low + 1]?.[0] <= x) low++;
+    while (highest[high + 1]?.[0] <= x) high++;
+    if (lowest[low]?.[1] > highest[high]?.[1]) return `The minimum speed must not exceed the maximum at ${number(x)} m.`;
   }
   return "";
 }
@@ -237,8 +242,8 @@ function editedRoadPoint(route: Route, original: number | null, next: RoadPoint 
   return { ...route, points: [...table.values()].sort((a, b) => a.distance_m - b.distance_m) };
 }
 
-function RoadConditionChart({ route, cursor, move, clear, zoom, change }: {
-  route: Route; cursor: number | null; move: (distance: number) => void; clear: () => void;
+function RoadConditionChart({ route, cursor, zoom, change }: {
+  route: Route; cursor: Cursor;
   zoom: ReturnType<typeof useZoom>; change: (route: Route) => void;
 }) {
   const [form, setForm] = useState<RoadPoint & { original: number | null; anchor: Anchor } | null>(null);
@@ -330,7 +335,7 @@ function RoadConditionChart({ route, cursor, move, clear, zoom, change }: {
   return <div className="road-condition-editor">
     <Chart title="Road condition" unit="" series={series} range={roadRange} ticks={[0, 1]} tickLabel={roadLabel} length={route.length_m}
       help={roadHelp} disabled={!!override} actions={overrideControls}
-      cursor={cursor} move={move} clear={() => { if (!drag) clear(); }} zoom={zoom}
+      cursor={cursor} zoom={zoom}
       pointerDown={editable ? down : undefined}>
       {editable && points.map(point => {
         const dragged = drag?.original === point.distance_m ? drag.to : null;
@@ -547,8 +552,8 @@ const eventCharts = [
   },
 ] as const;
 
-function EventsCharts({ route, settings, cursor, move, clear, zoom, change, toggle, adder }: {
-  route: Route; settings: Settings; cursor: number | null; move: (distance: number) => void; clear: () => void;
+function EventsCharts({ route, settings, cursor, zoom, change, toggle, adder }: {
+  route: Route; settings: Settings; cursor: Cursor;
   zoom: ReturnType<typeof useZoom>; change: (route: Route) => void; toggle: () => void;
   adder: MutableRefObject<((anchor: Anchor) => void) | null>;
 }) {
@@ -626,7 +631,7 @@ function EventsCharts({ route, settings, cursor, move, clear, zoom, change, togg
     setAnchor(place);
     setPicked(new Set());
   };
-  adder.current = !enabled ? null : (place: Anchor) => openNew("stop_sign", cursor ?? (zoom.view[0] + zoom.view[1]) / 2, place);
+  adder.current = !enabled ? null : (place: Anchor) => openNew("stop_sign", cursor.get() ?? (zoom.view[0] + zoom.view[1]) / 2, place);
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!form) return;
@@ -730,7 +735,7 @@ function EventsCharts({ route, settings, cursor, move, clear, zoom, change, togg
     </div>}
     {eventCharts.map((chart, chartIndex) => <Chart key={chart.title} title={chart.title} unit="" series={[]} range={[0, 1]} ticks={[]}
       length={route.length_m} help={chart.help} disabled={!enabled}
-      cursor={cursor} move={move} clear={() => { if (!drag) clear(); }} zoom={zoom}
+      cursor={cursor} zoom={zoom}
       pointerDown={!enabled ? undefined : event => {
         if (event.button !== 0 || !event.isPrimary) return;
         openNew(chart.add, distanceAt(event.clientX, event.currentTarget.getBoundingClientRect()), { x: event.clientX, y: event.clientY });
@@ -775,7 +780,7 @@ function EventsCharts({ route, settings, cursor, move, clear, zoom, change, togg
             eventPointer.stopPropagation();
             const next = distanceAt(eventPointer.clientX, eventPointer.currentTarget.parentElement!.getBoundingClientRect());
             if (Math.abs(next - item.distance_m) > 1) dragMoved.current = true;
-            setDrag({ index, distance: next }); move(next);
+            setDrag({ index, distance: next }); cursor.set(next);
           }} onPointerUp={() => {
             if (drag?.index === index) { if (dragMoved.current) moveEvent(index, drag.distance); setDrag(null); }
           }} onPointerCancel={() => setDrag(null)} onClick={click => {
@@ -887,7 +892,7 @@ export function RouteEditor({ draft, change, openMap }: {
   openMap: () => void;
 }) {
   const { route, settings } = draft;
-  const [cursor, setCursor] = useState<number | null>(null);
+  const cursor = useCursor();
   const zoom = useZoom(route.length_m);
   const [selection, select] = useState<Selection | null>(null);
   const [preview, setPreview] = useState<{ group: Group; original: number; field: Field; distance: number; value: number | null } | null>(null);
@@ -904,6 +909,8 @@ export function RouteEditor({ draft, change, openMap }: {
   const [speedGroup, altitude, temperature, headwind, curvature] = groups;
   const visibleGroups = tab === "Speed" ? [speedGroup] : tab === "Terrain" ? [altitude, curvature] : tab === "Weather" ? [temperature, headwind] : [];
   const editableGroups = visibleGroups.filter(group => group !== speedGroup || speedEnabled);
+  const crowded = (group: Group) => group.fields.reduce((total, field) =>
+    total + route.points.filter(point => point[field] != null && visibleIn(point.distance_m, zoom.view)).length, 0) > HANDLE_LIMIT;
   const mapped = !!route.track?.length;
   const pointOpen = selection !== null;
   const adding = selection?.original === null;
@@ -1006,7 +1013,7 @@ export function RouteEditor({ draft, change, openMap }: {
     const previous = route;
     void (async () => {
       try {
-        if (file.size > 6_000_000) throw new Error("Route JSON must be smaller than 6 MB.");
+        if (file.size > 20_000_000) throw new Error("Route JSON must be smaller than 20 MB.");
         const content = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
         const next = await api<Route>("/routes/validate", "POST", content);
         if (routeRef.current !== previous) throw new Error("The route changed during import. Import the file again to replace it.");
@@ -1074,7 +1081,7 @@ export function RouteEditor({ draft, change, openMap }: {
         addPoint(x, anchor, item.group.fields.length === 1 ? { field: item.hovered, value } : undefined);
       }
       if (current.clientX < item.bounds.left || current.clientX > item.bounds.right ||
-          current.clientY < item.bounds.top || current.clientY > item.bounds.bottom) setCursor(null);
+          current.clientY < item.bounds.top || current.clientY > item.bounds.bottom) cursor.set(null);
     };
     const move = (current: globalThis.PointerEvent) => {
       const item = gesture.current;
@@ -1082,7 +1089,7 @@ export function RouteEditor({ draft, change, openMap }: {
       if (Math.hypot(current.clientX - item.x, current.clientY - item.y) < 4) return;
       setPreview({ group, original: item.original, ...dragTarget(current, { ...item, original: item.original }) });
     };
-    const cancel = () => { cleanup(); setPreview(null); setCursor(null); };
+    const cancel = () => { cleanup(); setPreview(null); cursor.set(null); };
     const cleanup = () => {
       gesture.current = null;
       plot.removeEventListener("pointerup", up);
@@ -1107,7 +1114,7 @@ export function RouteEditor({ draft, change, openMap }: {
         <div className="heading"><h2>Map</h2>
           {mapped && <button type="button" onClick={openMap}>Change from map</button>}
         </div>
-        {mapped ? <RouteMap track={route.track} distance={cursor} events={route.events} />
+        {mapped ? <CursorMap track={route.track} cursor={cursor} events={route.events} />
           : <button type="button" className="map-cta" onClick={openMap}>
             <RouteIcon aria-hidden="true" />
             <strong>Route from map</strong>
@@ -1121,7 +1128,7 @@ export function RouteEditor({ draft, change, openMap }: {
             <div className="balloon-actions">
               <button type="button" onClick={() => {
                 if (applyRoute(reversedRoute(route))) {
-                  select(null); setCursor(null); setError(""); zoom.reset();
+                  select(null); cursor.set(null); setError(""); zoom.reset();
                 }
               }}><ArrowLeftRight aria-hidden="true" />Reverse route direction</button>
               <button type="button" onClick={() => fileInput.current?.click()}><FileUp aria-hidden="true" />Import from JSON</button>
@@ -1130,7 +1137,7 @@ export function RouteEditor({ draft, change, openMap }: {
           </Balloon>
         </div>
         <Numeric label="Route length (km)" help={mapped ? "The distance follows the mapped road path." : "Total distance along the route. Editing this value moves the endpoint."}
-          value={rounded(route.length_m / 1000)} min={1} max={250} disabled={mapped} change={v => { if (v !== null) setDistance(rounded(v * 1000)); }} />
+          value={rounded(route.length_m / 1000)} min={1} max={1000} disabled={mapped} change={v => { if (v !== null) setDistance(rounded(v * 1000)); }} />
         <Numeric label="Arrival target (min)"
           help="Optional. Arriving later than this adds a penalty in every objective. Leave blank to let the objective decide."
           value={route.time_goal_s == null ? null : route.time_goal_s / 60} min={0.001} max={1440}
@@ -1162,17 +1169,19 @@ export function RouteEditor({ draft, change, openMap }: {
         <button ref={addButton} disabled={tab === "Events" ? !settings.use_events : !editableGroups.length} onClick={event => {
           const box = event.currentTarget.getBoundingClientRect();
           if (tab === "Events") { eventAdder.current?.({ x: box.left, y: box.bottom }); return; }
-          addPoint(rounded(cursor ?? (zoom.view[0] + zoom.view[1]) / 2), { x: box.left, y: box.bottom });
+          addPoint(rounded(cursor.get() ?? (zoom.view[0] + zoom.view[1]) / 2), { x: box.left, y: box.bottom });
         }}>Add point</button>
         <ZoomControls zoom={zoom} select={false} />
       </div>
-      <small className="muted">Click to add or edit. Drag a point to move it. Hold Shift to move in one direction only. Use the arrow keys to nudge a selected point.</small>
+      <small className="muted">{editableGroups.some(crowded) ? "Too many points to show at once. Zoom in to see and edit them."
+        : "Click to add or edit. Drag a point to move it. Hold Shift to move in one direction only. Use the arrow keys to nudge a selected point."}</small>
       {error && !selection && <p role="alert" className="error">{error}</p>}
       <div className="graph-stack" role="tabpanel" aria-label={`${tab} charts`}>
         {visibleGroups.map(group => {
           const isSpeed = group === speedGroup;
           const disabled = isSpeed && !speedEnabled;
           const editable = editableGroups.includes(group);
+          const handles = editable && !crowded(group);
           const series: Series[] = group.fields.map((field, i) => ({
             key: field, label: group.names?.[i] ?? group.title,
             color: isSpeed ? chartColors[i === 1 ? 0 : i === 0 ? 1 : 2] : chartColors[0], dash: isSpeed && i !== 1,
@@ -1188,9 +1197,9 @@ export function RouteEditor({ draft, change, openMap }: {
               ? speedHelp : chartHelp[group.fields[0]]} disabled={disabled}
             headingAction={isSpeed ? <button type="button" role="switch" aria-label="Use speed targets"
               aria-checked={speedEnabled} className="speed-switch" onClick={toggleSpeed} /> : undefined}
-            cursor={cursor} move={setCursor} clear={() => { if (!gesture.current) setCursor(null); }}
+            cursor={cursor}
             pointerDown={editable ? event => down(event, group, range) : undefined} zoom={zoom}>
-            {editable && route.points.flatMap(point => group.fields.flatMap((field, i) => {
+            {handles && route.points.flatMap(point => group.fields.flatMap((field, i) => {
               if (point[field] == null) return [];
               const owner = isSpeedField(field) ? speedFieldGroups[field] : group;
               const dragged = preview?.group === owner && preview.original === point.distance_m ? preview : null;
@@ -1205,9 +1214,8 @@ export function RouteEditor({ draft, change, openMap }: {
             }))}
           </Chart>;
         })}
-        {tab === "Weather" && <RoadConditionChart route={route} cursor={cursor} move={setCursor}
-          clear={() => setCursor(null)} zoom={zoom} change={next => change({ ...draft, route: next })} />}
-        {tab === "Events" && <EventsCharts route={route} settings={settings} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
+        {tab === "Weather" && <RoadConditionChart route={route} cursor={cursor} zoom={zoom} change={next => change({ ...draft, route: next })} />}
+        {tab === "Events" && <EventsCharts route={route} settings={settings} cursor={cursor} zoom={zoom}
           change={next => change({ ...draft, route: next })} adder={eventAdder}
           toggle={() => change({ ...draft, settings: { ...settings, use_events: !settings.use_events } })} />}
       </div>

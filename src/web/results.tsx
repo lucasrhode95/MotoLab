@@ -2,8 +2,8 @@ import { Dices } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Balloon, Info, Numeric } from "./inputs";
 import { customized, simulationGroups } from "./advanced";
-import { RouteMap } from "./routemap";
-import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
+import { CursorMap } from "./routemap";
+import { Axis, Chart, chartColors, percentIn, useCursor, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Detail, Series, View } from "./chart";
 import { api, bounds, isPending, number, objectiveLabel, runPath, speedFields, speedTargetValues } from "./model";
 import type { Project, Result, Run, RunProgress, Sample, Scenario, Settings, SignalResult, SignalSpread, Trip, Vehicle } from "./model";
@@ -166,7 +166,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
   /** Why the run can't be opened, or empty. */
   error: string; defaults: Settings; edit: () => void;
 }) {
-  const [cursor, setCursor] = useState<number | null>(null);
+  const cursor = useCursor();
   const [byTime, setByTime] = useState(false);
   const [scenario, setScenario] = useState<Scenario>("sampled");
   const [draw, setDraw] = useState<{ runId: string; index: number; trace: Trip & { signal_spread: SignalSpread } }>();
@@ -215,7 +215,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
       const trace = await api<Trip & { signal_spread: SignalSpread }>(`${runPath(project.id, run.id)}/signal-draw/${index}?draws=${draws}`);
       setDraw({ runId: run.id, index, trace });
       setSampleSeed(undefined);
-      setCursor(null);
+      cursor.set(null);
     } catch (error) {
       setDrawError(error instanceof Error ? error.message : "The sampled trip could not be opened.");
     } finally {
@@ -329,7 +329,6 @@ export function Results({ project, run, result, error, defaults, edit }: {
   }
   if (byTime && timeline?.length) charts.splice(1, 0, ["Signal colours", "", [0, timeline.length], []]);
   const track = route.track;
-  const mapDistance = cursor === null ? null : byTime ? convert(rpmTrace, cursor, false) : cursor;
   const mapRange: View = byTime
     ? zoom.view.map(position => convert(telemetry, position, false)) as View
     : zoom.view;
@@ -338,7 +337,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
     <aside className="workspace-sidebar results-sidebar">
       <section className="panel map-panel">
         <h2>Map</h2>
-        {track?.length ? <RouteMap label="Results route map" track={track} distance={mapDistance} distanceRange={mapRange} events={route.events} />
+        {track?.length ? <CursorMap label="Results route map" track={track} cursor={cursor} distanceAt={byTime ? time => convert(rpmTrace, time, false) : undefined} distanceRange={mapRange} events={route.events} />
           : <p>This route has no map track.</p>}
       </section>
       <details className="panel driving-plan">
@@ -414,7 +413,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
     <div className="panel charts-panel">
       <p className="muted run-configuration">{runConfiguration}</p>
       <div className="chart-toolbar"><h2>Simulation traces</h2>
-        {trip.scenarios && <label>Signal outcome<select value={scenario} onChange={event => { setScenario(event.target.value as Scenario); setCursor(null); }}>
+        {trip.scenarios && <label>Signal outcome<select value={scenario} onChange={event => { setScenario(event.target.value as Scenario); cursor.set(null); }}>
           {scenarios.map(key => <option key={key} value={key}>{scenarioLabels[key]}</option>)}
         </select></label>}
         {trip.scenarios && <Info label="Signal outcome" help={scenarioHelp} />}
@@ -436,7 +435,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
         {drawError && <small className="error" role="alert">{drawError}</small>}
         <label>Horizontal axis<select value={byTime ? "time" : "distance"} onChange={event => {
           const toTime = event.target.value === "time";
-          setCursor(null);
+          cursor.set(null);
           if (zoom.zoomed) {
             // Keep the same stretch of the ride in view on the other axis.
             const view = zoom.view.map(position => convert(telemetry, position, toTime)) as View;
@@ -449,7 +448,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
         <ZoomControls zoom={zoom} /></div>
       <div className="graph-stack">{charts.map(([name, unit, ticks, series]) => <Chart key={name} title={name} unit={unit} series={series} ticks={ticks}
         range={[ticks[0] - (name === "Gear" ? .25 : 0), ticks.at(-1)! + (name === "Gear" ? .25 : 0)]} length={length}
-        cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
+        cursor={cursor} zoom={zoom}
         details={name === "Fuel used" ? fuelDetails : undefined}
         highlight={name === "Fuel used" ? position => { const phase = phaseAt(position); return phase ? [phase.start, phase.end] : null; } : undefined}>
         {name === "Gear" && shifts.filter(shift => visibleIn(byTime ? shift.time_s : shift.distance_m, zoom.view)).map(shift => <span key={shift.time_s} className="shift-marker" style={{ left: `${percentIn(byTime ? shift.time_s : shift.distance_m, zoom.view)}%` }}

@@ -1,5 +1,5 @@
 import { ZoomIn, ZoomOut } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PointerEvent, ReactNode } from "react";
 import { IconButton, Info } from "./inputs";
 import { bounds, number } from "./model";
@@ -37,6 +37,28 @@ export function useZoom(length: number): Zoom {
     reset: () => set([0, length]),
   };
 }
+
+/** The hovered position, shared by a stack of charts, their axis and the map. */
+export type Cursor = {
+  get: () => number | null;
+  set: (position: number | null) => void;
+  subscribe: (listener: () => void) => () => void;
+};
+
+/** A cursor kept outside React state, so moving it redraws its readers and not the whole page. */
+export function useCursor(): Cursor {
+  const [cursor] = useState<Cursor>(() => {
+    let position: number | null = null;
+    const listeners = new Set<() => void>();
+    return {
+      get: () => position,
+      set: next => { position = next; listeners.forEach(listener => listener()); },
+      subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
+    };
+  });
+  return cursor;
+}
+export const useCursorPosition = (cursor: Cursor) => useSyncExternalStore(cursor.subscribe, cursor.get);
 
 /** Horizontal position of a value inside the view, as a percentage. */
 export const percentIn = (position: number, [start, end]: View) => 100 * (position - start) / (end - start);
@@ -99,10 +121,44 @@ function valueAt(series: Series, position: number) {
 /** Extra labelled values shown in a chart's hover readout. */
 export type Detail = { label: string; value: string };
 
-export function Chart({ title, unit, help, series, range, ticks, length, cursor, move, clear, pointerDown, actions, children, zoom, details, highlight, disabled, headingAction, tickLabel }: {
-  title: string; unit: string; series: Series[]; range: [number, number]; length: number; cursor: number | null;
+/** The crosshair, the shaded span and the readout at the hovered position. */
+function Hover({ cursor, series, view, unit, tickLabel, details, highlight }: {
+  cursor: Cursor; series: Series[]; view: View; unit: string;
+  tickLabel?: (value: number) => string;
+  details?: (position: number) => Detail[];
+  highlight?: (position: number) => View | null;
+}) {
+  const position = useCursorPosition(cursor);
+  if (position === null) return null;
+  const readouts = series.flatMap(line => {
+    const value = valueAt(line, position);
+    return value === undefined ? [] : [{ ...line, value }];
+  });
+  const extra = details?.(position) ?? [];
+  const shaded = highlight?.(position);
+  const left = percentIn(position, view);
+  return <>
+    <div className="crosshair" style={{ left: `${left}%` }} />
+    {shaded && <div className="phase-band" style={{
+      left: `${Math.max(0, percentIn(shaded[0], view))}%`,
+      right: `${Math.max(0, 100 - percentIn(shaded[1], view))}%`,
+    }} />}
+    {readouts.length + extra.length > 0 && <div className={`chart-readout ${left > 50 ? "look-left" : ""}`}
+      style={{ left: `${left}%` }} aria-hidden="true">
+      {readouts.map(line => <div key={line.key}>
+        <span className="readout-dot" style={{ background: line.color }} />
+        <span>{line.label}</span><strong>{tickLabel ? tickLabel(line.value) : number(line.value, 2)}{unit ? ` ${unit}` : ""}</strong>
+      </div>)}
+      {extra.map((row, index) => <div key={row.label} className={index === 0 && readouts.length ? "readout-detail first" : "readout-detail"}>
+        <span /><span>{row.label}</span><strong>{row.value}</strong>
+      </div>)}
+    </div>}
+  </>;
+}
+
+export function Chart({ title, unit, help, series, range, ticks, length, cursor, pointerDown, actions, children, zoom, details, highlight, disabled, headingAction, tickLabel }: {
+  title: string; unit: string; series: Series[]; range: [number, number]; length: number; cursor: Cursor;
   help?: string;
-  move: (fraction: number) => void; clear: () => void;
   pointerDown?: (event: PointerEvent<HTMLDivElement>) => void; actions?: ReactNode; children?: ReactNode; ticks?: number[];
   zoom?: Zoom;
   disabled?: boolean; headingAction?: ReactNode;
@@ -162,12 +218,6 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
   };
   const svgY = (value: number) => 100 * (high - value) / (high - low);
   const labels = ticks ?? [high, (high + low) / 2, low];
-  const readouts = cursor === null || disabled ? [] : series.flatMap(line => {
-    const value = valueAt(line, cursor);
-    return value === undefined ? [] : [{ ...line, value }];
-  });
-  const extra = cursor === null || !details ? [] : details(cursor);
-  const shaded = cursor === null || !highlight ? null : highlight(cursor);
   return <section className={`chart${disabled ? " chart-disabled" : ""}`}>
     <div className="chart-head">
       <div className="chart-title">
@@ -181,8 +231,8 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
     <div className="chart-row">
       <div className="ticks" aria-hidden="true">{labels.map(value => <span key={value} style={{ top: `${svgY(value)}%` }}>{tickLabel ? tickLabel(value) : number(value, 1)}</span>)}</div>
       <div ref={plot} className={`plot ${pointerDown ? "editable" : ""} ${selectDown ? "zoomable" : ""}`} aria-label={`${title} chart`} aria-disabled={disabled || undefined}
-        onPointerDown={disabled ? undefined : pointerDown ?? selectDown} onPointerMove={disabled ? undefined : event => { move(at(fraction(event))); selectMove(event); }}
-        onPointerUp={selectUp} onPointerCancel={() => setBand(null)} onPointerLeave={clear}
+        onPointerDown={disabled ? undefined : pointerDown ?? selectDown} onPointerMove={disabled ? undefined : event => { cursor.set(at(fraction(event))); selectMove(event); }}
+        onPointerUp={selectUp} onPointerCancel={() => setBand(null)} onPointerLeave={event => { if (!event.buttons) cursor.set(null); }}
         onDoubleClick={!disabled && zoom && !pointerDown ? zoom.reset : undefined}>
         {unit && <span className="chart-unit">{unit}</span>}
         <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
@@ -205,23 +255,7 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
             return <path key={line.key} d={path} className="series" stroke={line.color} opacity={line.opacity} strokeDasharray={line.dash ? "5 4" : undefined} />;
           })}
         </svg>
-        {cursor !== null && !disabled && <>
-          <div className="crosshair" style={{ left: `${percentIn(cursor, view)}%` }} />
-          {shaded && <div className="phase-band" style={{
-            left: `${Math.max(0, percentIn(shaded[0], view))}%`,
-            right: `${Math.max(0, 100 - percentIn(shaded[1], view))}%`,
-          }} />}
-          {readouts.length + extra.length > 0 && <div className={`chart-readout ${percentIn(cursor, view) > 50 ? "look-left" : ""}`}
-            style={{ left: `${percentIn(cursor, view)}%` }} aria-hidden="true">
-            {readouts.map(line => <div key={line.key}>
-              <span className="readout-dot" style={{ background: line.color }} />
-              <span>{line.label}</span><strong>{tickLabel ? tickLabel(line.value) : number(line.value, 2)}{unit ? ` ${unit}` : ""}</strong>
-            </div>)}
-            {extra.map((row, index) => <div key={row.label} className={index === 0 && readouts.length ? "readout-detail first" : "readout-detail"}>
-              <span /><span>{row.label}</span><strong>{row.value}</strong>
-            </div>)}
-          </div>}
-        </>}
+        {!disabled && <Hover cursor={cursor} series={series} view={view} unit={unit} tickLabel={tickLabel} details={details} highlight={highlight} />}
         {band && <div className="zoom-band" style={{ left: `${100 * Math.min(...band)}%`, width: `${100 * Math.abs(band[1] - band[0])}%` }} />}
         {children}
       </div>
@@ -230,11 +264,12 @@ export function Chart({ title, unit, help, series, range, ticks, length, cursor,
 }
 
 export function Axis({ length, cursor, duration = false, view = [0, length] }: {
-  length: number; cursor: number | null; duration?: boolean; view?: View;
+  length: number; cursor: Cursor; duration?: boolean; view?: View;
 }) {
+  const position = useCursorPosition(cursor);
   const format = (point: number) => duration ? `${number(point)} s` : `${number(point / 1000, 3)} km`;
   return <div className="axis"><span>{view[0] === 0 ? `0 ${duration ? "s" : "km"}` : format(view[0])}</span>
-    <span>{cursor === null ? format((view[0] + view[1]) / 2) : format(cursor)}</span><span>{format(view[1])}</span></div>;
+    <span>{format(position ?? (view[0] + view[1]) / 2)}</span><span>{format(view[1])}</span></div>;
 }
 
 /** Zoom buttons and a usage hint for a chart toolbar. */

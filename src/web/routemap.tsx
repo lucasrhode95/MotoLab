@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { useCursorPosition } from "./chart";
+import type { Cursor } from "./chart";
 import type { RouteEvent, Track } from "./model";
 
 export type Spot = { lat: number; lng: number };
@@ -74,6 +76,15 @@ function pointBadge(kind: PointKind, number?: number, mark = true) {
 
 export function PointBadge({ kind, number }: { kind: PointKind; number?: number }) {
   return <span className="route-point-label" aria-hidden="true" dangerouslySetInnerHTML={{ __html: pointBadge(kind, number, false) }} />;
+}
+
+/** A route map with a dot at the hovered position; `distanceAt` turns that position into metres. */
+export function CursorMap({ cursor, distanceAt = position => position, ...map }: {
+  label?: string; track?: Track; cursor: Cursor; distanceAt?: (position: number) => number;
+  distanceRange?: [number, number]; events: RouteEvent[];
+}) {
+  const position = useCursorPosition(cursor);
+  return <RouteMap {...map} distance={position === null ? null : distanceAt(position)} />;
 }
 
 export function RouteMap({ label = "Route map", track = emptyTrack, distance = null, distanceRange, events = [], start, end, stops = noSpots, pick, move, highlight = null, center, onDrag }: {
