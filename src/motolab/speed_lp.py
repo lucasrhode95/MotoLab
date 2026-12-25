@@ -264,15 +264,14 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
     u_max = speeds_max**2
     groups = np.round(model.road["density"] / AIR_REFERENCE, 2)
     idle_mg = model.road["idle_flow"] * 1e6
-    graph_speed = [rows[0][1]] + [row[2] for row in rows]
+    graph_speed = [rows[0].v0] + [row.v1 for row in rows]
     injected = model.engine.injected
 
     def mode(row):
         """Engine mode: None declutched, or (gear, fuel cut)."""
-        gear = row[4]
-        if gear < 0:
+        if row.gear < 0:
             return None
-        return gear, injected and row[6] == 0
+        return row.gear, injected and row.fuel_kg == 0
 
     # Stations: squared speed u, and speed v ≤ √u from chords of the root.
     u = [solver.NumVar(0.0, u_max, f"u{i}") for i in range(count + 1)]
@@ -303,16 +302,16 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
         times.append(time)
         fuels.append(fuel)
         if (
-            min(row[1], row[2]) < FREEZE_SPEED
+            min(row.v0, row.v1) < FREEZE_SPEED
             or model.road["curvature"][k] > 0
-            or model.launch_option(row[3]) is not None
-            or len(row) > 10
+            or model.launch_option(row.previous_gear) is not None
+            or row.phase
         ):
             # Launches and stops keep the graph's speeds, time and fuel.
-            solver.Add(u[k] == row[1] ** 2)
-            solver.Add(u[k + 1] == row[2] ** 2)
-            solver.Add(time == row[5])
-            solver.Add(fuel == row[6] * 1e6)
+            solver.Add(u[k] == row.v0**2)
+            solver.Add(u[k + 1] == row.v1**2)
+            solver.Add(time == row.time_s)
+            solver.Add(fuel == row.fuel_kg * 1e6)
             continue
         mean_u = 0.5 * (u[k] + u[k + 1])
         mean_v = 0.5 * (v[k] + v[k + 1])
@@ -345,7 +344,8 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
         # GLOP uses the graph interval's duration. Replay evaluates the cost
         # with the actual refined duration before accepting a new plan.
         for slope, intercept in convex_chords(
-            lambda force: model.brake_cost(force, brake_capacity, row[5]), force_knots
+            lambda force: model.brake_cost(force, brake_capacity, row.time_s),
+            force_knots,
         ):
             solver.Add(brake_penalty >= slope * brake + intercept)
         objective.SetCoefficient(brake_penalty, 1.0)
@@ -354,7 +354,7 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
         if current is None:
             solver.Add(mass * acceleration + resist == -brake)
             solver.Add(fuel >= idle * time)
-            clicks = abs(abs(row[3]) - abs(row[4]))
+            clicks = abs(abs(row.previous_gear) - abs(row.gear))
             if clicks:
                 solver.Add(time >= clicks * vehicle.drivetrain.click_time_s)
         else:
@@ -368,7 +368,7 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
             force = solver.NumVar(1.5 * fit.floor, fit.peak, f"F{k}")
             inertia = model.crank_inertia * ratio**2 * vehicle.drivetrain.efficiency
             crank = inertia * acceleration
-            previous = row[3]
+            previous = row.previous_gear
             engaging = previous != gear
             work = 0.0
             if engaging:
@@ -470,15 +470,15 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
     # Replay the continuous plan through the exact physics.
     plan, total = [], 0.0
     for k, row in enumerate(rows):
-        if len(row) > 10:
+        if row.phase:
             plan.append(row)
-            total += row[10].cost
+            total += row.phase.cost
             continue
-        start_speed = plan[-1][2] if plan else model.settings.start_speed_mps
+        start_speed = plan[-1].v1 if plan else model.settings.start_speed_mps
         end_speed = float(np.sqrt(max(u[k + 1].solution_value(), 0.0)))
         if k + 1 == count and model.settings.finish == "stop":
             end_speed = graph_speed[-1]
-        result = model.replay(k, start_speed, end_speed, row[3], row[4])
+        result = model.replay(k, start_speed, end_speed, row.previous_gear, row.gear)
         if result is None:
             info["detail"] = (
                 f"The continuous plan failed the exact physics check at "
@@ -487,10 +487,10 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
             return None, info
         plan.append(result[0])
         total += result[1]
-    seconds = sum(row[5] for row in plan)
+    seconds = sum(row.time_s for row in plan)
     if (
         seconds > model.time_limit_s + 1e-6
-        or sum(r[6] for r in plan) > model.initial_fuel
+        or sum(row.fuel_kg for row in plan) > model.initial_fuel
     ):
         info["detail"] = (
             "The continuous plan broke a time or fuel limit in exact replay."

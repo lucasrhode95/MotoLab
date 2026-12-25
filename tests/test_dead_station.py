@@ -12,9 +12,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from motolab.cycle_policy import CyclePolicy, TimedSignal
 from motolab.domain import Route, Settings
 from motolab.optimizer import solve
-from motolab.signal_policy import Signal, SignalPolicy
+from motolab.signal_policy import PolicyGraph, Signal
 from motolab.storage import BUILTIN, Store
 
 STATION = re.compile(r"at the ([0-9.]+) m visibility station")
@@ -96,7 +97,11 @@ def test_the_deepest_dead_reveal_is_the_reported_one():
         time_s=np.ones(len(tails)),
         fuel_kg=np.zeros(len(tails)),
     )
-    signals = [Signal(1, 3, 0.25, 1, 0, 1, False), Signal(2, 4, 0.75, 1, 0, 1, False)]
-    policy = SignalPolicy(edges, 2, 0, sink, np.array([True, False]), None, signals)
+    signals = [
+        TimedSignal(light, None, 0, 0, float("inf"), 1, 0)
+        for light in (Signal(1, 3, 0.25, 1), Signal(2, 4, 0.75, 1))
+    ]
+    graph = PolicyGraph(edges, 2, 0, sink, np.array([True, False]))
+    policy = CyclePolicy(graph, np.arange(6), np.array([0.0, 1.0]), signals, 3, 1)
     policy.backward()
     assert policy.dead_reveal == 2

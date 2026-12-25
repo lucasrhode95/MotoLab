@@ -1,6 +1,7 @@
 """Local signal clocks on the layered riding graph."""
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from itertools import product
 from math import floor, prod
 
@@ -17,7 +18,7 @@ from .signal_cycle import (
     advance,
     amber_decision,
 )
-from .signal_policy import Signal, SignalPolicy
+from .signal_policy import PolicyGraph, Signal, group_edges, improve
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +58,6 @@ class TimedSignal:
 
 def choose_cycles(signals, limit):
     """Reserve binary states first, then spend the remaining budget in route order."""
-    from dataclasses import replace
 
     def window_start(signal):
         # A light that follows another runs its clock from the previous
@@ -121,7 +121,15 @@ def amber_variants(light, state, distance, speed, deceleration):
 
 
 class CyclePolicy:
-    def __init__(self, graph, stations, speeds, signals, deceleration, bucket_s):
+    def __init__(
+        self,
+        graph: PolicyGraph,
+        stations: Sequence[float],
+        speeds: np.ndarray,
+        signals: Sequence[TimedSignal],
+        deceleration: float,
+        bucket_s: float,
+    ):
         self.graph = graph
         self.edges = graph.edges
         self.stations, self.speeds = np.asarray(stations), np.asarray(speeds)
@@ -388,28 +396,6 @@ class CyclePolicy:
                 expected[3, members] = np.maximum(expected[3, members], values[3])
         return expected
 
-    @staticmethod
-    def _choose(group, onward, price, times, fuel, best, chosen):
-        ids, tail, _, unique, start = group
-        candidate = price[ids] + onward[0]
-        minima = np.minimum.reduceat(candidate, start)
-        improving = minima < best[0, unique]
-        if not improving.any():
-            return
-        origin = unique[improving]
-        threshold = np.full(best.shape[1], np.inf)
-        threshold[origin] = minima[improving]
-        eligible = np.isfinite(candidate) & (candidate == threshold[tail])
-        indices = np.full(best.shape[1], np.iinfo(np.int32).max, dtype=np.int32)
-        np.minimum.at(indices, tail[eligible], np.flatnonzero(eligible))
-        selected = indices[origin]
-        edges = ids[selected]
-        best[:, origin] = onward[:, selected]
-        best[0, origin] = candidate[selected]
-        best[1, origin] += times[edges]
-        best[2:, origin] += fuel[edges]
-        chosen[origin] = edges
-
     def _single_clock(self, stage, index, layer, packed, price):
         from .cycle_kernel import clock_kernel, relax_clock, relax_shortcuts
 
@@ -573,15 +559,11 @@ class CyclePolicy:
                             clocks,
                             pending[dest],
                         )
-                    self._choose(
-                        group,
-                        onward,
-                        price,
-                        edges.time_s,
-                        edges.fuel_kg,
-                        totals,
-                        chosen,
-                    )
+                    improved = improve(group, onward, price, totals, chosen)
+                    if improved is not None:
+                        origin, taken = improved
+                        totals[1, origin] += edges.time_s[taken]
+                        totals[2:, origin] += edges.fuel_kg[taken]
                 if stage in layer:
                     group = layer[stage]
                     if (
@@ -591,10 +573,11 @@ class CyclePolicy:
                     ):
                         ids, tail, head, _, _ = group
                         keep = graph.open_launch(tail, head)
-                        unique, start = np.unique(tail[keep], return_index=True)
-                        group = ids[keep], tail[keep], head[keep], unique, start
+                        group = group_edges(ids[keep], tail[keep], head[keep])
                     if len(group[0]):
-                        SignalPolicy._relax(group, totals, price, totals, chosen)
+                        # These edges only enter coast or launch states. They
+                        # carry no fuel or time and cannot follow each other.
+                        improve(group, totals[:, group[2]], price, totals, chosen)
                 local[key], actions[key] = totals, chosen
                 if stop is not None and len(active) == 1:
                     shared_departure[stopped] = totals, chosen
@@ -735,9 +718,7 @@ class CyclePolicy:
                             "changes": [
                                 (
                                     elapsed,
-                                    COLOURS[clock.colour]
-                                    if self.signals[follower].cycle
-                                    else ("red" if clock else "green"),
+                                    COLOURS[clock.colour],
                                 )
                             ],
                         }

@@ -10,7 +10,7 @@ from motolab.cycle_policy import CyclePolicy, TimedSignal, choose_cycles
 from motolab.domain import Route, Settings
 from motolab.optimizer import solve
 from motolab.signal_cycle import Cycle
-from motolab.signal_policy import Signal, SignalPolicy
+from motolab.signal_policy import PolicyGraph, Signal
 from motolab.storage import BUILTIN, Store, default_draft, simulated_route
 
 
@@ -174,8 +174,8 @@ def chain():
         time_s=np.ones(5),
         fuel_kg=np.zeros(5),
     )
-    signals = [Signal(0, 2, 0.5, 2, 0, 2, False), Signal(1, 4, 0.5, 2, 0, 2, False)]
-    graph = SignalPolicy(edges, 1, 0, 5, np.array([True]), None, signals)
+    signals = [Signal(0, 2, 0.5, 2), Signal(1, 4, 0.5, 2)]
+    graph = PolicyGraph(edges, 1, 0, 5, np.array([True]))
     return graph, signals
 
 
@@ -216,11 +216,9 @@ def test_an_independent_second_light_still_stops_the_rider_sometimes():
 
 def test_the_budget_downgrades_a_whole_wave_together():
     cycle = Cycle((3, 1, 3), 1, False)
-    a = TimedSignal(Signal(0, 2, 0.5, 2, 0, 2, False), cycle, 0, 0, 1, 1, 0)
-    c = TimedSignal(Signal(4, 5, 0.5, 2, 0, 2, False), cycle, 0, 0, 1, 1, 0)
-    b = TimedSignal(
-        Signal(5, 6, 0.5, 2, 0, 2, False), cycle, 0, 0, 1, 1, 0, follows=0, lag_s=4
-    )
+    a = TimedSignal(Signal(0, 2, 0.5, 2), cycle, 0, 0, 1, 1, 0)
+    c = TimedSignal(Signal(4, 5, 0.5, 2), cycle, 0, 0, 1, 1, 0)
+    b = TimedSignal(Signal(5, 6, 0.5, 2), cycle, 0, 0, 1, 1, 0, follows=0, lag_s=4)
     # B follows A, so its clock window runs from A's station (2) to its own
     # (6) and overlaps C's. The budget cannot keep B, so A goes binary too.
     selected = choose_cycles((a, c, b), 32)

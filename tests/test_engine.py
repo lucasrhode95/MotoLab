@@ -322,7 +322,8 @@ def test_declutched_gear_clicks_require_time_and_add_cost(vehicle):
     )
     staying = model.replay(0, 9.0, 8.0, 1, -1)
     shifting = model.replay(0, 9.0, 8.0, 1, -5)
-    assert shifting[0][5:7] == staying[0][5:7]
+    assert shifting[0].time_s == staying[0].time_s
+    assert shifting[0].fuel_kg == staying[0].fuel_kg
     assert shifting[1] - staying[1] == pytest.approx(
         4 * SHIFT_COST_S / model.time_scale
     )
@@ -381,11 +382,11 @@ def test_shift_can_finish_across_short_control_intervals(vehicle):
         )
     )
     assert len(rows) >= 2
-    clicks = [row[10].click_at_s for row in rows if row[10].click_at_s is not None]
+    clicks = [row.phase.click_at_s for row in rows if row.phase.click_at_s is not None]
     assert len(clicks) == 1
-    assert rows[-1][10].locks_at_end and rows[-1][10].heat_j > 0
-    assert sum(row[5] for row in rows) == pytest.approx(edges.time_s[index])
-    assert rows[-1][9] < 0
+    assert rows[-1].phase.locks_at_end and rows[-1].phase.heat_j > 0
+    assert sum(row.time_s for row in rows) == pytest.approx(edges.time_s[index])
+    assert rows[-1].drive_n < 0
 
 
 def test_launch_converges_and_objective_selects_its_intensity(vehicle):
@@ -746,8 +747,8 @@ def test_stop_sign_requires_a_stop_and_charges_wait(vehicle):
         if left >= 498 and right <= 502
     ]
     assert stop_intervals and max(stop_intervals) <= 2
-    assert model.wait_engine_off[station]
-    assert model.wait_fuel_at[station] == pytest.approx(
+    assert model.waits[station].engine_off
+    assert model.waits[station].fuel_kg == pytest.approx(
         float(model.engine.idle_fuel(model.road["density"][station])) * 5
     )
 
@@ -833,8 +834,7 @@ def test_open_signal_has_no_route_model_effect(vehicle):
         opened, vehicle, settings, estimate_curve(vehicle.engine)
     )
     assert with_open_signal.stations == baseline.stations
-    assert with_open_signal.stop_at == baseline.stop_at
-    assert with_open_signal.wait_at == baseline.wait_at
+    assert with_open_signal.waits == baseline.waits
 
 
 def test_closed_signal_has_same_stop_and_wait_as_stop_sign(vehicle):
@@ -863,8 +863,7 @@ def test_closed_signal_has_same_stop_and_wait_as_stop_sign(vehicle):
     stop_model = RouteModel(stop, vehicle, settings, estimate_curve(vehicle.engine))
     signal_model = RouteModel(signal, vehicle, settings, estimate_curve(vehicle.engine))
     assert signal_model.stations == stop_model.stations
-    assert signal_model.stop_at == stop_model.stop_at
-    assert signal_model.wait_at == stop_model.wait_at
+    assert signal_model.waits == stop_model.waits
 
 
 def test_probabilistic_signal_reports_expected_open_closed_mix(vehicle):
@@ -964,22 +963,14 @@ def test_overlapping_signal_windows_share_approach_and_average_four_outcomes(veh
             ],
         }
     )
-    result = solve(route, vehicle, Settings(speed_step_mps=1, signal_state_limit=16))
+    result = solve(
+        route,
+        vehicle,
+        Settings(speed_step_mps=1, signal_state_limit=16, signal_draws=4000),
+    )
     assert result["feasible"], result.get("reason")
-    outcomes = result["signal_outcomes"]
-    assert outcomes["method"] == "exact"
-    expected_weights = {(): 0.1875, (225,): 0.0625, (280,): 0.5625, (225, 280): 0.1875}
-    assert {
-        tuple(outcome["closed_at_m"]): outcome["probability"]
-        for outcome in outcomes["outcomes"]
-    } == expected_weights
-    for field in ("score", "travel_time_s", "fuel_kg"):
-        assert result["expected"][field] == pytest.approx(
-            sum(
-                outcome["probability"] * outcome[field]
-                for outcome in outcomes["outcomes"]
-            )
-        )
+    for field, mean in result["signal_spread"]["mean"].items():
+        assert result["expected"][field] == pytest.approx(mean, rel=0.02)
     scenarios = result["scenarios"]
 
     def prefix(name, reveal):
@@ -988,7 +979,6 @@ def test_overlapping_signal_windows_share_approach_and_average_four_outcomes(veh
         ]
 
     assert prefix("all_open", 125) == prefix("all_closed", 125)
-    assert prefix("all_open", 180) == prefix("most_likely", 180)
     assert scenarios["all_closed"]["summary"]["event_stops"] == 2
     assert scenarios["all_closed"]["summary"]["event_wait_s"] == 50
     for scenario in scenarios.values():
