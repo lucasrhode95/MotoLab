@@ -589,7 +589,7 @@ on narrow screens and keep chart rows tall enough to read and edit.
 | --- | --- |
 | Vehicle | Select or edit a profile by part. Each profile can include a free-text description and sources; a **Sources** link after the description opens them in a dialog. The drawing keeps its height and stays in view while the form scrolls. |
 | Route | Set a manual distance or preview a road path, edit conditions, speed targets, road-condition sections and stop/signal events, toggle speed targets, set an optional arrival target, and transfer route JSON through the actions menu. |
-| Simulation | Configure Trip, Rider, Road & weather, Traffic signals, and Solver settings. |
+| Simulation | Configure Trip, Driver, Road & weather, Traffic signals, and Solver settings. |
 | Results | Show the saved plan, let the chart cursor locate it on the map, and export its route or result. |
 
 ### Route workspace

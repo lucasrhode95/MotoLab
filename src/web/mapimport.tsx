@@ -1,7 +1,8 @@
+import { Check as CheckIcon, Circle, GripVertical, Minus, Plus, Settings2, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AddressSearch } from "./addresssearch";
 import type { Endpoint } from "./addresssearch";
-import { Balloon, Check, Info, Notice, Numeric } from "./inputs";
+import { Balloon, Check, Field, IconButton, Info, Notice, Numeric } from "./inputs";
 import { api, bounds, speedTargetCoverage } from "./model";
 import type { ImportJob, ImportStepKey, ImportStepState, Route, RouteEvent, Track, Waypoint } from "./model";
 import { PointBadge, RouteMap, pointKind, valueOnTrack } from "./routemap";
@@ -18,12 +19,6 @@ function storedAutoDraw() {
   try { return localStorage.getItem(autoDrawKey) !== "off"; } catch { return true; }
 }
 
-function DragHandleIcon() {
-  return <svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true">
-    {[3, 8, 13].flatMap(y => [<circle key={`a${y}`} cx="3.5" cy={y} r="1.4" />, <circle key={`b${y}`} cx="8.5" cy={y} r="1.4" />])}
-  </svg>;
-}
-
 const importSteps: { key: ImportStepKey; label: string }[] = [
   { key: "route", label: "Road route" },
   { key: "map", label: "Traffic lights and stop signs" },
@@ -32,11 +27,12 @@ const importSteps: { key: ImportStepKey; label: string }[] = [
   { key: "assemble", label: "Building the route" },
 ];
 
+const stepIcons = { pending: Circle, done: CheckIcon, failed: X, skipped: Minus } as const;
+
 function StepIcon({ state }: { state: ImportStepState }) {
   if (state === "running") return <span className="spinner step-icon" aria-hidden="true" />;
-  return <span className={`step-icon ${state}`} aria-hidden="true">
-    {state === "done" ? "✓" : state === "failed" ? "✕" : state === "skipped" ? "–" : "○"}
-  </span>;
+  const Icon = stepIcons[state];
+  return <Icon className="step-icon" aria-hidden="true" />;
 }
 
 /** The five import steps, in the order the importer runs them. */
@@ -88,14 +84,6 @@ function nearestDistance(track: Track, spot: Spot) {
     if (gap < best) { best = gap; at = distance; }
   }
   return at;
-}
-
-function CogIcon() {
-  return <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <circle cx="10" cy="10" r="2.6" stroke="currentColor" strokeWidth="1.6" />
-    <path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M4.7 15.3l1.6-1.6M13.7 6.3l1.6-1.6"
-      stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-  </svg>;
 }
 
 /**
@@ -404,20 +392,20 @@ export function MapPage({ track, waypoints = [], minSpeedFraction, leave, import
                   // Keep the keyboard on the row that moved.
                   const list = event.currentTarget.closest(".point-list");
                   requestAnimationFrame(() => list?.querySelectorAll<HTMLButtonElement>(".drag-handle")[to]?.focus());
-                }}><DragHandleIcon /></button>
+                }}><GripVertical aria-hidden="true" /></button>
               {typeof ref === "number" ? <div className="stop-row">
                 {search}
                 <Numeric label="Wait (s)" min={0} max={3600} step={1} value={row.wait} disabled={busy}
                   help="How long the trip halts here before it drives on. 0 passes through without stopping: use it to steer the road a different way."
                   change={value => { if (value !== null) changeWait(ref, value); }} />
-                <button type="button" className="icon-button" disabled={busy} aria-label={`Remove stop ${ref + 1}`}
-                  onClick={() => changeStops(previous => previous.filter((_, index) => index !== ref))}>×</button>
+                <IconButton icon={Trash2} label={`Remove stop ${ref + 1}`} disabled={busy}
+                  onClick={() => changeStops(previous => previous.filter((_, index) => index !== ref))} />
               </div> : search}
             </div>;
           })}</div>
           <div className="point-actions">
             {stops.length < maxStops && <button type="button" disabled={busy}
-              onClick={() => changeStops(previous => [...previous, { point: null, wait: defaultWait }])}>＋ Add stop</button>}
+              onClick={() => changeStops(previous => [...previous, { point: null, wait: defaultWait }])}><Plus aria-hidden="true" />Add stop</button>}
             <Info label="route points" help={<>
               <p>Click the map to set the start, the destination or a stop there. Drag a point on the map to move it.</p>
               <p>Drag the handles to reorder the points.</p>
@@ -428,13 +416,13 @@ export function MapPage({ track, waypoints = [], minSpeedFraction, leave, import
         <div className="map-options">
           <Check label="Include weather forecast" help="Temperature, air pressure, wind, and rain along the route. Without it, the route uses standard air and no wind."
             checked={weather} change={value => changeOption(() => setWeather(value))} />
-          {weather && <label className="departure">Departure
+          {weather && <Field label="Departure"
+            help="When the trip starts, in your local time. Each point on the route takes the forecast for the hour the vehicle gets there. The forecast reaches about 16 days ahead.">
             <input type="datetime-local" value={departure} disabled={busy}
               onChange={e => { const value = e.target.value; changeOption(() => setDeparture(value)); }} />
-            <Info label="Departure" help="When the trip starts, in your local time. Each point on the route takes the forecast for the hour the motorcycle gets there. The forecast reaches about 16 days ahead." />
-          </label>}
+          </Field>}
           <details className="map-advanced">
-            <summary><CogIcon />Advanced</summary>
+            <summary><Settings2 aria-hidden="true" />Advanced</summary>
             <div className="controls">
               <Numeric label="Minimum speed (% of the limit)" min={0} max={100} step={1} value={minShare} disabled={busy}
                 help="Slowest pace you expect in traffic, as a share of each road's speed limit. The route uses it as the minimum speed wherever the map gives a limit."

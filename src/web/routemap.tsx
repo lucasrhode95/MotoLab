@@ -27,6 +27,20 @@ export function valueOnTrack(track: Track, distance: number): Spot {
   return { lat: startLat + (lat - startLat) * share, lng: startLng + deltaLng * share };
 }
 
+const octagon = "M7.6 2h8.8L22 7.6v8.8L16.4 22H7.6L2 16.4V7.6z";
+/** Name and road sign of each route event, shared by the map and the charts. */
+export const eventKinds: Record<RouteEvent["kind"], { label: string; sign: string }> = {
+  traffic_light: { label: "Traffic light", sign: '<rect x="6" y="1" width="12" height="22" rx="4" fill="#26343e" stroke="#fff"/><circle cx="12" cy="6" r="2.7" fill="#f0605a"/><circle cx="12" cy="12" r="2.7" fill="#f2b84b"/><circle cx="12" cy="18" r="2.7" fill="#39bd8b"/>' },
+  stop_sign: { label: "Stop sign", sign: `<path d="${octagon}" fill="#d23b35" stroke="#fff" stroke-width="1.5"/><path d="M6.5 12h11" stroke="#fff" stroke-width="3"/>` },
+  give_way: { label: "Give way", sign: '<path d="M2.5 4h19L12 21z" fill="#fff" stroke="#d23b35" stroke-width="3" stroke-linejoin="round"/>' },
+  level_crossing: { label: "Level crossing", sign: '<path d="M4 5l16 14M20 5L4 19" stroke="#d23b35" stroke-width="6.5"/><path d="M4 5l16 14M20 5L4 19" stroke="#fff" stroke-width="3.5"/>' },
+};
+const eventSign = (kind: RouteEvent["kind"]) => `<svg class="event-sign" viewBox="0 0 24 24" fill="none" aria-hidden="true">${eventKinds[kind].sign}</svg>`;
+
+export function EventSign({ kind }: { kind: RouteEvent["kind"] }) {
+  return <span aria-hidden="true" className="event-sign-holder" dangerouslySetInnerHTML={{ __html: eventSign(kind) }} />;
+}
+
 /** A stop on the map: its index in the stop list and its wait, where 0 passes through. */
 export type StopSpot = Spot & { index: number; wait: number };
 const noSpots: StopSpot[] = [];
@@ -195,15 +209,11 @@ export function RouteMap({ label = "Route map", track = emptyTrack, distance = n
     group.clearLayers();
     for (const event of events) {
       const spot = valueOnTrack(track, event.distance_m);
-      const label = event.kind === "traffic_light" ? "Traffic light" : event.kind === "stop_sign" ? "Stop sign"
-        : event.kind === "give_way" ? "Give way" : "Level crossing";
-      const symbol = event.kind === "traffic_light" ? "🚦" : event.kind === "stop_sign" ? "🛑"
-        : event.kind === "give_way" ? "▽" : "🚧";
       L.marker([spot.lat, spot.lng], {
-        icon: L.divIcon({ className: "route-event-pin", html: symbol, iconSize: [26, 26], iconAnchor: [13, 13] }),
+        icon: L.divIcon({ className: "route-event-pin", html: eventSign(event.kind), iconSize: [26, 26], iconAnchor: [13, 13] }),
       }).addTo(group).bindTooltip(() => {
         const tooltip = document.createElement("span");
-        tooltip.textContent = label + (event.source ? " · " + event.source : "");
+        tooltip.textContent = eventKinds[event.kind].label + (event.source ? " · " + event.source : "");
         return tooltip;
       });
     }

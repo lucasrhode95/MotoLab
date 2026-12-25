@@ -1,12 +1,13 @@
+import { RotateCcw } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Field, Numeric } from "./inputs";
+import { Field, IconButton, Numeric } from "./inputs";
 import { objectiveLabel } from "./model";
 import type { Objective, Settings } from "./model";
 
 export const simulationGroups = {
   Trip: ["objective", "fuel_weight", "start_speed_mps", "finish", "payload_kg", "initial_fuel_l"],
-  Rider: ["launch_release_time_s", "launch_max_accel_mps2", "clutch_penalty_ml", "brake_threshold", "corner_threshold", "high_rpm_threshold", "lug_ceiling_fraction", "lug_load_threshold", "below_weight", "above_weight", "reference_weight", "reference_deadband"],
+  Driver: ["launch_release_time_s", "launch_max_accel_mps2", "clutch_penalty_ml", "brake_threshold", "corner_threshold", "high_rpm_threshold", "lug_ceiling_fraction", "lug_load_threshold", "below_weight", "above_weight", "reference_weight", "reference_deadband"],
   "Road & weather": ["wet_grip_multiplier", "drying_time_hours"],
   "Traffic signals": ["event_visibility_m", "stop_deceleration_mps2", "traffic_light_cycle_s", "traffic_light_green_share", "traffic_light_wait_s", "stop_sign_wait_s"],
   Solver: ["step_min_m", "step_max_m", "interval_budget", "speed_step_mps", "continuous_speeds", "signal_bucket_s", "signal_state_limit", "signal_draws"],
@@ -30,7 +31,7 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
       {input}
       {changed(key) && <div className="setting-change">
         <span title="Custom value" aria-label="Custom value">●</span>
-        {!readonly && <button type="button" aria-label={`Reset ${label}`} title={`Reset ${label}`} onClick={() => set(key, defaults[key])}>↶</button>}
+        {!readonly && <IconButton icon={RotateCcw} label={`Reset ${label}`} onClick={() => set(key, defaults[key])} />}
       </div>}
     </div>;
   const numeric = (key: NumericKey, label: string, min: number, max: number, options: {
@@ -65,16 +66,16 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
           {field("finish", "Finish", <Field label="Finish" help="How the trip must end at the destination. Rolling: any speed, but at least the minimum speed target there. Finish at starting speed: at least the starting speed, so plans can't save fuel by slowing down before the line. Stopped: at a standstill."><select value={settings.finish} disabled={readonly} onChange={e => set("finish", e.target.value as Settings["finish"])}>
             <option value="rolling">Rolling finish</option><option value="start_speed">Finish at starting speed</option><option value="stop">Stopped finish</option>
           </select></Field>)}
-          {numeric("payload_kg", "Rider and cargo (kg)", 0, 600, { help: "Everything carried besides the motorcycle and its fuel: rider, passenger and luggage." })}
+          {numeric("payload_kg", "People and cargo (kg)", 0, 600, { help: "Everyone and everything on board besides the vehicle and its fuel, the driver included." })}
           {numeric("initial_fuel_l", "Starting fuel (L)", 0.001, 200, { optional: true, help: "Fuel in the tank at the start. It adds mass, and the plan cannot burn more than this. Blank ignores fuel mass and the fuel limit. Values above the tank capacity use the capacity." })}
         </div>
         {tankCapacity !== undefined && (settings.initial_fuel_l ?? 0) > tankCapacity && <small>The simulation uses the {tankCapacity} L tank capacity.</small>}
       </>}
-      {section === "Rider" && <>
+      {section === "Driver" && <>
         <div className="form-grid">
           {numeric("launch_release_time_s", "Minimum launch clutch release time (s)", 0.1, 10, { optional: true, step: 0.1, help: "From a standing start, the clutch slips for at least this long before it fully engages. Blank lets the solver pick the slip time." })}
           {numeric("launch_max_accel_mps2", "Comfortable launch acceleration (m/s²)", 0.1, 20, { optional: true, step: 0.1, help: "Highest acceleration while the clutch slips at a standing start, for a smooth take-off. Blank sets no extra limit." })}
-          {numeric("clutch_penalty_ml", "Clutch cycle penalty (mL)", 0, 50, { help: "Cost added each time the clutch opens to coast and closes again, counted as if it burned this much fuel. It stands for rider effort and wear. Higher values mean fewer coast-and-pulse cycles. 0 makes cycling free." })}
+          {numeric("clutch_penalty_ml", "Clutch cycle penalty (mL)", 0, 50, { help: "Cost added each time the clutch opens to coast and closes again, counted as if it burned this much fuel. It stands for driver effort and wear. Higher values mean fewer coast-and-pulse cycles. 0 makes cycling free." })}
           {numeric("brake_threshold", "Braking penalty starts at (%)", 0, 100, { optional: true, scale: 100, help: "Braking harder than this share of the brakes' full force counts against the plan, more the harder it brakes. It keeps the ride comfortable; it is not a limit. Blank uses 25% Economy, 30% Balanced or 50% Performance." })}
           {numeric("corner_threshold", "Cornering penalty starts at (%)", 0, 100, { optional: true, scale: 100, help: "Cornering faster than this share of the tires' sideways grip counts against the plan, more the closer it gets to the limit. Blank uses 25% Economy, 30% Balanced or 45% Performance." })}
           {numeric("high_rpm_threshold", "High-RPM penalty starts at (% of redline)", 0, 100, { scale: 100, help: "Revving above this share of the redline counts against the plan, more the closer it gets to the redline. 85% of a 9,500 RPM redline starts at about 8,100 RPM." })}
@@ -83,8 +84,8 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
         </div>
         <h3>Speed penalties</h3>
         <div className="form-grid">
-          {numeric("below_weight", "Below minimum", 0, 10000, { disabled: !settings.use_speed_targets, help: "How strongly riding slower than the minimum speed target counts against the plan. The cost grows with the square of the shortfall and with the time spent there. 0 ignores the minimum." })}
-          {numeric("above_weight", "Above maximum", 0, 10000, { disabled: !settings.use_speed_targets, help: "How strongly riding faster than the maximum speed target counts against the plan. The cost grows with the square of the excess and with the time spent there. 0 ignores the maximum." })}
+          {numeric("below_weight", "Below minimum", 0, 10000, { disabled: !settings.use_speed_targets, help: "How strongly driving slower than the minimum speed target counts against the plan. The cost grows with the square of the shortfall and with the time spent there. 0 ignores the minimum." })}
+          {numeric("above_weight", "Above maximum", 0, 10000, { disabled: !settings.use_speed_targets, help: "How strongly driving faster than the maximum speed target counts against the plan. The cost grows with the square of the excess and with the time spent there. 0 ignores the maximum." })}
           {numeric("reference_weight", "Deviation from average", 0, 10000, { disabled: !settings.use_speed_targets, help: "How strongly straying from the average speed target, beyond the tolerance, counts against the plan. Keep it low so the plan can still pulse and glide around the average. 0 ignores the average." })}
           {numeric("reference_deadband", "Average speed tolerance (±%)", 0, 100, { scale: 100, disabled: !settings.use_speed_targets,
             help: "Speeds this close to the average speed target cost nothing. At 50 km/h, 10% gives 45–55 km/h. The minimum and maximum still count." })}
@@ -95,8 +96,8 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
         {numeric("drying_time_hours", "Drying time (hours)", 0.1, 48, { help: "Hours after the rain stops until the road is dry again. Grip climbs in a straight line from the wet grip to full dry grip over this time." })}
       </div>}
       {section === "Traffic signals" && <div className="form-grid">
-        {numeric("event_visibility_m", "Traffic signal visibility (m)", 20, 1000, { help: "How far before a traffic light the rider sees its colour. From there the plan reacts to what it shows: keep going, coast or brake. Longer distances let the plan adapt earlier but take longer to solve." })}
-        {numeric("stop_deceleration_mps2", "Comfortable braking at amber (m/s²)", 0.1, 10, { help: "Braking the rider accepts when a light turns amber. If the motorcycle can stop before the line at this rate, it stops. If not, it goes on only if it can cross before red. 3 m/s² is firm but calm." })}
+        {numeric("event_visibility_m", "Traffic signal visibility (m)", 20, 1000, { help: "How far before a traffic light the driver sees its colour. From there the plan reacts to what it shows: keep going, coast or brake. Longer distances let the plan adapt earlier but take longer to solve." })}
+        {numeric("stop_deceleration_mps2", "Comfortable braking at amber (m/s²)", 0.1, 10, { help: "Braking the driver accepts when a light turns amber. If the vehicle can stop before the line at this rate, it stops. If not, it goes on only if it can cross before red. 3 m/s² is firm but calm." })}
         {numeric("traffic_light_cycle_s", "Signal cycle (s)", 30, 300, { help: "Default cycle of a traffic light (green + amber + red), for lights that set none." })}
         {numeric("traffic_light_green_share", "Signal green share (%)", 1, 99, { scale: 100, help: "Default share of the cycle that is green, for lights that set none. Red is what is left after green and amber." })}
         {numeric("traffic_light_wait_s", "Fixed closed signal wait (s)", 0, 600, { help: "Seconds stopped at a light set to Always closed, or a red light in the simpler model, when the light sets no wait and no cycle. With a cycle, the wait is half of the time that is not green." })}

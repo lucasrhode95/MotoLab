@@ -304,8 +304,8 @@ braking capacity, and the shared grip budget in corners. The forecast
 estimates road wetness from hourly rainfall. Missing rain data uses the dry
 baseline. Surface materials and standing water are outside this estimate.
 
-Simulation settings are grouped into Trip, Rider, Road & weather, Traffic
-signals, and Solver. Rider braking and cornering thresholds use the objective
+Simulation settings are grouped into Trip, Driver, Road & weather, Traffic
+signals, and Solver. Driver braking and cornering thresholds use the objective
 defaults when the overrides are blank. For timed signals, Results can select
 a seed and recompute the Monte Carlo spread over a subset of the saved
 sampling bank. The saved bank size is configured in Solver. This keeps the
@@ -388,7 +388,7 @@ weighted quadratic deviations below the minimum, above the maximum, and
 from the average. Average-speed deviations within ±10% of the tracking target
 carry no tracking cost by default. Beyond that, the cost grows with the square
 of the excess. The minimum and maximum penalties still apply. Set the tolerance
-in Simulation → Rider, where 0% tracks the exact target. The average deviation
+in Simulation → Driver, where 0% tracks the exact target. The average deviation
 uses speed clamped to the band.
 The average is the expected traffic speed and may lie outside the authored
 limits, for example in a jam or where traffic exceeds the posted limit.

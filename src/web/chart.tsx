@@ -1,6 +1,7 @@
+import { ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent, ReactNode } from "react";
-import { Info } from "./inputs";
+import { IconButton, Info } from "./inputs";
 import { bounds, number } from "./model";
 
 /** Visible horizontal window, in route distance or time units. */
@@ -242,8 +243,8 @@ export function ZoomControls({ zoom, select = true }: { zoom: Zoom; select?: boo
   return <div className="zoom-controls">
     <small>{select ? "Drag across a chart to zoom. " : ""}Ctrl + scroll or pinch zooms, Shift + scroll pans.</small>
     <div className="zoom-buttons" role="group" aria-label="Chart zoom">
-      <button type="button" aria-label="Zoom out" disabled={!zoom.zoomed} onClick={() => zoom.zoomAt(center, 2)}>−</button>
-      <button type="button" aria-label="Zoom in" onClick={() => zoom.zoomAt(center, 0.5)}>+</button>
+      <IconButton icon={ZoomOut} label="Zoom out" disabled={!zoom.zoomed} onClick={() => zoom.zoomAt(center, 2)} />
+      <IconButton icon={ZoomIn} label="Zoom in" onClick={() => zoom.zoomAt(center, 0.5)} />
       <button type="button" disabled={!zoom.zoomed} onClick={zoom.reset}>Reset zoom</button>
     </div>
   </div>;

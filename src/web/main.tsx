@@ -1,8 +1,9 @@
+import { CarFront, ChartLine, ChevronDown, Gauge, Play, Plus, Route as RouteIcon, Save, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { Advanced } from "./advanced";
-import { Field, SearchPicker } from "./inputs";
+import { Field, IconButton, SearchPicker } from "./inputs";
 import { MapPage } from "./mapimport";
 import { api, isPending, objectiveLabel, projectPath, runPath } from "./model";
 import type { Draft, Profile, Project, ProjectDetail, Result, Run, RunInfo, Settings } from "./model";
@@ -13,6 +14,7 @@ import "./style.css";
 
 const tabs = ["Results", "Route", "Vehicle", "Simulation"] as const;
 type Tab = typeof tabs[number];
+const tabIcons = { Results: ChartLine, Route: RouteIcon, Vehicle: CarFront, Simulation: SlidersHorizontal } as const;
 type Location = { project?: string; run?: string; map: boolean; draft: boolean; url: string };
 const readLocation = (): Location => readLocationOf(window.location.pathname + window.location.search);
 function readLocationOf(url: string): Location {
@@ -24,29 +26,13 @@ function readLocationOf(url: string): Location {
 }
 type Navigate = (url: string, replace?: boolean) => boolean;
 
-function ChartIcon() {
-  return <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <path d="M3.5 3.5v13h13M6.5 12l3-3 2.5 1.5 4-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>;
-}
-function PlayIcon() {
-  return <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5l9 5.5-9 5.5z" fill="currentColor" /></svg>;
-}
-
-function SaveIcon() {
-  return <svg width="17" height="17" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-    <path d="M4 3.5h9.5l3 3V16a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-    <path d="M6.5 3.5v4h6v-4M6.5 16.5v-5h7v5" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-  </svg>;
-}
-
 /** The project name as a menu that searches and opens other projects. */
 function ProjectSwitcher({ project, navigate }: { project: Project; navigate: Navigate }) {
   const [projects, setProjects] = useState<Project[]>();
   const [error, setError] = useState("");
   return <SearchPicker className="project-switcher" searchLabel="Find a project" placeholder="Project name"
     summaryLabel={`Project: ${project.name}. Switch project`}
-    summary={<><h1>{project.name}</h1><span aria-hidden="true" className="caret">▾</span></>}
+    summary={<><h1>{project.name}</h1><ChevronDown aria-hidden="true" className="caret" /></>}
     onOpen={() => {
       setError("");
       api<Project[]>("/projects").then(setProjects).catch(problem => setError((problem as Error).message));
@@ -79,12 +65,15 @@ function Layout({ children, navigate, tab, setTab, action, project }: {
   return <div className="shell">
     <header className="site-header">
       <a className="brand" href="/" onClick={home} aria-label={project ? "MotoLab projects" : undefined}><span aria-hidden="true" className="brand-mark">
-        <svg width="19" height="19" viewBox="0 0 22 22" fill="none"><path d="M3 14.5a8 8 0 1 1 16 0M11 13.5l4-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /><circle cx="11" cy="14" r="1.5" fill="currentColor" /></svg>
+        <Gauge />
       </span>{!project && "MotoLab"}</a>
       {project && <ProjectSwitcher project={project} navigate={navigate} />}
       {tab && <nav aria-label="Project workspace" className="tabs">
-        {tabs.map(next => <button key={next} className={next === "Results" ? "results-tab" : undefined} aria-current={tab === next ? "page" : undefined}
-          onClick={() => setTab?.(next)}>{next === "Results" && <ChartIcon />}{next}</button>)}
+        {tabs.map(next => {
+          const Icon = tabIcons[next];
+          return <button key={next} className={next === "Results" ? "results-tab" : undefined} aria-current={tab === next ? "page" : undefined}
+            onClick={() => setTab?.(next)}><Icon aria-hidden="true" />{next}</button>;
+        })}
       </nav>}
       {action && <div className="header-action">{action}</div>}
     </header>
@@ -128,7 +117,7 @@ function Landing({ navigate }: { navigate: Navigate }) {
   return <Layout navigate={navigate}>
     <main className="landing">
       <div className="page-heading"><h1>Projects</h1>
-        <button className="primary" onClick={() => { setName(""); setError(""); dialog.current?.showModal(); }}>＋ New project</button>
+        <button className="primary" onClick={() => { setName(""); setError(""); dialog.current?.showModal(); }}><Plus aria-hidden="true" />New project</button>
       </div>
       {error && !dialog.current?.open && <p className="error" role="alert">{error}</p>}
       {!projects && !error && <p role="status">Loading projects…</p>}
@@ -143,13 +132,12 @@ function Landing({ navigate }: { navigate: Navigate }) {
             </time></div>
             {project.vehicle_name ? <small>{project.vehicle_name}</small> : <small className="warning">Vehicle unavailable</small>}
           </a>
-          <button type="button" className="icon-button delete-project" aria-label={`Delete ${project.name}`}
-            disabled={busy} onClick={() => void remove(project)}>×</button>
+          <IconButton icon={Trash2} className="delete-project" label={`Delete ${project.name}`} disabled={busy} onClick={() => void remove(project)} />
         </li>)}
       </ul>}
       <dialog ref={dialog}>
         <form className="controls" onSubmit={create}><h2>New project</h2>
-          <Field label="Project name" help="A name to find the project by. A project holds one route, motorcycle and settings, plus its saved runs."><input autoFocus required value={name} maxLength={80} onChange={e => setName(e.target.value)} /></Field>
+          <Field label="Project name" help="A name to find the project by. A project holds one route, vehicle and settings, plus its saved runs."><input autoFocus required value={name} maxLength={80} onChange={e => setName(e.target.value)} /></Field>
           {error && <p role="alert" className="error">{error}</p>}
           <div className="actions"><button type="button" onClick={() => dialog.current?.close()}>Cancel</button>
             <button className="primary" type="submit" disabled={busy || !name.trim()}>Create project</button></div>
@@ -162,7 +150,7 @@ function Landing({ navigate }: { navigate: Navigate }) {
 function RunPicker({ runs, run, pick }: { runs: Run[]; run?: Run; pick: (run?: Run) => void }) {
   const date = (item: Run) => new Date(item.created_at).toLocaleString();
   return <SearchPicker className="run-picker" searchLabel="Find a run" placeholder="Number, objective, date, or status"
-    summary={run ? `Run ${run.number} · ${objectiveLabel[run.objective]}` : "Draft settings"}>
+    summary={<>{run ? `Run ${run.number} · ${objectiveLabel[run.objective]}` : "Draft settings"}<ChevronDown aria-hidden="true" className="caret" /></>}>
     {(query, close) => {
       const choose = (item?: Run) => { pick(item); close(); };
       const results = runs.filter(item => {
@@ -346,10 +334,9 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef, mapPendingRe
     <span className={`draft-state ${state.key}`} title={state.help}>{state.label}</span>
     <RunPicker runs={detail.runs} run={run} pick={pick} />
     {runId ? <button disabled={!current || busy} title="Replace the draft with this run's settings" onClick={() => void copy()}>Use as draft</button>
-      : <button className="icon-button save-button" disabled={!editableDirty || busy} aria-label="Save draft" title="Save draft"
-        onClick={() => void saveDraft()}><SaveIcon /></button>}
+      : <IconButton icon={Save} label="Save draft" disabled={!editableDirty || busy} onClick={() => void saveDraft()} />}
     <button className="primary run-button" aria-label="Run simulation" onClick={() => void submit()} disabled={!!runId || busy || activeRun || vehicleDirty}>
-      <PlayIcon />Run<span className="wide-only">&nbsp;simulation</span>
+      <Play aria-hidden="true" fill="currentColor" /><span>Run<span className="wide-only"> simulation</span></span>
     </button>
   </>}>
     {error && <p className="error top-error" role="alert">{error}</p>}

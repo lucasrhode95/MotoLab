@@ -51,7 +51,8 @@ label > input:not([type="checkbox"]), label > select, label > textarea { width: 
 .field { position: relative; min-width: 0; }
 .has-help .field-title { padding-inline-end: 1.4rem; }
 .field .field-info { position: absolute; top: -.06rem; right: 0; }
-button.field-info { width: 1.18rem; min-height: 1.18rem; padding: 0; border-radius: 50%; color: var(--accent); font: 700 .73rem/1 system-ui, sans-serif; }
+button.field-info { width: 1.18rem; min-height: 1.18rem; padding: 0; border-radius: 50%; border: 0; background: none; color: var(--accent); }
+button.field-info .lucide { width: 1rem; height: 1rem; }
 button.field-info[aria-expanded="true"] { background: var(--accent-muted); border-color: var(--accent); }
 textarea { resize: vertical; }
 .balloon { position: fixed; inset: auto; margin: 0; width: min(24rem, calc(100vw - 16px)); max-height: min(28rem, calc(100dvh - 16px)); overflow: auto; padding: .65rem .8rem; color: var(--text); background: var(--panel); border: 1px solid var(--divider); border-radius: .5rem; box-shadow: 0 12px 36px var(--shadow); font-size: .85rem; line-height: 1.5; }
@@ -73,7 +74,6 @@ dialog::backdrop { background: #080e14a3; }
 .map-page-scroll { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: .9rem; padding-right: .2rem; }
 .map-points { display: grid; gap: .55rem; }
 .map-options { display: grid; gap: .6rem; padding-top: .75rem; border-top: 1px solid var(--divider); }
-.map-options .departure { display: grid; gap: .25rem; }
 .map-advanced summary { display: flex; align-items: center; gap: .4rem; cursor: pointer; color: var(--muted); }
 .map-advanced[open] summary { color: var(--text); }
 .map-advanced > .controls { margin-top: .6rem; }
@@ -128,7 +128,7 @@ button.drag-handle:active { cursor: grabbing; }
 .notice-body small { color: var(--text); overflow-wrap: anywhere; }
 .notice-action { margin-top: .2rem; }
 .notice .icon-button { flex: none; margin: -.25rem -.3rem 0 0; }
-.route-event-pin { display: grid; place-items: center; background: transparent; border: 0; font-size: 1.3rem; text-shadow: 0 1px 3px #fff, 0 1px 4px #000; }
+.route-event-pin { display: grid; place-items: center; background: transparent; border: 0; filter: drop-shadow(0 1px 2px #0009); }
 .route-events-editor { position: relative; min-width: 0; }
 .road-condition-editor { position: relative; min-width: 0; display: grid; }
 .road-override { display: flex; align-items: center; gap: .6rem; margin-left: auto; font-size: .8rem; color: var(--muted); }
@@ -192,20 +192,19 @@ button.drag-handle:active { cursor: grabbing; }
 .run-button { white-space: nowrap; padding-block: calc(.44rem - 1px) calc(.44rem + 1px); }
 .project-switcher { position: relative; z-index: 7; min-width: 0; }
 .project-switcher > summary { display: flex; align-items: center; gap: .4rem; padding: .3rem .5rem; margin-left: -.35rem; border: 1px solid transparent; border-radius: .42rem; cursor: pointer; list-style: none; }
-.project-switcher > summary::-webkit-details-marker { display: none; }
 .project-switcher > summary:hover, .project-switcher[open] > summary { border-color: var(--divider); background: var(--panel); }
 .project-switcher h1 { margin: 0; font-size: 1.15rem; font-weight: 750; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.project-switcher .caret { color: var(--muted); font-size: .8rem; }
+.caret { color: var(--muted); }
 .project-switcher .picker-menu { left: 0; right: auto; }
 .draft-state { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; color: var(--muted); white-space: nowrap; }
 .draft-state::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
 .draft-state.saved::before { background: var(--accent); }
 .draft-state.unsaved { color: #fbb36a; }
-.save-button { padding-inline: .5rem; }
 .actions { display: flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
 /* Header menus open over the chart's event markers (4–5) and editors (5–6). */
 .run-picker { z-index: 7; position: relative; }
-.run-picker > summary { white-space: nowrap; border: 1px solid var(--divider); padding: .5rem .63rem; border-radius: .42rem; background: var(--field); font-size: .9rem; }
+.run-picker > summary::-webkit-details-marker, .project-switcher > summary::-webkit-details-marker { display: none; }
+.run-picker > summary { display: flex; align-items: center; gap: .4rem; list-style: none; white-space: nowrap; border: 1px solid var(--divider); padding: .5rem .63rem; border-radius: .42rem; background: var(--field); font-size: .9rem; }
 .picker-menu { position: absolute; width: min(24rem, 91vw); right: 0; top: calc(100% + .4rem); z-index: 4; box-shadow: 0 14px 32px var(--shadow); padding: .65rem !important; }
 .picker-menu ul { padding: 0; list-style: none; margin: .35rem 0 0; max-height: 18rem; overflow-y: auto; }
 .picker-menu li + li { margin-top: .3rem; }
@@ -251,8 +250,8 @@ button.map-cta strong { font-size: 1.25rem; color: var(--accent); }
 button.map-cta span { max-width: 17rem; color: var(--text); font-size: .88rem; }
 button.map-cta small { max-width: 17rem; color: var(--muted); }
 button.map-cta:hover:not(:disabled) { background: var(--accent-muted); }
-.riding-plan summary h2 { display: inline; margin-inline-start: .2rem; }
-.riding-plan .controls { margin-top: .82rem; }
+.driving-plan summary h2 { display: inline; margin-inline-start: .2rem; }
+.driving-plan .controls { margin-top: .82rem; }
 .charts-panel { display: flex; flex-direction: column; gap: .55rem; }
 .profile-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; }
 .profile-tabs { display: flex; gap: .24rem; padding: .18rem; border: 1px solid var(--divider); border-radius: .5rem; background: var(--field); }
@@ -322,7 +321,10 @@ button.marker:hover, button.marker.selected { background: var(--marker); }
 .target-off-options button[aria-checked="true"] { background: var(--panel); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .target-off-options svg { width: 1.6rem; height: .8rem; display: block; fill: currentColor; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .point-editor .actions { justify-content: flex-end; }
-.icon-button { min-width: 2rem; }
+.icon-button { padding-inline: .5rem; }
+.lucide { flex: none; width: 1.1rem; height: 1.1rem; }
+.event-sign-holder { display: grid; place-items: center; }
+.event-sign { display: block; width: 1.25rem; height: 1.25rem; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); gap: .65rem; }
 .check { display: flex; gap: .43rem; align-items: center; }
 .vehicle-layout { display: grid; grid-template-columns: minmax(18rem, 42%) minmax(0, 1fr); gap: 1rem; }
@@ -359,8 +361,8 @@ dialog.sources-dialog { width: min(44rem, 94vw); max-height: 85dvh; overflow: au
 .import-step { display: grid; grid-template-columns: 1.3rem minmax(0, 1fr); align-items: start; gap: .45rem; font-size: .86rem; }
 .import-step > div { display: grid; gap: .3rem; min-width: 0; }
 .import-step .progress-track { height: .4rem; }
-.import-step .spinner { margin-right: 0; }
-.step-icon { display: grid; place-items: center; width: 1.2rem; height: 1.2rem; font-size: .82rem; line-height: 1; color: var(--muted); }
+.import-step .spinner, .icon-button .spinner { margin-right: 0; }
+.step-icon { width: 1.1rem; height: 1.1rem; color: var(--muted); }
 .import-step.done .step-icon { color: var(--accent); }
 .import-step.failed .step-icon { color: var(--danger); }
 .import-step.pending, .import-step.skipped { color: var(--muted); }

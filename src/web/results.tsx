@@ -1,3 +1,4 @@
+import { Dices } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Balloon, Info, Numeric } from "./inputs";
 import { customized, simulationGroups } from "./advanced";
@@ -89,20 +90,20 @@ function fitTicks(series: Series[], [start, end]: View, fallback: number[]) {
 type Phase = { kind: string; start: number; end: number; distance: number; seconds: number; fuel: number };
 
 /** How the vehicle moves over one control interval. */
-function riding(sample: Sample) {
+function drivingMode(sample: Sample) {
   if (!sample.clutch) return "Gliding, declutched";
   if (sample.brake > 1e-3) return "Braking";
   if (sample.load <= 1e-3) return sample.fuel_kg_s === 0 ? "Coasting in gear, fuel cut" : "Coasting in gear";
   return "Powered";
 }
 
-/** Merges consecutive intervals with the same riding mode into phases. */
+/** Merges consecutive intervals with the same driving mode into phases. */
 function phases(samples: Sample[], byTime: boolean): Phase[] {
   const x = (s: Sample) => byTime ? s.time_s : s.distance_m;
   const result: Phase[] = [];
   for (let i = 0; i + 1 < samples.length; i++) {
     const [a, b] = [samples[i], samples[i + 1]];
-    const kind = riding(a);
+    const kind = drivingMode(a);
     const step = { distance: b.distance_m - a.distance_m, seconds: b.time_s - a.time_s, fuel: b.fuel_kg - a.fuel_kg };
     const last = result.at(-1);
     if (last?.kind === kind) {
@@ -142,18 +143,18 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
   const summaryLength = selected?.feasible ? (byTime ? selected.summary.travel_time_s : selected.summary.distance_m) : 1;
   const zoom = useZoom(summaryLength);
   if (!run) return <div className="workspace empty-state"><div className="panel">
-    <h2>No simulation results yet</h2><p>Set up a fixed route and run a simulation to see a riding plan here.</p>
+    <h2>No simulation results yet</h2><p>Set up a fixed route and run a simulation to see a driving plan here.</p>
     <button className="primary" onClick={edit}>Open route settings</button>
   </div></div>;
   const href = `/api${runPath(project.id, run.id)}`;
   if (isPending(run.status)) return <div className="workspace empty-state"><div className="panel" role="status">
-    <h2><span className="spinner" />{run.status === "queued" ? "Simulation queued" : "Computing riding plan"}</h2>
+    <h2><span className="spinner" />{run.status === "queued" ? "Simulation queued" : "Computing driving plan"}</h2>
     <p>Run {run.number} · {objectiveLabel[run.objective]}</p>
     {run.status === "queued" ? <p>Waiting in the queue</p> : <RunProgressBar progress={run.progress} />}
     <a href={`${href}/route`}>Export as JSON</a>
   </div></div>;
   if (run.status !== "completed") return <div className="workspace empty-state"><div className="panel">
-    <h2>{run.status === "infeasible" ? "No feasible riding plan" : run.status === "interrupted" ? "Simulation interrupted" : "Simulation failed"}</h2>
+    <h2>{run.status === "infeasible" ? "No feasible driving plan" : run.status === "interrupted" ? "Simulation interrupted" : "Simulation failed"}</h2>
     <p>{run.message}</p>
     <div className="actions"><a href={`${href}/route`}>Export as JSON</a>{result && <a href={`${href}/result`} download="motolab-result.json">Download result</a>}</div>
   </div></div>;
@@ -235,7 +236,7 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
     : route.points.some(point => point.road_condition === "wet") ? "wet stretches" : "dry";
   const runConfiguration = [
     objectiveLabel[savedSettings.objective],
-    `rider: ${customized(savedSettings, defaults, simulationGroups.Rider) ? "custom" : "default"}`,
+    `driver: ${customized(savedSettings, defaults, simulationGroups.Driver) ? "custom" : "default"}`,
     roadCondition,
     `solver: ${customized(savedSettings, defaults, simulationGroups.Solver) ? "custom" : "defaults"}`,
   ].join(" · ");
@@ -296,8 +297,8 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
         {track?.length ? <RouteMap label="Results route map" track={track} distance={mapDistance} distanceRange={mapRange} events={route.events} />
           : <p>This route has no map track.</p>}
       </section>
-      <details className="panel riding-plan">
-        <summary><h2>Riding plan</h2></summary>
+      <details className="panel driving-plan">
+        <summary><h2>Driving plan</h2></summary>
         <div className="controls">
           <span className="section-label">Run {run.number} · {objectiveLabel[run.objective]}</span>
           <span className="status completed">Completed</span>
@@ -390,7 +391,7 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
           </form>
         </Balloon>}
         {cycleRun && scenario === "sampled" && <button type="button" disabled={drawing} onClick={() => void redraw()}>
-          {drawing ? "Opening trip…" : "Draw again"}
+          <Dices aria-hidden="true" />{drawing ? "Opening trip…" : "Draw again"}
         </button>}
         {drawError && <small className="error" role="alert">{drawError}</small>}
         <label>Horizontal axis<select value={byTime ? "time" : "distance"} onChange={event => {
