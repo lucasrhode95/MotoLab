@@ -76,7 +76,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
   saved: (profile: Profile) => void; edit: (dirty: boolean) => void; dirty: boolean;
 }) {
   const found = profiles.find(item => item.id === selected);
-  const profile = found && "vehicle" in found ? found : undefined;
+  const profile = found?.vehicle ? found : undefined;
   const source = snapshot ?? profile?.vehicle;
   const [form, setForm] = useState<Vehicle | null>(null);
   const [creating, setCreating] = useState(false);
@@ -86,7 +86,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
   const [busy, setBusy] = useState(false);
   const vehicle = form ?? source;
   const limits = chassisLimits[vehicle?.kind ?? "motorcycle"];
-  const readOnly = Boolean(snapshot || profile?.builtin && !creating);
+  const readOnly = !creating && Boolean(snapshot || profile?.builtin);
   const savedGears = (vehicle: Vehicle | undefined) => vehicle?.drivetrain.gears.join(", ") ?? "";
   useEffect(() => {
     setForm(null); setCreating(false); setRatios(savedGears(source)); setError("");
@@ -121,18 +121,19 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
 
   return <div className="workspace vehicle-workspace">
     <div className="page-heading"><h2>Vehicle profiles</h2>
-      {!snapshot && <div className="actions"><button onClick={() => begin(false)}><Plus aria-hidden="true" />New profile</button>
-      <button disabled={!source} onClick={() => begin(true)}><Copy aria-hidden="true" />Copy profile</button></div>}
+      <div className="actions"><button onClick={() => begin(false)}><Plus aria-hidden="true" />New profile</button>
+      <button disabled={!source} onClick={() => begin(true)}><Copy aria-hidden="true" />Copy profile</button></div>
     </div>
     <div className="vehicle-layout">
       <section className="panel diagram">
-        <Field label="Profile" help="Choose the vehicle for this project. Copy a profile to edit it as a separate vehicle."><select value={creating ? "new" : selected} disabled={!!snapshot} onChange={event => {
+        <Field label="Profile" help="Choose the vehicle for this project. Copy a profile to edit it as a separate vehicle."><select value={creating ? "new" : snapshot ? "run" : selected} onChange={event => {
           if (dirty && !window.confirm("Discard unsaved vehicle profile changes?")) return;
           edit(false); choose(event.target.value);
           if (event.target.value === selected) { setCreating(false); setForm(null); setRatios(savedGears(source)); }
         }}>
-          {snapshot ? <option value={selected}>{snapshot.name}</option> : profiles.map(record =>
-            <option key={record.id} value={record.id}>{"vehicle" in record ? record.vehicle.name : "Profile with invalid YAML"}</option>)}
+          {snapshot && <option value="run" disabled>{snapshot.name} (as it was in this run)</option>}
+          {profiles.map(record =>
+            <option key={record.id} value={record.id}>{record.vehicle ? record.vehicle.name : "Profile with invalid YAML"}</option>)}
           {creating && <option value="new" disabled>Unsaved profile</option>}
         </select></Field>
         {readOnly && vehicle && (vehicle.description || sourcesLink) && <small className="free-text">{vehicle.description}{vehicle.description && " "}{sourcesLink}</small>}
@@ -145,7 +146,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
       <section className="panel controls vehicle-form">
       {vehicle ? <>
         <div className="heading"><h3>{sections.find(section => section.key === area)?.label}</h3>
-          <span className="muted">{snapshot ? "Saved snapshot" : profile?.builtin && !creating ? "Built-in profile" : "Custom profile"}</span></div>
+          <span className="muted">{creating ? "New profile" : snapshot ? "As it was in this run" : profile?.builtin ? "Built-in profile" : "Custom profile"}</span></div>
         {!readOnly && <div className="form-grid">
           <Field label="Profile name" help="The vehicle name shown in the profile list and saved with the run."><input value={vehicle.name} maxLength={80} onChange={e => { setForm({ ...vehicle, name: e.target.value }); edit(true); }} /></Field>
           <Field label="Description" help="Free notes about this vehicle, such as model year or modifications. The simulation does not use it."><textarea rows={2} maxLength={2000} value={vehicle.description} onChange={e => {

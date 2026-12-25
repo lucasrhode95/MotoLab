@@ -152,7 +152,11 @@ export type ImportJob = {
   result: { route: Route; import_id: string; event_import_warning?: string | null } | null;
   error: string | null;
 };
-export type ProjectDetail = { project: Project; draft: Draft; runs: Run[] };
+export type ProjectDetail = {
+  project: Project; draft: Draft; runs: Run[];
+  /** The newest run used exactly this draft, so replacing the draft loses nothing. */
+  draft_was_run: boolean;
+};
 export type PowerUnit = "cv" | "kW" | "hp";
 export type TorqueUnit = "kgf_m" | "Nm";
 type Drivability = {
@@ -192,7 +196,7 @@ export type Vehicle = {
   start_stop: { enabled: boolean; minimum_stop_s: number; restart_fuel_idle_s: number };
   sources: string;
 };
-export type Profile = { id: string; builtin: boolean; vehicle: Vehicle; error?: never } | { id: string; error: string };
+export type Profile = { id: string; builtin: boolean; vehicle: Vehicle; error?: never } | { id: string; vehicle?: never; error: string };
 type RunRequest = { draft: Draft; vehicle: Vehicle; assumptions: string[]; effective_route: Route; effective_settings: { initial_fuel_l: number | null } };
 export type RunInfo = { status: Run; request: RunRequest };
 export type Sample = {

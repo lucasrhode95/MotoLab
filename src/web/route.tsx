@@ -237,15 +237,15 @@ function editedRoadPoint(route: Route, original: number | null, next: RoadPoint 
   return { ...route, points: [...table.values()].sort((a, b) => a.distance_m - b.distance_m) };
 }
 
-function RoadConditionChart({ route, readonly, cursor, move, clear, zoom, change }: {
-  route: Route; readonly: boolean; cursor: number | null; move: (distance: number) => void; clear: () => void;
+function RoadConditionChart({ route, cursor, move, clear, zoom, change }: {
+  route: Route; cursor: number | null; move: (distance: number) => void; clear: () => void;
   zoom: ReturnType<typeof useZoom>; change: (route: Route) => void;
 }) {
   const [form, setForm] = useState<RoadPoint & { original: number | null; anchor: Anchor } | null>(null);
   const [drag, setDrag] = useState<{ original: number; to: RoadPoint } | null>(null);
   const [issue, setIssue] = useState("");
   const override = route.road_condition_override ?? null;
-  const editable = !readonly && !override;
+  const editable = !override;
   const points = route.points.filter(point => point.road_condition);
 
   const apply = (original: number | null, next: RoadPoint | null) => {
@@ -320,11 +320,11 @@ function RoadConditionChart({ route, readonly, cursor, move, clear, zoom, change
   const shownRoute = drag ? editedRoadPoint(route, drag.original, drag.to) : route;
   const series: Series[] = [{ key: "road", label: "Road", color: chartColors[1], step: true, values: roadConditionValues(shownRoute) }];
   const overrideControls = <div className="road-override">
-    <label>Override:<select value={override ?? "off"} disabled={readonly} onChange={event => setOverride(event.target.value)}>
+    <label>Override:<select value={override ?? "off"} onChange={event => setOverride(event.target.value)}>
       <option value="off">Off</option><option value="dry">Dry</option><option value="wet">Wet</option>
     </select></label>
     <Info label="Override" help="One road condition for the whole route, in place of the points on the chart. Off uses the points. Wet can add a rain age." />
-    <RainAgeInput label="Rain age (h)" value={route.rain_age_override_hours ?? null} disabled={readonly || override !== "wet"}
+    <RainAgeInput label="Rain age (h)" value={route.rain_age_override_hours ?? null} disabled={override !== "wet"}
       change={value => change({ ...route, rain_age_override_hours: value })} />
   </div>;
   return <div className="road-condition-editor">
@@ -547,14 +547,13 @@ const eventCharts = [
   },
 ] as const;
 
-function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, zoom, change, toggle, adder }: {
-  route: Route; settings: Settings; readonly: boolean; cursor: number | null; move: (distance: number) => void; clear: () => void;
+function EventsCharts({ route, settings, cursor, move, clear, zoom, change, toggle, adder }: {
+  route: Route; settings: Settings; cursor: number | null; move: (distance: number) => void; clear: () => void;
   zoom: ReturnType<typeof useZoom>; change: (route: Route) => void; toggle: () => void;
   adder: MutableRefObject<((anchor: Anchor) => void) | null>;
 }) {
   const enabled = settings.use_events;
   // Switched-off events keep their values but cannot be edited.
-  const readonly = locked || !enabled;
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [form, setForm] = useState<RouteEvent | null>(null);
   const [issue, setIssue] = useState("");
@@ -627,7 +626,7 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
     setAnchor(place);
     setPicked(new Set());
   };
-  adder.current = readonly ? null : (place: Anchor) => openNew("stop_sign", cursor ?? (zoom.view[0] + zoom.view[1]) / 2, place);
+  adder.current = !enabled ? null : (place: Anchor) => openNew("stop_sign", cursor ?? (zoom.view[0] + zoom.view[1]) / 2, place);
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!form) return;
@@ -716,7 +715,7 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
   const distanceAt = (clientX: number, plot: DOMRect) =>
     zoom.view[0] + bounds((clientX - plot.left) / plot.width, 0, 1) * (zoom.view[1] - zoom.view[0]);
   return <div className="route-events-editor" onKeyDown={event => {
-    if (readonly || editingIndex === null || !["ArrowLeft", "ArrowRight"].includes(event.key) ||
+    if (!enabled || editingIndex === null || !["ArrowLeft", "ArrowRight"].includes(event.key) ||
         (event.target as HTMLElement).matches("input,select,textarea")) return;
     event.preventDefault();
     const step = (event.key === "ArrowRight" ? 1 : -1) * settings.step_min_m;
@@ -732,11 +731,11 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
     {eventCharts.map((chart, chartIndex) => <Chart key={chart.title} title={chart.title} unit="" series={[]} range={[0, 1]} ticks={[]}
       length={route.length_m} help={chart.help} disabled={!enabled}
       cursor={cursor} move={move} clear={() => { if (!drag) clear(); }} zoom={zoom}
-      pointerDown={readonly ? undefined : event => {
+      pointerDown={!enabled ? undefined : event => {
         if (event.button !== 0 || !event.isPrimary) return;
         openNew(chart.add, distanceAt(event.clientX, event.currentTarget.getBoundingClientRect()), { x: event.clientX, y: event.clientY });
       }}
-      headingAction={chartIndex === 0 ? <button type="button" role="switch" aria-label="Use events" aria-checked={enabled} disabled={locked}
+      headingAction={chartIndex === 0 ? <button type="button" role="switch" aria-label="Use events" aria-checked={enabled}
         className="speed-switch" onClick={() => { setForm(null); setEditingIndex(null); setIssue(""); setPicked(new Set()); toggle(); }} /> : undefined}>
       {chartIndex === 0 && (route.waves ?? []).map(wave => {
         const members = waveMembers(route.events, wave.name);
@@ -763,7 +762,7 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
           style={{ left: percentIn(distance, zoom.view) + "%", top: "50%", "--event-color": color, "--wave-color": wave } as CSSProperties}
           aria-label={eventKinds[item.kind].label + " at " + number(distance) + " m" + (item.wave ? ", wave " + item.wave : "") + (item.source ? ", " + item.source : "")}
           onPointerDown={eventPointer => {
-            if (readonly || eventPointer.button !== 0) return;
+            if (!enabled || eventPointer.button !== 0) return;
             // The chart behind adds a new event on every press that reaches it.
             eventPointer.stopPropagation();
             if (eventPointer.ctrlKey || eventPointer.metaKey) return;
@@ -780,7 +779,7 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
           }} onPointerUp={() => {
             if (drag?.index === index) { if (dragMoved.current) moveEvent(index, drag.distance); setDrag(null); }
           }} onPointerCancel={() => setDrag(null)} onClick={click => {
-            if (readonly || dragMoved.current) { dragMoved.current = false; return; }
+            if (!enabled || dragMoved.current) { dragMoved.current = false; return; }
             if (click.ctrlKey || click.metaKey) {
               if (!isUncertain(item)) return;
               setPicked(previous => {
@@ -880,8 +879,10 @@ type Gesture = { group: Group; original: number | null; x: number; y: number; bo
 const profileTabs = ["Speed", "Terrain", "Events", "Weather"] as const;
 type ProfileTab = typeof profileTabs[number];
 
-export function RouteEditor({ draft, readonly, change, openMap }: {
-  draft: Draft; readonly: boolean; change: (draft: Draft) => void;
+export function RouteEditor({ draft, change, openMap }: {
+  draft: Draft;
+  /** Returns whether the change was kept. */
+  change: (draft: Draft) => boolean;
   /** Open the map page to build or change the route. */
   openMap: () => void;
 }) {
@@ -929,7 +930,7 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
   function applyRoute(next: Route) {
     const issue = routeError(next);
     if (issue) { setError(issue); return false; }
-    change({ ...draft, route: next });
+    if (!change({ ...draft, route: next })) return false;
     setError("");
     return true;
   }
@@ -1010,7 +1011,7 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
         const next = await api<Route>("/routes/validate", "POST", content);
         if (routeRef.current !== previous) throw new Error("The route changed during import. Import the file again to replace it.");
         if (window.confirm("Replace the current draft route with this file? Saved runs will keep their original route.")) {
-          change({ ...draft, route: next }); select(null); setError("");
+          if (change({ ...draft, route: next })) { select(null); setError(""); }
         }
       } catch (problem) { setError((problem as Error).message); }
     })();
@@ -1104,10 +1105,9 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
     <aside className="workspace-sidebar">
       <section className="panel map-panel">
         <div className="heading"><h2>Map</h2>
-          {mapped && !readonly && <button type="button" onClick={openMap}>Change from map</button>}
+          {mapped && <button type="button" onClick={openMap}>Change from map</button>}
         </div>
         {mapped ? <RouteMap track={route.track} distance={cursor} events={route.events} />
-          : readonly ? <p>This route has no map path.</p>
           : <button type="button" className="map-cta" onClick={openMap}>
             <RouteIcon aria-hidden="true" />
             <strong>Route from map</strong>
@@ -1119,28 +1119,28 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
         <div className="heading"><h2>Route</h2>
           <Balloon label="Route actions" trigger={<Ellipsis aria-hidden="true" />} className="icon-button" dismissOnAction>
             <div className="balloon-actions">
-              {!readonly && <button type="button" onClick={() => {
+              <button type="button" onClick={() => {
                 if (applyRoute(reversedRoute(route))) {
                   select(null); setCursor(null); setError(""); zoom.reset();
                 }
-              }}><ArrowLeftRight aria-hidden="true" />Reverse route direction</button>}
-              {!readonly && <button type="button" onClick={() => fileInput.current?.click()}><FileUp aria-hidden="true" />Import from JSON</button>}
+              }}><ArrowLeftRight aria-hidden="true" />Reverse route direction</button>
+              <button type="button" onClick={() => fileInput.current?.click()}><FileUp aria-hidden="true" />Import from JSON</button>
               <button type="button" onClick={() => downloadRoute(route)}><FileDown aria-hidden="true" />Export as JSON</button>
             </div>
           </Balloon>
         </div>
         <Numeric label="Route length (km)" help={mapped ? "The distance follows the mapped road path." : "Total distance along the route. Editing this value moves the endpoint."}
-          value={rounded(route.length_m / 1000)} min={1} max={250} disabled={readonly || mapped} change={v => { if (v !== null) setDistance(rounded(v * 1000)); }} />
+          value={rounded(route.length_m / 1000)} min={1} max={250} disabled={mapped} change={v => { if (v !== null) setDistance(rounded(v * 1000)); }} />
         <Numeric label="Arrival target (min)"
           help="Optional. Arriving later than this adds a penalty in every objective. Leave blank to let the objective decide."
-          value={route.time_goal_s == null ? null : route.time_goal_s / 60} min={0.001} max={1440} disabled={readonly}
+          value={route.time_goal_s == null ? null : route.time_goal_s / 60} min={0.001} max={1440}
           dismiss change={value => change({ ...draft, route: { ...route, time_goal_s: value === null ? null : value * 60 } })} />
         {route.osm_data_status === "unavailable" && <Notice title="Traffic controls and speed limits unavailable"
-          action={!readonly && <button type="button" onClick={openMap}>Rebuild from map</button>}>
+          action={<button type="button" onClick={openMap}>Rebuild from map</button>}>
           <small>OpenStreetMap could not be reached at import.</small>
         </Notice>}
         {route.osm_data_status === "cached" && <Notice title="Traffic controls and speed limits from a previous lookup"
-          action={!readonly && <button type="button" onClick={openMap}>Rebuild from map</button>}>
+          action={<button type="button" onClick={openMap}>Rebuild from map</button>}>
           <small>OpenStreetMap could not be reached at import, so a saved lookup for this route was used.</small>
         </Notice>}
         <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={e => {
@@ -1149,7 +1149,7 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
       </section>
     </aside>
     <div className="panel charts-panel" onKeyDown={event => {
-      if (readonly || !selection || selection.original === null || !["ArrowLeft", "ArrowRight"].includes(event.key) ||
+      if (!selection || selection.original === null || !["ArrowLeft", "ArrowRight"].includes(event.key) ||
           (event.target as HTMLElement).matches("input,select,textarea")) return;
       event.preventDefault();
       movePoint(selection.group, selection.original, bounds(selection.original + (event.key === "ArrowRight" ? 1 : -1) * settings.step_min_m, 0, route.length_m), selection.anchor);
@@ -1159,20 +1159,20 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
           {profileTabs.map(name => <button key={name} type="button" role="tab" aria-selected={tab === name}
             onClick={() => { if (name !== tab) { closePoint(); setPreview(null); setTab(name); } }}>{name}</button>)}
         </div></div>
-        {!readonly && <button ref={addButton} disabled={tab === "Events" ? !settings.use_events : !editableGroups.length} onClick={event => {
+        <button ref={addButton} disabled={tab === "Events" ? !settings.use_events : !editableGroups.length} onClick={event => {
           const box = event.currentTarget.getBoundingClientRect();
           if (tab === "Events") { eventAdder.current?.({ x: box.left, y: box.bottom }); return; }
           addPoint(rounded(cursor ?? (zoom.view[0] + zoom.view[1]) / 2), { x: box.left, y: box.bottom });
-        }}>Add point</button>}
+        }}>Add point</button>
         <ZoomControls zoom={zoom} select={false} />
       </div>
-      {!readonly && <small className="muted">Click to add or edit. Drag a point to move it. Hold Shift to move in one direction only. Use the arrow keys to nudge a selected point.</small>}
+      <small className="muted">Click to add or edit. Drag a point to move it. Hold Shift to move in one direction only. Use the arrow keys to nudge a selected point.</small>
       {error && !selection && <p role="alert" className="error">{error}</p>}
       <div className="graph-stack" role="tabpanel" aria-label={`${tab} charts`}>
         {visibleGroups.map(group => {
           const isSpeed = group === speedGroup;
           const disabled = isSpeed && !speedEnabled;
-          const editable = !readonly && editableGroups.includes(group);
+          const editable = editableGroups.includes(group);
           const series: Series[] = group.fields.map((field, i) => ({
             key: field, label: group.names?.[i] ?? group.title,
             color: isSpeed ? chartColors[i === 1 ? 0 : i === 0 ? 1 : 2] : chartColors[0], dash: isSpeed && i !== 1,
@@ -1187,7 +1187,7 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
             help={group.fields[0] === "curvature_per_m" ? "How sharply the road turns, estimated from the map at import. Tighter turns limit cornering speed. Click a point to set its radius in metres." : isSpeed
               ? speedHelp : chartHelp[group.fields[0]]} disabled={disabled}
             headingAction={isSpeed ? <button type="button" role="switch" aria-label="Use speed targets"
-              aria-checked={speedEnabled} disabled={readonly} className="speed-switch" onClick={toggleSpeed} /> : undefined}
+              aria-checked={speedEnabled} className="speed-switch" onClick={toggleSpeed} /> : undefined}
             cursor={cursor} move={setCursor} clear={() => { if (!gesture.current) setCursor(null); }}
             pointerDown={editable ? event => down(event, group, range) : undefined} zoom={zoom}>
             {editable && route.points.flatMap(point => group.fields.flatMap((field, i) => {
@@ -1205,15 +1205,15 @@ export function RouteEditor({ draft, readonly, change, openMap }: {
             }))}
           </Chart>;
         })}
-        {tab === "Weather" && <RoadConditionChart route={route} readonly={readonly} cursor={cursor} move={setCursor}
+        {tab === "Weather" && <RoadConditionChart route={route} cursor={cursor} move={setCursor}
           clear={() => setCursor(null)} zoom={zoom} change={next => change({ ...draft, route: next })} />}
-        {tab === "Events" && <EventsCharts route={route} settings={settings} readonly={readonly} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
+        {tab === "Events" && <EventsCharts route={route} settings={settings} cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
           change={next => change({ ...draft, route: next })} adder={eventAdder}
           toggle={() => change({ ...draft, settings: { ...settings, use_events: !settings.use_events } })} />}
       </div>
       <Axis length={route.length_m} cursor={cursor} view={zoom.view} />
       <ZoomBar zoom={zoom} />
-      {selection && !readonly && <form ref={pointForm} tabIndex={-1} aria-labelledby="point-editor-title"
+      {selection && <form ref={pointForm} tabIndex={-1} aria-labelledby="point-editor-title"
         className={`point-editor panel${adding ? " add-point" : ""}`} onSubmit={savePoint} style={panelStyle}>
         <div className="heading"><h3 id="point-editor-title">{adding ? "Add point" : "Edit point"}</h3>
           <IconButton icon={X} label="Close point editor" onClick={closePoint} /></div>
