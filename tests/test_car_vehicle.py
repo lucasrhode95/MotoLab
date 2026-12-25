@@ -7,8 +7,9 @@ from pydantic import ValidationError
 
 from motolab.api import create_app
 from motolab.domain import Car, Motorcycle, Route, Settings, parse_vehicle
-from motolab.optimizer import RouteModel, solve
+from motolab.optimizer import solve
 from motolab.physics import G, drive_limits, estimate_curve
+from motolab.route_model import RouteModel
 from motolab.storage import BUILTIN, BUILTIN_VEHICLES, Store
 
 HB20 = "hyundai-hb20-1-6-at-2018"
@@ -242,9 +243,9 @@ def test_a_coarse_speed_grid_can_launch_from_rest_downhill(hb20):
 def test_automatic_speed_coarsening_keeps_a_standing_start(hb20, monkeypatch):
     # The same start through build_graph's own coarsening ladder, which is
     # what long routes actually hit.
-    import motolab.optimizer as optimizer
+    import motolab.route_model as route_model
 
-    monkeypatch.setattr(optimizer, "MAX_TRANSITIONS", 100_000)
+    monkeypatch.setattr(route_model, "MAX_TRANSITIONS", 100_000)
     result = solve(
         downhill_start(),
         hb20,

@@ -11,8 +11,9 @@ import pytest
 import motolab.domain as domain
 from motolab.domain import Draft, Route, RouteLookup, Settings
 from motolab.mesh import grid_route
-from motolab.optimizer import RouteModel, signal_events, solve
+from motolab.optimizer import signal_events, solve
 from motolab.physics import estimate_curve
+from motolab.route_model import RouteModel
 from motolab.storage import BUILTIN, Store, simulated_route
 
 LENGTH = 1234.56

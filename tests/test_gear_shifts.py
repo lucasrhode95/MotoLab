@@ -6,8 +6,9 @@ import numpy as np
 import pytest
 
 from motolab.domain import Route, Settings, Vehicle
-from motolab.optimizer import RouteModel, _best_path, _path_rows, solve
+from motolab.optimizer import _best_path, _path_rows, solve
 from motolab.physics import drive_limits, estimate_curve
+from motolab.route_model import RouteModel
 from motolab.storage import Store
 
 CAR, BIKE = "hyundai-hb20-1-6-at-2018", "haojue-chopper-road-150"
