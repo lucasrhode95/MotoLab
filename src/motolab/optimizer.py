@@ -43,7 +43,7 @@ from .signal_policy import PolicyGraph, Signal, price_policy
 from .solver_adapter import PathProblem, PathSolution, solve_path
 
 MODEL_VERSION = "spatial-physics-v8"
-OPTIMIZER_VERSION = "spatial-path-v19"
+OPTIMIZER_VERSION = "spatial-path-v20"
 SHIFT_COST_S = 0.25
 MIN_ENGAGED_S = 0.35  # drive left in an interval that holds a whole gear shift
 BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}

@@ -107,7 +107,8 @@ def price_policy(
     def price_time(fuel_price: float, price=0.0) -> tuple | None:
         """The time price that equals the marginal lateness cost it leads to.
 
-        A higher price gives a faster trip and so a lower marginal cost.
+        A higher price gives a faster trip and so a lower marginal cost. The
+        answer therefore lies between any price and the cost it leads to.
         """
         low, high = 0.0, np.inf
         for _ in range(PRICE_STEPS):
@@ -119,6 +120,8 @@ def price_policy(
                 low, high = max(low, marginal), price
             else:
                 low = price
+                if elapsed <= limit:
+                    high = min(high, marginal)
             if np.isinf(high):
                 price = max(marginal, 2 * price, 1e-3)
             elif high - low <= max(PRICE_PRECISION * high, MIN_PRICE_GAP):
