@@ -10,6 +10,8 @@ STEP_LENGTHS = (0.5, 1, 1.5, 2, 3, 5, 8, 12, 18, 25, 37, 50, 75, 100, 150, 200, 
 CHANGE_RADIUS_M = 120
 MAX_INTERVALS = 20000
 REFERENCE_SPEED_STEP = 0.5  # m/s; the default speed grid the cells were tuned for
+# Launch cells last at least this long, so that each can gain a few speed steps.
+LAUNCH_CELL_S = 0.9
 
 
 def grid_point(distance: float, step: float, length: float) -> float:
@@ -207,7 +209,7 @@ def distance_mesh(
                             if launch_distance < 50
                             else 12 * resolve
                         )
-                    cap = min(cap, max(low, launch_cap))
+                    cap = min(cap, max(low, launch_cap, LAUNCH_CELL_S * departing))
                 change = bisect_left(changes, x - CHANGE_RADIUS_M)
                 if change < len(changes) and changes[change] <= x + CHANGE_RADIUS_M:
                     cap = min(cap, max(low, 25))

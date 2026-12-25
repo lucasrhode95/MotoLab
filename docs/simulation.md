@@ -125,8 +125,8 @@ cold that narrowed when warm.
   are assumptions listed in the profile's sources. A coupled shift costs the
   drivetrain's fixed clutch engagement (0.28 s on the bike, 0.05 s on the HB20),
   the crank's synchronization time and the shift time. A hard 0–100 km/h run
-  takes about 13 s on the default 0.5 m/s speed lattice and 12.3 s on a 0.25 m/s
-  one, against 10.5 s from the vehicle model's own full-throttle physics and the
+  takes 12.6 to 14.3 s on the default 0.5 m/s speed lattice and 12.3 s on a
+  0.25 m/s one, against 10.5 s from the vehicle model's own full-throttle physics and the
   catalog's 11.0 s on gasoline. The lattice and the clutch-slip launch cause the
   difference. Steady cruise on a flat road burns about 20 km/L at 80 km/h and
   14.5 km/L at 110 km/h, on the optimistic side of real-world figures.
@@ -157,16 +157,17 @@ cold that narrowed when warm.
   changes and road-condition changes move to the nearest grid point, so an
   interval never ends a hair from an event. Elevation, curvature and weather
   samples are not checkpoints: each interval takes its grade from the elevation
-  at its two ends and its curvature from the sharpest sample inside it. The
-  launch and slow-departure cells widen with the speed lattice, because one
-  lattice jump of a slipping launch must fit inside a single cell; approach
+  at its two ends and its curvature from the sharpest sample inside it.
+  Departure cells last at least 0.9 s at the expected launch pace and widen
+  with the speed lattice, so that each can gain a few lattice speeds. Approach
   cells keep their size, since braking and natural deceleration round to the
   grid only once per glide, whatever the grid is.
-- The speed lattice is normally 0.5 m/s. At the first half meter, the model
+- The speed lattice is normally 0.5 m/s, and always that fine below 4 m/s,
+  where a launch cell can gain little. At the first half meter, the model
   adds speeds that split the initial constant-acceleration 1 m command.
   Short cells at high speed would hide gentle speed changes on a discrete
   lattice. The mesh keeps such cells mainly where conditions demand them,
-  and natural glide edges cross several cells before snapping to grid speed.
+  and held-throttle edges cross several cells before snapping to grid speed.
   If the graph exceeds its limit, the solver first reduces the distance
   interval budget, then coarsens the speed lattice as a fallback.
 
@@ -188,8 +189,13 @@ deceleration. At 25 m and 0.5 m/s that wasted about a third of the glide's
 energy and biased plans against gliding. Glide edges therefore span 2 to 12
 intervals, declutched or in gear with the throttle closed, following the
 exact natural deceleration. They round to the grid once, in the final
-interval, by braking or, in gear, with a small throttle opening. The saved
-plan expands each glide back into its intervals.
+interval, by braking or, in gear, with a small throttle opening.
+
+Full throttle has the same problem: it is the other end of the control range,
+so a single-interval edge can only round its end speed down. Pull edges span
+2 to 12 intervals at full load in one gear and also round once, in the final
+interval, with a slightly lower load. The saved plan expands glides and pulls
+back into their intervals.
 
 The solver adapter accepts the graph, additive costs, total time and fuel
 constraints, and each edge's stage along the route. It translates them into a
@@ -210,7 +216,7 @@ can cancel a solve. With no callback the solve is unchanged.
 | Stage | Work counted | `done / total` |
 | --- | --- | --- |
 | `graph` | Route intervals while `RouteModel.build` adds edges | intervals built / all intervals |
-| `glides` | Glide spans precomputed by `all_glides` | spans done / spans |
+| `glides` | Glide and full-throttle spans precomputed by `all_glides` | spans done / spans |
 | `path` | The path search around `solve_path` | `0/1`, then `1/1` |
 | `pricing` | Time and fuel pricing passes | pass / a fixed upper bound, closed at the bound |
 | `policy` | Backward passes in `solve_signals` | stations done / station count |
@@ -622,11 +628,12 @@ when the speed lattice changes its estimated workload.
 The physics converges easily; the discretized optimizer is the sensitive
 part. Two effects dominated:
 
-1. **Unpowered riding has no continuous control.** Under power, any end
-   speed can be reached exactly by choosing the load. A glide or overrun
-   only decelerates at its natural rate, so a single-interval edge can land
-   on a grid speed only by braking off the difference. That loss looked like
-   physics but was an artefact. Multi-interval glide edges remove most of it.
+1. **The ends of the throttle have no continuous control.** At part load, any
+   end speed can be reached exactly by choosing the load. A glide or overrun
+   only decelerates at its natural rate, and full throttle only accelerates
+   at its own, so a single-interval edge can land on a grid speed only by
+   braking or backing off the difference. That loss looked like physics but
+   was an artefact. Multi-interval glide and pull edges remove most of it.
 2. **A time constraint makes the problem non-convex.** Plans come in
    families (steady, or pulse-and-glide with a given amplitude), and
    travel time jumps between families. A single price on time cannot reach

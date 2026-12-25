@@ -24,9 +24,10 @@ from .domain import (
     Settings,
     Vehicle,
 )
-from .mesh import distance_mesh, grid_route
+from .mesh import REFERENCE_SPEED_STEP, distance_mesh, grid_route
 from .physics import (
     EngineModel,
+    G,
     Loads,
     TorqueCurve,
     clamp,
@@ -43,7 +44,7 @@ from .solver_adapter import PathProblem, solve_path
 from .speed_lp import refine
 
 MODEL_VERSION = "spatial-physics-v8"
-OPTIMIZER_VERSION = "spatial-path-v15"
+OPTIMIZER_VERSION = "spatial-path-v16"
 SHIFT_COST_S = 0.25
 BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}
 BRAKE_PENALTY_WEIGHT = 20.0
@@ -55,10 +56,11 @@ LUG_PENALTY_WEIGHT = 20.0
 # Hesitation seconds are charged like travel seconds in every objective.
 TIP_IN_WEIGHT = 1.0
 STOP_SPEED = 0.35
+LAUNCH_GRID_SPEED = 4.0  # m/s. Below this the speed grid always stays fine.
 MAX_TRANSITIONS = 8_000_000
 MAX_SPEED_STEP = 2.0  # m/s. Coarsest grid tried automatically for long routes.
-# Longest unpowered glide edge, in control intervals. Natural deceleration is
-# exact inside a glide, so speed-grid rounding happens once per glide.
+# Longest edge that holds the throttle closed or fully open, in control
+# intervals. Motion is exact inside it, so speed-grid rounding happens once.
 GLIDE_SEGMENTS = 12
 
 # Seed, edge ids, stops (station, seconds, fuel, engine off), lights and score.
@@ -389,7 +391,13 @@ class RouteModel:
             )
             coast_limit = max(coast_limit, equilibrium)
         speed_step = settings.speed_step_mps
-        powered_speeds = np.arange(0, powered_limit, speed_step)
+        # A launch needs small steps whatever the cruising grid is: its first
+        # intervals are too short to gain more.
+        launch_step = min(speed_step, REFERENCE_SPEED_STEP)
+        powered_speeds = np.r_[
+            np.arange(0, min(LAUNCH_GRID_SPEED, powered_limit), launch_step),
+            np.arange(0, powered_limit, speed_step),
+        ]
         coast_speeds = np.linspace(
             powered_limit,
             coast_limit,
@@ -744,7 +752,7 @@ class RouteModel:
         index = np.asarray(index)
         return {key: values[index] for key, values in self.road.items()}
 
-    def _unpowered(
+    def _held(
         self,
         index: int | np.ndarray,
         v0: Numeric,
@@ -757,7 +765,7 @@ class RouteModel:
         """Terms of intervals ridden declutched (mode 0) or in gear ``mode``.
 
         Arguments broadcast. In gear, ``closed`` holds the throttle closed;
-        otherwise the engine supplies any positive demand. Brakes cover the
+        otherwise the engine supplies the demand. Brakes cover the
         remaining force, so a negative brake marks an infeasible pair.
         """
         vehicle = self.vehicle
@@ -876,10 +884,8 @@ class RouteModel:
             speed = np.nan_to_num(result, nan=0.0)
             step = 1e-4
             for _ in range(4):
-                brake = self._unpowered(
-                    index, v0, speed, mode, closed=True, brake_only=True
-                )
-                ahead = self._unpowered(
+                brake = self._held(index, v0, speed, mode, closed=True, brake_only=True)
+                ahead = self._held(
                     index, v0, speed + step, mode, closed=True, brake_only=True
                 )
                 slope = (ahead - brake) / step
@@ -887,38 +893,87 @@ class RouteModel:
                     brake, slope, out=np.zeros_like(brake), where=slope < 0
                 )
                 speed = np.maximum(0.0, speed - np.where(engaged, change, 0))
-            brake = self._unpowered(
-                index, v0, speed, mode, closed=True, brake_only=True
-            )
-            converged = abs(brake) <= 1e-6 * self.inertial_mass * 9.80665
+            brake = self._held(index, v0, speed, mode, closed=True, brake_only=True)
+            converged = abs(brake) <= 1e-6 * self.inertial_mass * G
             result = np.where(engaged, np.where(converged, speed, np.nan), result)
         return np.where(result > 1e-6, result - 1e-7, np.nan)
+
+    def _pull(self, index: np.ndarray, v0: np.ndarray, gear: np.ndarray) -> np.ndarray:
+        """End speed of intervals ridden at full throttle in one gear.
+
+        Newton steps on the force balance at the mean speed. As in
+        ``_natural``, the result is nudged down to keep the interval valid.
+        """
+        road = self._road_arrays(index)
+        ratio, factor = self.mode_ratio[gear], self.mode_factor[gear]
+        lever = ratio * self.vehicle.drivetrain.efficiency
+        inertia = (self.inertial_mass + self.crank_inertia * ratio * lever) / (
+            2 * road["length"]
+        )
+        redline = self.vehicle.engine.redline_rpm
+
+        def surplus(v1: np.ndarray) -> np.ndarray:
+            mean = (v0 + v1) / 2
+            rpm, air = mean * factor, mean + road["headwind"]
+            torque = self.engine.torque(1.0, rpm, road["density"])
+            torque = torque * np.clip((redline - rpm) / 150, 0, 1)
+            return (
+                torque * lever
+                - inertia * (v1**2 - v0**2)
+                - road["resist"]
+                - road["drag"] * air * abs(air)
+            )
+
+        speed = np.sqrt(v0**2 + np.maximum(0, surplus(v0)) / inertia)
+        step = 1e-4
+        for _ in range(4):
+            force = surplus(speed)
+            slope = (surplus(speed + step) - force) / step
+            change = np.divide(force, slope, out=np.zeros_like(force), where=slope < 0)
+            speed = np.maximum(v0, speed - change)
+        converged = abs(surplus(speed)) <= 1e-6 * self.inertial_mass * G
+        return np.where(converged, speed - 1e-7, np.nan)
 
     def all_glides(
         self, first=0, last: int | None = None, progress: ProgressCallback | None = None
     ) -> Edges | None:
-        """Unpowered edges spanning 2 to ``GLIDE_SEGMENTS`` intervals.
+        """Edges that hold the throttle over 2 to ``GLIDE_SEGMENTS`` intervals.
 
-        Speed follows the exact natural deceleration and is rounded to the
-        grid only in the final interval, by braking or, in gear, by a small
-        throttle opening. Glides starting at stations ``first`` to ``last``
-        (exclusive, default the end) and every gear are evaluated together.
+        The throttle is closed (glides, declutched or in gear) or fully open
+        (pulls). Speed follows the exact motion and is rounded to the grid
+        only in the final interval. Edges starting at stations ``first`` to
+        ``last`` (exclusive, default the end) are evaluated together.
         """
+        last = len(self.segments) if last is None else last
+        stage = StageProgress(progress, "glides", 2 * GLIDE_SEGMENTS)
+        blocks = [
+            *self._held_edges(first, last, False, stage, 0),
+            *self._held_edges(first, last, True, stage, GLIDE_SEGMENTS),
+        ]
+        stage.finish()
+        if not blocks:
+            return None
+        glides = _join_edges(blocks)
+        order = np.argsort(glides.tails // self.layer_size, kind="stable")
+        return glides.take(order)
+
+    def _held_edges(
+        self, first: int, last: int, pull: bool, stage: StageProgress, done: int
+    ) -> list[Edges]:
+        """Glides or, with ``pull``, full-throttle runs. See ``all_glides``."""
         engine = self.vehicle.engine
         count, size = len(self.segments), self.layer_size
-        last = count if last is None else last
-        spans = max(1, min(GLIDE_SEGMENTS, count))
-        stage = StageProgress(progress, "glides", spans)
+        lowest_rpm = engine.idle_rpm * (1.15 if pull else 1)
 
         def rpm_ok(speed: np.ndarray, mode: np.ndarray) -> np.ndarray:
             rpm = speed * self.mode_factor[mode]
-            return (mode == 0) | (
-                (rpm >= engine.idle_rpm) & (rpm <= engine.redline_rpm)
-            )
+            return (mode == 0) | ((rpm >= lowest_rpm) & (rpm <= engine.redline_rpm))
 
         grid = self.speeds[None, :]
         gears = np.arange(self.gear_count + 1)[:, None]
-        initial_mode, initial_column = np.nonzero((grid >= 1) & rpm_ok(grid, gears))
+        initial_mode, initial_column = np.nonzero(
+            (grid >= 1) & rpm_ok(grid, gears) & ((gears > 0) | (not pull))
+        )
         start = np.repeat(np.arange(first, last), len(initial_mode))
         mode = np.tile(initial_mode, last - first)
         column = np.tile(initial_column, last - first)
@@ -932,16 +987,17 @@ class RouteModel:
         for k in range(min(GLIDE_SEGMENTS, count)):
             if not len(start):
                 break
-            stage.advance(k)
+            stage.advance(done + k)
             index = start + k
-            natural = self._natural(index, speed, mode)
+            natural = (self._pull if pull else self._natural)(index, speed, mode)
             if k:
                 below = np.searchsorted(self.speeds, np.nan_to_num(natural) + 1e-9) - 1
                 road = self._road_arrays(index)
-                for raised, target in enumerate((below, below + 1)):
+                landings = (below,) if pull else (below, below + 1)
+                for raised, target in enumerate(landings):
                     target = np.clip(target, 0, self.speed_count - 1)
                     landing = self.speeds[target]
-                    duration, fuel, _, brake, drive, cost = self._unpowered(
+                    duration, fuel, _, brake, drive, cost = self._held(
                         index, speed, landing, mode, closed=False
                     )
                     finish = np.where(
@@ -967,6 +1023,9 @@ class RouteModel:
                             index, speed, landing, mode, drive, brake
                         )
                     )
+                    if pull:
+                        # A pull that gains nothing is a cruise.
+                        valid &= below > column
                     if raised:
                         # Only an engine can lift the end speed.
                         valid &= (mode > 0) & (below + 1 < self.speed_count)
@@ -989,7 +1048,7 @@ class RouteModel:
                                     (totals[2] + cost)[chosen],
                                     (totals[0] + duration)[chosen],
                                     (totals[1] + fuel)[chosen],
-                                    zeros,
+                                    zeros + pull,
                                     zeros,
                                     zeros,
                                     np.full(len(zeros), k + 1),
@@ -1023,20 +1082,14 @@ class RouteModel:
             start, mode, column = start[alive], mode[alive], column[alive]
             index, speed, natural = index[alive], speed[alive], natural[alive]
             totals = totals[:, alive]
-            duration, fuel, _, brake, drive, cost = self._unpowered(
-                index, speed, natural, mode, closed=True
+            duration, fuel, _, brake, drive, cost = self._held(
+                index, speed, natural, mode, closed=not pull
             )
             keep = self._glide_drive_allowed(index, speed, natural, mode, drive, brake)
             start, mode, column = start[keep], mode[keep], column[keep]
             totals = (totals + np.array([duration, fuel, cost]))[:, keep]
             speed = natural[keep]
-            stage.advance(k + 1)
-        stage.finish()
-        if not blocks:
-            return None
-        glides = _join_edges(blocks)
-        order = np.argsort(glides.tails // size, kind="stable")
-        return glides.take(order)
+        return blocks
 
     def _spanning_shifts(
         self,
@@ -1148,16 +1201,24 @@ class RouteModel:
             selected = next_gear
 
     def expand_glide(
-        self, start: int, span: int, v0: float, v1: float, previous_gear: int, gear: int
+        self,
+        start: int,
+        span: int,
+        v0: float,
+        v1: float,
+        previous_gear: int,
+        gear: int,
+        pull=False,
     ) -> list[PlanRow]:
-        """Per-interval rows of a glide edge, recomputed as during the build."""
+        """Per-interval rows of a held-throttle edge, recomputed as in the build."""
         rows, speed = [], np.array([v0])
         mode = max(0, gear)
+        move = self._pull if pull else self._natural
         for k in range(span):
-            index = start + k
-            end = np.array([v1]) if k == span - 1 else self._natural(index, speed, mode)
-            duration, fuel, load, brake, drive, _ = self._unpowered(
-                index, speed, end, mode, closed=k < span - 1
+            index, final = start + k, k == span - 1
+            end = np.array([v1]) if final else move(index, speed, mode)
+            duration, fuel, load, brake, drive, _ = self._held(
+                index, speed, end, mode, closed=not (final or pull)
             )
             rows.append(
                 PlanRow(
@@ -1858,7 +1919,15 @@ def _path_rows(model: RouteModel, edges: Edges, path: np.ndarray) -> list[PlanRo
             )
         else:
             rows.extend(
-                model.expand_glide(start, span, v0, v1, previous_gear, engaged_gear)
+                model.expand_glide(
+                    start,
+                    span,
+                    v0,
+                    v1,
+                    previous_gear,
+                    engaged_gear,
+                    pull=edges.load[edge] > 0,
+                )
             )
         node = head
     if edges.tails[path[-1]] != node or edges.heads[path[-1]] != model.sink:

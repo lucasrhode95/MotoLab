@@ -431,11 +431,13 @@ def test_launch_converges_and_objective_selects_its_intensity(vehicle):
             )
             assert any(shift["gear"] == 2 for shift in result["shifts"])
         assert measurements[0] == pytest.approx(measurements[1], rel=0.01)
-        choices.append(
-            (result["summary"]["launch_rpm"], result["plan"][1]["end_speed_mps"])
-        )
-    assert choices[0][0] < choices[1][0] < choices[2][0]
-    assert choices[0][1] < choices[1][1] < choices[2][1]
+        choices.append((*measurements[1], result["summary"]["launch_rpm"]))
+    # Each objective buys a quicker first 100 m with more fuel. The launch RPM
+    # comes from five choices, so two objectives may share one.
+    times, fuels, rpms = zip(*choices)
+    assert times[0] > times[1] > times[2]
+    assert fuels[0] < fuels[1] < fuels[2]
+    assert rpms[0] <= rpms[1] < rpms[2]
 
 
 def test_default_grid_preserves_speed_resolution_on_15_km_route(vehicle):
@@ -497,9 +499,7 @@ def test_solver_persists_selected_transitions(fixture, vehicle):
         first_locked = next(point for point in trace if point["clutch"])
         assert first_locked["rpm"] == pytest.approx(launch_rpm)
         assert all(
-            row["end_distance_m"] - row["start_distance_m"] <= 2
-            for row in plan
-            if row["start_distance_m"] < 20 and row["start_speed_mps"] < 5
+            row["duration_s"] <= 1.5 for row in plan if row["start_distance_m"] < 20
         )
 
 
