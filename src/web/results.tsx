@@ -125,7 +125,11 @@ const scenarioLabels: Record<Scenario, string> = {
 const scenarios = Object.keys(scenarioLabels) as Scenario[];
 const scenarioHelp = "Which trip to show. Sampled trip: one replay with random light timings; Draw again picks another. All green on arrival: a replay that met every light on green. Worst sampled: the costliest of the saved replays.";
 
-export function Results({ project, run, result, defaults, edit }: { project: Project; run?: Run; result?: Result; defaults: Settings; edit: () => void }) {
+export function Results({ project, run, result, error, defaults, edit }: {
+  project: Project; run?: Run; result?: Result;
+  /** Why the run can't be opened, or empty. */
+  error: string; defaults: Settings; edit: () => void;
+}) {
   const [cursor, setCursor] = useState<number | null>(null);
   const [byTime, setByTime] = useState(false);
   const [scenario, setScenario] = useState<Scenario>("sampled");
@@ -146,6 +150,7 @@ export function Results({ project, run, result, defaults, edit }: { project: Pro
     <h2>No simulation results yet</h2><p>Set up a fixed route and run a simulation to see a driving plan here.</p>
     <button className="primary" onClick={edit}>Open route settings</button>
   </div></div>;
+  if (error) return <div className="workspace empty-state"><div className="panel" role="alert"><h2>Run {run.number} did not open</h2><p>{error}</p></div></div>;
   const href = `/api${runPath(project.id, run.id)}`;
   if (isPending(run.status)) return <div className="workspace empty-state"><div className="panel" role="status">
     <h2><span className="spinner" />{run.status === "queued" ? "Simulation queued" : "Computing driving plan"}</h2>

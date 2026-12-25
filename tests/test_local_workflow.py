@@ -99,8 +99,11 @@ def test_project_run_profile_history_import_and_restart(tmp_path):
             ).status_code
             == 422
         )
+        assert api.get(path).json()["draft_was_run"]
+        assert api.post(f"{run_path}/vehicle").json()["id"] == profile_id
         draft["route"]["name"] = "Draft after first run"
         assert api.put(f"{path}/draft", json=draft).status_code == 200
+        assert not api.get(path).json()["draft_was_run"]
         assert (
             api.put(
                 f"/api/vehicles/{profile_id}", json={**changed, "name": "Later edit"}
@@ -119,10 +122,13 @@ def test_project_run_profile_history_import_and_restart(tmp_path):
         assert api.get(path).json()["draft"]["route"]["name"] == "Draft after first run"
         assert api.get(f"{run_path}/result").json() == result
         assert api.get(run_path).json()["request"]["vehicle"]["name"] == "Bench bike"
-        copied = api.post(f"{run_path}/use-as-draft").json()
-        assert copied["vehicle_id"] != profile_id
-        assert copied["settings"] == result["request"]["draft"]["settings"]
-        assert api.get(path).json()["draft"] == copied
+        # The profile changed after the run, so its vehicle returns as a new one.
+        # Asking again finds that one instead of saving another copy.
+        restored = api.post(f"{run_path}/vehicle").json()
+        assert restored["id"] != profile_id
+        assert restored["vehicle"] == result["request"]["vehicle"]
+        assert api.post(f"{run_path}/vehicle").json() == restored
+        assert api.get(path).json()["draft"]["vehicle_id"] == profile_id
         assert api.get(f"{run_path}/result").json() == result
 
         request_path = (

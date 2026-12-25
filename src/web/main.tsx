@@ -1,6 +1,6 @@
-import { CarFront, ChartLine, ChevronDown, Gauge, Play, Plus, Route as RouteIcon, Save, SlidersHorizontal, Trash2 } from "lucide-react";
+import { CarFront, ChartLine, ChevronDown, Gauge, Play, Plus, Route as RouteIcon, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent, MouseEvent } from "react";
+import type { FormEvent, MouseEvent, MutableRefObject } from "react";
 import { createRoot } from "react-dom/client";
 import { Advanced } from "./advanced";
 import { Field, IconButton, SearchPicker } from "./inputs";
@@ -25,6 +25,9 @@ function readLocationOf(url: string): Location {
   return { project: parts?.[1], run: parts?.[2], map, draft: map || new URLSearchParams(search).get("view") === "draft", url: pathname + search };
 }
 type Navigate = (url: string, replace?: boolean) => boolean;
+/** What would be lost by leaving. The page asks before it lets go of any of it. */
+type Unsaved = { draft: boolean; draftRejected: boolean; vehicle: boolean; map: boolean };
+const autosaveDelay = 500;
 
 /** The project name as a menu that searches and opens other projects. */
 function ProjectSwitcher({ project, navigate }: { project: Project; navigate: Navigate }) {
@@ -150,7 +153,7 @@ function Landing({ navigate }: { navigate: Navigate }) {
 function RunPicker({ runs, run, pick }: { runs: Run[]; run?: Run; pick: (run?: Run) => void }) {
   const date = (item: Run) => new Date(item.created_at).toLocaleString();
   return <SearchPicker className="run-picker" searchLabel="Find a run" placeholder="Number, objective, date, or status"
-    summary={<>{run ? `Run ${run.number} · ${objectiveLabel[run.objective]}` : "Draft settings"}<ChevronDown aria-hidden="true" className="caret" /></>}>
+    summary={<>{run ? `Run ${run.number} · ${objectiveLabel[run.objective]}` : "Draft"}<ChevronDown aria-hidden="true" className="caret" /></>}>
     {(query, close) => {
       const choose = (item?: Run) => { pick(item); close(); };
       const results = runs.filter(item => {
@@ -158,7 +161,7 @@ function RunPicker({ runs, run, pick }: { runs: Run[]; run?: Run; pick: (run?: R
         return query.toLowerCase().trim().split(/\s+/).every(token => text.includes(token));
       });
       return <>
-        <button className="draft-choice" onClick={() => choose()}>Draft settings</button>
+        <button className="draft-choice" onClick={() => choose()}>Draft</button>
         <ul>{results.map(item => <li key={item.id}><button onClick={() => choose(item)} aria-current={item.id === run?.id ? "true" : undefined}>
           <span>Run {item.number} · {objectiveLabel[item.objective]}<small>{date(item)}</small></span>
           <span className={`status ${item.status}`}>{item.status}</span>
@@ -169,12 +172,11 @@ function RunPicker({ runs, run, pick }: { runs: Run[]; run?: Run; pick: (run?: R
   </SearchPicker>;
 }
 
-function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef, mapPendingRef }: {
-  location: Location & { project: string }; navigate: Navigate;
-  dirtyRef: React.MutableRefObject<boolean>; vehicleDirtyRef: React.MutableRefObject<boolean>;
-  mapPendingRef: React.MutableRefObject<boolean>;
+function Workspace({ location, navigate, unsavedRef }: {
+  location: Location & { project: string }; navigate: Navigate; unsavedRef: MutableRefObject<Unsaved>;
 }) {
   const { project: id, run: runId } = location;
+  const draftUrl = `${projectPath(id)}?view=draft`;
   const [tab, setTab] = useState<Tab>("Results");
   const [detail, setDetail] = useState<ProjectDetail>();
   const [draft, setDraft] = useState<Draft>();
@@ -186,15 +188,27 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef, mapPendingRe
   const [runError, setRunError] = useState("");
   const [busy, setBusy] = useState(false);
   const [vehicleDirty, setVehicleDirty] = useState(false);
-  const editableDirty = !!draft && !!detail && JSON.stringify(draft) !== JSON.stringify(detail.draft);
-  dirtyRef.current = editableDirty || vehicleDirty;
-  vehicleDirtyRef.current = vehicleDirty;
+  const [rejected, setRejected] = useState<{ draft: Draft; message: string }>();
+  const saving = useRef(Promise.resolve());
+  // Counts the views opened by the user. Editing a run turns it into the draft in
+  // place, so the editor keeps its state and the count stays the same.
+  const [view, setView] = useState(0);
+  const forking = useRef(false);
+  const pendingDraft = draft !== detail?.draft;
+  const draftIssue = rejected && rejected.draft === draft ? rejected.message : "";
+  unsavedRef.current.draft = pendingDraft;
+  unsavedRef.current.draftRejected = !!draftIssue;
+  unsavedRef.current.vehicle = vehicleDirty;
   const current = runInfo?.status.id === runId ? runInfo : undefined;
   const run = current?.status ?? detail?.runs.find(item => item.id === runId);
   const result = savedResult?.run === runId ? savedResult?.result : undefined;
-  const displayed = runId ? current?.request.draft : draft;
+  // A run that can't be opened leaves the draft in the editors.
+  const displayed = runId ? current?.request.draft ?? (runError ? draft : undefined) : draft;
   const activeProfile = profiles.find(profile => profile.id === displayed?.vehicle_id);
   const activeRun = detail?.runs.some(item => isPending(item.status)) ?? false;
+  const runVehicle = current?.request.vehicle;
+  // Show the vehicle as it was only when its profile has changed since.
+  const snapshot = runVehicle && JSON.stringify(runVehicle) !== JSON.stringify(activeProfile?.vehicle) ? runVehicle : undefined;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -237,7 +251,32 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef, mapPendingRe
     return () => { controller.abort(); window.clearTimeout(timeout); };
   }, [id, runId]);
 
-  useEffect(() => setVehicleDirty(false), [runId]);
+  useEffect(() => {
+    setVehicleDirty(false);
+    if (forking.current) forking.current = false;
+    else setView(previous => previous + 1);
+  }, [runId]);
+
+  useEffect(() => {
+    if (!draft || !pendingDraft || busy || draftIssue) return;
+    const timer = window.setTimeout(() => {
+      saving.current = saving.current.then(async () => {
+        try {
+          await api<Draft>(`${projectPath(id)}/draft`, "PUT", draft);
+          setDetail(previous => previous && { ...previous, draft });
+        } catch (problem) { setRejected({ draft, message: (problem as Error).message }); }
+      });
+    }, autosaveDelay);
+    return () => window.clearTimeout(timer);
+  }, [id, draft, pendingDraft, busy, draftIssue]);
+
+  // Leaving within the delay still saves the last edit.
+  const lastEdit = useRef<Draft | undefined>(undefined);
+  lastEdit.current = pendingDraft && !draftIssue ? draft : undefined;
+  useEffect(() => () => {
+    const last = lastEdit.current;
+    if (last) void saving.current.then(() => api(`${projectPath(id)}/draft`, "PUT", last)).catch(() => { /* The page is gone. */ });
+  }, [id]);
 
   useEffect(() => { if (location.map) setTab("Route"); }, [location.map]);
 
@@ -267,90 +306,106 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef, mapPendingRe
   function pick(item?: Run) {
     if (busy || !permitVehicleLeave()) return;
     setError("");
-    navigate(item ? runPath(id, item.id) : `${projectPath(id)}?view=draft`);
+    navigate(item ? runPath(id, item.id) : draftUrl);
   }
 
-  function saveRecord(profile: Profile) {
-    setProfiles(previous => [...previous.filter(item => item.id !== profile.id), profile]);
-    setDraft(previous => previous ? { ...previous, vehicle_id: profile.id } : previous);
+  const mayReplaceDraft = () => !current || detail!.draft_was_run ||
+    window.confirm(`The draft has changes you haven't run. Replace it with the settings of run ${current.status.number}?`);
+
+  /** The profile id that holds a run's exact vehicle, even if its profile changed since. */
+  async function runVehicleId(run: string) {
+    const record = await api<Profile>(`${runPath(id, run)}/vehicle`, "POST");
+    setProfiles(previous => [...previous.filter(item => item.id !== record.id), record]);
+    return record.id;
   }
 
-  async function saveDraft() {
-    if (!draft || !detail) return;
-    setBusy(true); setError("");
-    try {
-      const saved = await api<Draft>(`${projectPath(id)}/draft`, "PUT", draft);
-      setDetail(previous => previous && { ...previous, draft: saved });
-      setDraft(previous => previous === draft ? saved : previous);
-    } catch (problem) { setError((problem as Error).message); }
-    finally { setBusy(false); }
+  /**
+   * Every edit goes to the draft. Editing a run makes a new draft from it first.
+   * Returns whether the edit was kept.
+   */
+  function edit(next: Draft, { newVehicle = false, url = draftUrl } = {}) {
+    if (runId) {
+      if (busy || !mayReplaceDraft()) return false;
+      forking.current = true;
+      navigate(url);
+      if (current && !newVehicle) {
+        setBusy(true);
+        runVehicleId(runId)
+          .then(vehicle_id => setDraft(previous => previous && { ...previous, vehicle_id }))
+          .catch(problem => setError((problem as Error).message))
+          .finally(() => setBusy(false));
+      }
+    }
+    setError(""); setDraft(next);
+    setDetail(previous => previous && { ...previous, draft_was_run: next === displayed && (!!current || previous.draft_was_run) });
+    return true;
   }
 
+  const chooseVehicle = (vehicle_id: string) => { if (displayed) edit({ ...displayed, vehicle_id }, { newVehicle: true }); };
+
+  /** Run what is on screen: the draft, or the open run's settings again. */
   async function submit() {
-    if (!draft || busy || runId || vehicleDirty || activeRun) return;
+    if (!displayed || busy || activeRun) return;
+    if (vehicleDirty) {
+      setTab("Vehicle"); setError("Save or discard the vehicle changes, then run.");
+      return;
+    }
+    if (!mayReplaceDraft()) return;
     setBusy(true); setError("");
     try {
-      const status = await api<Run>(`${projectPath(id)}/runs`, "POST", draft);
-      setDetail(previous => previous && { ...previous, draft, runs: [status, ...previous.runs] });
+      const next = current ? { ...displayed, vehicle_id: await runVehicleId(current.status.id) } : displayed;
+      await saving.current;
+      const status = await api<Run>(`${projectPath(id)}/runs`, "POST", next);
+      setDraft(next);
+      setDetail(previous => previous && { ...previous, draft: next, draft_was_run: true, runs: [status, ...previous.runs] });
       setTab("Results");
       navigate(runPath(id, status.id));
     } catch (problem) { setError((problem as Error).message); }
     finally { setBusy(false); }
   }
 
-  async function copy() {
-    if (!runId || busy || !detail) return;
-    if (!window.confirm("Replace this project's draft with the settings from this run?")) return;
-    setBusy(true); setError("");
-    try {
-      const next = await api<Draft>(`${runPath(id, runId)}/use-as-draft`, "POST");
-      const list = await api<Profile[]>("/vehicles");
-      setProfiles(list); setDraft(next); setDetail(previous => previous && { ...previous, draft: next });
-      setTab("Route");
-      navigate(`${projectPath(id)}?view=draft`);
-    } catch (problem) { setError((problem as Error).message); }
-    finally { setBusy(false); }
-  }
-
-  const draftUrl = `${projectPath(id)}?view=draft`;
   if (detail && draft && location.map) return <Layout navigate={navigate} project={detail.project}>
     <MapPage track={draft.route.track} waypoints={draft.route.waypoints}
       minSpeedFraction={draft.route.min_speed_fraction}
-      building={pending => { mapPendingRef.current = pending; }}
+      building={pending => { unsavedRef.current.map = pending; }}
       leave={() => navigate(draftUrl)}
       imported={route => {
         if (!window.confirm("Replace the current draft route with the route from the map?")) return;
-        setDraft(previous => previous && { ...previous, route });
-        mapPendingRef.current = false;
+        edit({ ...draft, route });
+        unsavedRef.current.map = false;
         navigate(draftUrl);
       }} />
   </Layout>;
   if (!detail) return <Layout navigate={navigate}><main className="landing"><p role={error ? "alert" : "status"} className={error ? "error" : undefined}>{error || "Loading project…"}</p></main></Layout>;
-  const state = runId ? { key: "readonly", label: "Read-only run", help: "A saved run's settings. Use them as the draft to edit them." }
-    : editableDirty ? { key: "unsaved", label: "Unsaved", help: "The draft has changes that are not saved yet." }
-    : vehicleDirty ? { key: "unsaved", label: "Unsaved vehicle", help: "Save or discard the vehicle profile changes in the Vehicle tab." }
-    : { key: "saved", label: "Saved", help: "The draft matches what is saved." };
+  const state = runId ? { key: "readonly", label: "Saved run", help: "Edit anything to start a new draft from this run." }
+    : draftIssue ? { key: "unsaved", label: "Not saved", help: draftIssue }
+    : { key: "saved", label: pendingDraft ? "Saving…" : "Saved", help: "The draft saves itself." };
   return <Layout navigate={navigate} tab={tab} setTab={selectTab} project={detail.project} action={<>
     <span className={`draft-state ${state.key}`} title={state.help}>{state.label}</span>
     <RunPicker runs={detail.runs} run={run} pick={pick} />
-    {runId ? <button disabled={!current || busy} title="Replace the draft with this run's settings" onClick={() => void copy()}>Use as draft</button>
-      : <IconButton icon={Save} label="Save draft" disabled={!editableDirty || busy} onClick={() => void saveDraft()} />}
-    <button className="primary run-button" aria-label="Run simulation" onClick={() => void submit()} disabled={!!runId || busy || activeRun || vehicleDirty}>
+    <button className="primary run-button" aria-label="Run simulation" title={activeRun ? "A simulation is already running" : undefined}
+      onClick={() => void submit()} disabled={!displayed || busy || activeRun}>
       <Play aria-hidden="true" fill="currentColor" /><span>Run<span className="wide-only"> simulation</span></span>
     </button>
   </>}>
     {error && <p className="error top-error" role="alert">{error}</p>}
-    {runId && runError && <p className="error top-error" role="alert">{runError}</p>}
+    {!runId && draftIssue && <p className="error top-error" role="alert">The draft is not saved. {draftIssue}</p>}
     <main className="project-main" aria-busy={busy}>
-      {tab === "Results" && defaults && <Results project={detail.project} run={run} result={result} defaults={defaults} edit={() => selectTab("Route")} />}
-      {tab === "Route" && displayed && <RouteEditor key={runId ?? "draft"} draft={displayed} readonly={!!runId} change={setDraft}
-        openMap={() => navigate(`${projectPath(id)}/map`)} />}
-      {tab === "Vehicle" && displayed && <Vehicles key={runId ?? "draft"} profiles={profiles} selected={displayed.vehicle_id}
-        snapshot={current?.request.vehicle} choose={vehicle_id => setDraft(previous => previous && { ...previous, vehicle_id })}
-        saved={saveRecord} edit={setVehicleDirty} dirty={vehicleDirty} />}
-      {tab === "Simulation" && displayed && defaults && <Advanced settings={displayed.settings} defaults={defaults} readonly={!!runId}
-        tankCapacity={current?.request.vehicle.chassis.tank_l ?? (activeProfile && "vehicle" in activeProfile ? activeProfile.vehicle.chassis.tank_l : undefined)}
-        update={settings => setDraft(previous => previous && { ...previous, settings })} />}
+      {tab === "Results" && defaults && <Results project={detail.project} run={run} result={result} error={runError} defaults={defaults} edit={() => selectTab("Route")} />}
+      {tab === "Route" && displayed && <RouteEditor key={view} draft={displayed} change={edit}
+        openMap={() => {
+          const map = `${projectPath(id)}/map`;
+          if (runId) edit(displayed, { url: map }); else navigate(map);
+        }} />}
+      {tab === "Vehicle" && displayed && <Vehicles key={view} profiles={profiles} selected={displayed.vehicle_id}
+        snapshot={snapshot} choose={chooseVehicle} edit={setVehicleDirty} dirty={vehicleDirty}
+        saved={record => {
+          setProfiles(previous => [...previous.filter(item => item.id !== record.id), record]);
+          chooseVehicle(record.id);
+        }} />}
+      {tab === "Simulation" && displayed && defaults && <Advanced settings={displayed.settings} defaults={defaults}
+        tankCapacity={(snapshot ?? activeProfile?.vehicle)?.chassis.tank_l}
+        update={settings => { edit({ ...displayed, settings }); }} />}
     </main>
   </Layout>;
 }
@@ -358,20 +413,20 @@ function Workspace({ location, navigate, dirtyRef, vehicleDirtyRef, mapPendingRe
 function App() {
   const [location, setLocation] = useState(readLocation);
   const current = useRef(location);
-  const dirty = useRef(false);
-  const vehicleDirty = useRef(false);
-  const mapPending = useRef(false);
-  const leavingMap = (next: Location) => mapPending.current && current.current.map && !next.map;
+  const unsaved = useRef<Unsaved>({ draft: false, draftRejected: false, vehicle: false, map: false });
+  const leavingMap = (next: Location) => unsaved.current.map && current.current.map && !next.map;
+  /** Edits that would be lost with the project. Others save themselves. */
+  const losesEdits = () => unsaved.current.draftRejected || unsaved.current.vehicle;
   const update = (next: Location) => { current.current = next; setLocation(next); };
   const navigate: Navigate = (url, replace) => {
     const nextProject = url.match(/^\/projects\/([a-f0-9]{32})/)?.[1];
-    if (nextProject !== current.current.project && dirty.current && !window.confirm("Leave this project and discard unsaved changes?")) return false;
+    if (nextProject !== current.current.project && losesEdits() && !window.confirm("Leave this project and discard unsaved changes?")) return false;
     if (current.current.url === url) return true;
     if (leavingMap(readLocationOf(url)) && !window.confirm("Discard the route you built on the map?")) return false;
-    mapPending.current = false;
+    unsaved.current.map = false;
     if (replace) history.replaceState(null, "", url);
     else history.pushState(null, "", url);
-    if (nextProject !== current.current.project) { dirty.current = false; vehicleDirty.current = false; }
+    if (nextProject !== current.current.project) unsaved.current = { draft: false, draftRejected: false, vehicle: false, map: false };
     update(readLocation());
     return true;
   };
@@ -383,29 +438,29 @@ function App() {
           history.pushState(null, "", current.current.url);
           return;
         }
-        mapPending.current = false;
+        unsaved.current.map = false;
       }
-      if (dirty.current && next.project !== current.current.project ||
-          vehicleDirty.current && next.run !== current.current.run) {
+      if (losesEdits() && next.project !== current.current.project ||
+          unsaved.current.vehicle && next.run !== current.current.run) {
         if (!window.confirm(next.project === current.current.project
           ? "Discard unsaved vehicle profile changes?"
           : "Leave this project and discard unsaved changes?")) {
           history.pushState(null, "", current.current.url);
           return;
         }
-        if (next.project !== current.current.project) { dirty.current = false; vehicleDirty.current = false; }
+        if (next.project !== current.current.project) unsaved.current = { draft: false, draftRejected: false, vehicle: false, map: false };
       }
       update(next);
     };
     const before = (event: BeforeUnloadEvent) => {
-      if (dirty.current || mapPending.current) { event.preventDefault(); event.returnValue = ""; }
+      if (unsaved.current.draft || unsaved.current.vehicle || unsaved.current.map) { event.preventDefault(); event.returnValue = ""; }
     };
     window.addEventListener("popstate", pop);
     window.addEventListener("beforeunload", before);
     return () => { window.removeEventListener("popstate", pop); window.removeEventListener("beforeunload", before); };
   }, []);
   return location.project ? <Workspace key={location.project} location={{ ...location, project: location.project }}
-    navigate={navigate} dirtyRef={dirty} vehicleDirtyRef={vehicleDirty} mapPendingRef={mapPending} /> : <Landing navigate={navigate} />;
+    navigate={navigate} unsavedRef={unsaved} /> : <Landing navigate={navigate} />;
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

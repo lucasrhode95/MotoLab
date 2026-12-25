@@ -260,6 +260,7 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
         return {
             "project": store.project_card(store.project(project)),
             "draft": store.draft(project),
+            "draft_was_run": store.draft_was_run(project),
             "runs": store.runs(project),
         }
 
@@ -312,9 +313,9 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
             result, index, route, vehicle, draft.settings, curve, draws=draws
         )
 
-    @app.post("/api/projects/{project}/runs/{run}/use-as-draft")
-    def use_settings(project: str, run: str) -> Draft:
-        return store.use_run(project, run)
+    @app.post("/api/projects/{project}/runs/{run}/vehicle")
+    def run_vehicle(project: str, run: str) -> dict[str, Any]:
+        return store.run_vehicle(project, run)
 
     @app.post("/api/routes/validate")
     def validate_route(route: Route) -> dict[str, Any]:

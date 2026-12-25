@@ -168,7 +168,10 @@ def _require_current_model(request: dict[str, Any]) -> None:
         or request["optimizer_version"] != OPTIMIZER_VERSION
         or request["curve"]["method"] != CURVE_METHOD
     ):
-        raise ValueError("This saved run uses a different simulation model.")
+        raise ValueError(
+            "This run was saved by an older version of MotoLab and can't be opened. "
+            "Run the simulation again."
+        )
 
 
 def resolved_inputs(
@@ -326,19 +329,32 @@ class Store:
             )
         return draft
 
-    def use_run(self, project: str, run: str) -> Draft:
+    def draft_was_run(self, project: str) -> bool:
+        """Whether the newest run used exactly the current draft."""
+        runs = self.runs(project)
+        if not runs:
+            return False
+        folder = self.project(project) / "runs" / runs[0]["id"]
+        used = read_json(folder / "request.json")["draft"]
+        return used == self.draft(project).model_dump(mode="json")
+
+    def run_vehicle(self, project: str, run: str) -> dict[str, Any]:
+        """The profile with the exact vehicle of a run.
+
+        A profile that was changed or deleted since comes back as a new one.
+        """
         request = read_json(self.run_folder(project, run) / "request.json")
-        draft = Draft.model_validate(request["draft"])
         original = parse_vehicle(request["vehicle"])
         with self.lock:
-            try:
-                exact = self.vehicle(draft.vehicle_id) == original
-            except FileNotFoundError:
-                exact = False
-            if not exact:
-                recovered = self.save_vehicle(original)
-                draft.vehicle_id = recovered["id"]
-            return self.save_draft(project, draft)
+            same = [
+                record
+                for record in self.vehicles()
+                if record.get("vehicle") == original
+            ]
+            for record in same:
+                if record["id"] == request["draft"]["vehicle_id"]:
+                    return record
+            return same[0] if same else self.save_vehicle(original)
 
     def save_import(self, route: Route, raw: dict[str, Any]) -> str:
         """Keep an imported route and its raw provider responses locally."""

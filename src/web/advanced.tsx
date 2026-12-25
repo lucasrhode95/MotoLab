@@ -20,8 +20,8 @@ export function customized(settings: Settings, defaults: Settings, keys: readonl
 type Section = keyof typeof simulationGroups;
 type NumericKey = { [K in keyof Settings]: Settings[K] extends number | null ? K : never }[keyof Settings];
 
-export function Advanced({ settings, defaults, readonly, tankCapacity, update }: {
-  settings: Settings; defaults: Settings; readonly: boolean; tankCapacity?: number; update: (settings: Settings) => void;
+export function Advanced({ settings, defaults, tankCapacity, update }: {
+  settings: Settings; defaults: Settings; tankCapacity?: number; update: (settings: Settings) => void;
 }) {
   const [section, setSection] = useState<Section>("Trip");
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => update({ ...settings, [key]: value });
@@ -31,7 +31,7 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
       {input}
       {changed(key) && <div className="setting-change">
         <span title="Custom value" aria-label="Custom value">●</span>
-        {!readonly && <IconButton icon={RotateCcw} label={`Reset ${label}`} onClick={() => set(key, defaults[key])} />}
+        <IconButton icon={RotateCcw} label={`Reset ${label}`} onClick={() => set(key, defaults[key])} />
       </div>}
     </div>;
   const numeric = (key: NumericKey, label: string, min: number, max: number, options: {
@@ -40,7 +40,7 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
     const { scale = 1, help, optional, step, disabled } = options;
     const value = settings[key] ?? (settings[key] === null ? null : defaults[key]);
     return field(key, label, <Numeric label={label} help={help} min={min} max={max} step={step} dismiss={optional}
-      value={value === null ? null : Math.round(value * scale * 1e8) / 1e8} disabled={readonly || disabled}
+      value={value === null ? null : Math.round(value * scale * 1e8) / 1e8} disabled={disabled}
       change={next => { if (next !== null || optional) set(key, (next === null ? null : next / scale) as Settings[typeof key]); }} />);
   };
   const resetSolver = () => {
@@ -57,13 +57,13 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
     </nav>
     <section className="panel controls simulation-configuration" aria-label={section}>
       {section === "Trip" && <>
-        {field("objective", "Objective", <Field label="Objective" help="What the plan minimizes. Economy: fuel. Performance: travel time. Balanced: a mix of both, set by the fuel weight."><select value={settings.objective} disabled={readonly} onChange={e => set("objective", e.target.value as Objective)}>
+        {field("objective", "Objective", <Field label="Objective" help="What the plan minimizes. Economy: fuel. Performance: travel time. Balanced: a mix of both, set by the fuel weight."><select value={settings.objective} onChange={e => set("objective", e.target.value as Objective)}>
           {Object.entries(objectiveLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></Field>)}
         {settings.objective === "balanced" && numeric("fuel_weight", "Fuel weight (%)", 0, 100, { scale: 100, help: "How much of the Balanced score is fuel. The rest is travel time. 100% acts like Economy, 0% like Performance." })}
         <div className="form-grid">
           {numeric("start_speed_mps", "Starting speed (km/h)", 0, 288, { scale: 3.6, help: "Speed at the start of the route. 0 is a standing start in first gear. A higher value starts the trip already rolling." })}
-          {field("finish", "Finish", <Field label="Finish" help="How the trip must end at the destination. Rolling: any speed, but at least the minimum speed target there. Finish at starting speed: at least the starting speed, so plans can't save fuel by slowing down before the line. Stopped: at a standstill."><select value={settings.finish} disabled={readonly} onChange={e => set("finish", e.target.value as Settings["finish"])}>
+          {field("finish", "Finish", <Field label="Finish" help="How the trip must end at the destination. Rolling: any speed, but at least the minimum speed target there. Finish at starting speed: at least the starting speed, so plans can't save fuel by slowing down before the line. Stopped: at a standstill."><select value={settings.finish} onChange={e => set("finish", e.target.value as Settings["finish"])}>
             <option value="rolling">Rolling finish</option><option value="start_speed">Finish at starting speed</option><option value="stop">Stopped finish</option>
           </select></Field>)}
           {numeric("payload_kg", "People and cargo (kg)", 0, 600, { help: "Everyone and everything on board besides the vehicle and its fuel, the driver included." })}
@@ -105,13 +105,13 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
       </div>}
       {section === "Solver" && <>
         <p className="muted">Finer grids and more signal states can improve resolution and increase solve time. Events and speed-limit changes move to the nearest multiple of the minimum distance step.</p>
-        {!readonly && <button type="button" className="solver-reset" onClick={resetSolver} disabled={!customized(settings, defaults, simulationGroups.Solver)}>Reset to defaults</button>}
+        <button type="button" className="solver-reset" onClick={resetSolver} disabled={!customized(settings, defaults, simulationGroups.Solver)}>Reset to defaults</button>
         <div className="form-grid">
           {numeric("step_min_m", "Minimum distance step (m)", 0.5, Math.min(50, settings.step_max_m), { step: 0.5, help: "The solver splits the route into intervals and picks speed, gear and clutch for each one. Every interval boundary is a multiple of this step; events and speed-limit changes move to the nearest one. Shorter is more precise and slower to solve." })}
           {numeric("step_max_m", "Maximum distance step (m)", Math.max(2, settings.step_min_m), 250, { step: 0.5, help: "The longest interval, used on long steady stretches. Longer solves faster but can miss short speed changes." })}
           {numeric("interval_budget", "Interval budget", 20, 20000, { step: 1, optional: true, help: "Most intervals the route may be split into. The solver spreads them along the route: shorter where speed changes quickly, longer where it is steady, always between the minimum and maximum step. More intervals give a finer plan and a longer solve. Blank uses about one interval per 25 m, fewer when the solver would run out of room." })}
           {numeric("speed_step_mps", "Speed step (km/h)", 0.36, 18, { scale: 3.6, help: "Gap between the speeds the solver tries at each interval boundary. 1.8 km/h tries 0, 1.8, 3.6 km/h and so on. Smaller is more precise and slower to solve." })}
-          {field("continuous_speeds", "Continuous speeds", <Field label="Continuous speeds" help="A second pass that frees speeds from the speed step. With gears and clutch use already chosen, it fine-tunes the speeds, and keeps the result only if it scores better in the full physics. Automatic runs it when a long route needed a coarser speed step."><select value={settings.continuous_speeds} disabled={readonly} onChange={e => set("continuous_speeds", e.target.value as Settings["continuous_speeds"])}>
+          {field("continuous_speeds", "Continuous speeds", <Field label="Continuous speeds" help="A second pass that frees speeds from the speed step. With gears and clutch use already chosen, it fine-tunes the speeds, and keeps the result only if it scores better in the full physics. Automatic runs it when a long route needed a coarser speed step."><select value={settings.continuous_speeds} onChange={e => set("continuous_speeds", e.target.value as Settings["continuous_speeds"])}>
             <option value="auto">Automatic (long routes)</option><option value="on">Always</option><option value="off">Off</option>
           </select></Field>)}
           {numeric("signal_bucket_s", "Signal time bucket (s)", 0.25, 5, { help: "Time step of the traffic-light clock. The solver tracks how much of the current green, amber or red is left in steps of this size. Smaller is more precise and slower to solve." })}

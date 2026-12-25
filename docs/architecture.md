@@ -568,17 +568,26 @@ runs, show the empty state and leave the draft active.
 Keep project controls in the single top bar to leave the height to the
 workspace. The project name replaces the MotoLab title and opens a searchable
 project menu; the logo returns to the project list. On the right, a status dot
-reads Saved, Unsaved or Read-only run, followed by the run selector, a save
-icon and **Run simulation**. On narrow screens the status keeps only its dot
-and the run button reads **Run**.
+reads Saved, Saving, Not saved or Saved run, followed by the run selector and
+**Run simulation**. On narrow screens the status keeps only its dot and the
+run button reads **Run**.
 
-Use one project-wide selector for **Draft settings** and individual runs.
+The draft saves itself half a second after the last edit, and on leaving the
+project. A draft the server rejects stays in the editor with the reason above
+it, and leaving asks first. Vehicle profiles are shared by projects, so they
+keep their own **Save changes**; finish that before running.
+
+Use one project-wide selector for **Draft** and individual runs.
 Sort runs newest first and search by run number, objective, date, or status.
 Keep the selection while switching tabs. Route, Vehicle, and Simulation show
-the snapshot when a saved run is selected. Mark that mode read-only and
-disable **Run simulation**. **Use as draft** copies that snapshot
-into the editable draft. Confirm before replacing draft edits. Browsing runs
-preserves the draft.
+the snapshot when a saved run is selected. Browsing runs preserves the draft.
+
+Every edit goes to the draft. Editing a saved run starts a new draft from its
+snapshot and leaves the run untouched. **Run simulation** always runs what is
+on screen, so on a saved run it repeats that run's settings. Both ask first
+when they would replace a draft that differs from the newest run. If the run's
+vehicle profile was changed or deleted since, its vehicle returns as a new
+profile.
 
 Use the full available workspace. On wide screens, keep controls and result
 summaries in narrower columns beside the charts. Give charts the remaining
@@ -741,7 +750,7 @@ local origin only. A run's status file is the only thing the UI polls.
 | `GET /api/projects/{project}/runs/{run}` | Status and request snapshot |
 | `GET /api/projects/{project}/runs/{run}/result`, `/route` | Saved result and route files |
 | `GET /api/projects/{project}/runs/{run}/signal-draw/{index}` | Expand one saved signal draw |
-| `POST /api/projects/{project}/runs/{run}/use-as-draft` | Copy a run's inputs into the draft |
+| `POST /api/projects/{project}/runs/{run}/vehicle` | Get the profile with a run's exact vehicle, restoring it when it has changed |
 | `POST /api/routes/validate`, `/search`, `/preview` | Validate a route, search addresses, preview the road path |
 | `POST /api/routes/imports`, `GET /api/routes/imports/{id}` | Start a route import job and poll its steps |
 | `GET /api/vehicles`, `POST /api/vehicles`, `PUT /api/vehicles/{id}` | List and save vehicle profiles |
