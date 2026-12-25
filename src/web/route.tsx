@@ -587,6 +587,8 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
   const editedMembers = editedWave ? waveMembers(route.events, editedWave.name) : [];
   const headDistance = editedMembers[0]?.item.distance_m ?? 0;
   const isHead = editedMember !== null && editedMembers[0]?.index === editingIndex;
+  // A wave runs the timing of its head, so the other members have none to edit.
+  const ownTiming = !editedMember?.wave || isHead;
   const waveColor = (name: string) => {
     const index = (route.waves ?? []).findIndex(wave => wave.name === name);
     return waveColors[Math.max(index, 0) % waveColors.length];
@@ -833,14 +835,14 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
             help="The speed a rider holds to meet green at every light of the wave after the head light."
             change={value => value !== null && setEditWaveSpeed(value)} />
         </>}
-        {(form.mode ?? "probabilistic") === "probabilistic" && !editedMember?.wave && <div className="form-grid">
+        {(form.mode ?? "probabilistic") === "probabilistic" && ownTiming && <div className="form-grid">
           <Numeric label="Cycle (s)" help="The whole cycle: green, then amber, then red." value={form.cycle_s ?? settings.traffic_light_cycle_s} min={30} max={300}
             change={value => value !== null && setForm({ ...form, cycle_s: value, probability_closed: null })} />
           <Check label="Countdown display" checked={form.countdown ?? false}
             help="The light shows the seconds left in its colour. The rider then knows exactly when it will change and can time the arrival. Without it the rider sees only the colour."
             change={countdown => setForm({ ...form, countdown })} />
         </div>}
-        {(form.mode ?? "probabilistic") === "probabilistic" && !editedMember?.wave && <>
+        {(form.mode ?? "probabilistic") === "probabilistic" && ownTiming && <>
           <InputField label="Timing" help="Drag the two handles to set how long the light is green and amber. Red is the rest of the cycle. Amber blank follows the speed limit. Arriving at a random moment, the chance of red is the share that is not green.">
             <LightTiming
               cycle={form.cycle_s ?? settings.traffic_light_cycle_s}
