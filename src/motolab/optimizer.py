@@ -30,8 +30,10 @@ from .progress import ProgressCallback, StageProgress
 from .route_model import (
     EDGE_TYPES,
     STOP_SPEED,
+    WHOLE_ROUTE,
     Corridor,
     Edges,
+    Ends,
     GridTooLarge,
     PlanRow,
     Profile,
@@ -348,7 +350,7 @@ def _plan_result(
         time += row.time_s
         fuel += row.fuel_kg
     finish_speed = rows[-1].v1
-    telemetry[0]["gear"] = model.initial_gear
+    telemetry[0]["gear"] = abs(model.initial_gear)
     telemetry.append(
         {
             **telemetry[-1],
@@ -439,6 +441,7 @@ def build_graph(
     curve: TorqueCurve,
     signals: Sequence[RouteEvent] = (),
     progress: ProgressCallback | None = None,
+    ends: Ends = WHOLE_ROUTE,
 ) -> tuple[RouteModel, Edges | None, dict[str, Any], float | None]:
     # Long routes coarsen the speed grid until the graph fits in memory.
     step, coarsened_to = settings.speed_step_mps, None
@@ -446,7 +449,7 @@ def build_graph(
     while True:
         grid_settings = settings.model_copy(update={"speed_step_mps": step})
         model = model_type(vehicle)(
-            route, vehicle, grid_settings, curve, grid_scale, signals
+            route, vehicle, grid_settings, curve, grid_scale, signals, ends=ends
         )
         try:
             edges = model.build(progress)
@@ -513,6 +516,7 @@ def _build_near(
             model.curve,
             signals=signals,
             corridor=Corridor(plans, margin),
+            ends=model.ends,
         )
         try:
             edges = near.build()
@@ -539,9 +543,10 @@ def _solve_single(
     settings: Settings,
     curve: TorqueCurve,
     progress: ProgressCallback | None = None,
+    ends: Ends = WHOLE_ROUTE,
 ) -> dict[str, Any]:
     model, edges, metadata, coarsened_to = build_graph(
-        route, vehicle, settings, curve, progress=progress
+        route, vehicle, settings, curve, progress=progress, ends=ends
     )
     if edges is None:
         return {
@@ -640,14 +645,15 @@ def solve(
     *,
     curve: TorqueCurve | None = None,
     progress: ProgressCallback | None = None,
+    ends: Ends = WHOLE_ROUTE,
 ) -> dict[str, Any]:
-    """Plan a route. Its events move to the checkpoint grid first."""
+    """Plan a route in one piece. Its events move to the checkpoint grid first."""
     route = grid_route(route, settings.step_min_m)
     curve = curve or estimate_curve(vehicle.engine)
     signals = signal_events(route)
     if not signals:
-        return _solve_single(route, vehicle, settings, curve, progress)
-    return _solve_signals(route, vehicle, settings, curve, signals, progress)
+        return _solve_single(route, vehicle, settings, curve, progress, ends)
+    return _solve_signals(route, vehicle, settings, curve, signals, progress, ends)
 
 
 def _expected_goal(model: RouteModel, time: float) -> dict[str, Any]:
@@ -705,9 +711,10 @@ def _solve_signals(
     curve: TorqueCurve,
     signals: Sequence[RouteEvent],
     progress: ProgressCallback | None = None,
+    ends: Ends = WHOLE_ROUTE,
 ) -> dict[str, Any]:
     model, edges, metadata, coarsened = build_graph(
-        route, vehicle, settings, curve, signals, progress=progress
+        route, vehicle, settings, curve, signals, progress, ends
     )
     solver = {
         **metadata,
@@ -965,6 +972,7 @@ def replay_cycle_draw(
     curve: TorqueCurve,
     *,
     draws: int | None = None,
+    ends: Ends = WHOLE_ROUTE,
 ) -> dict[str, Any]:
     archive = result.get("signal_replay")
     if not archive:
@@ -987,6 +995,7 @@ def replay_cycle_draw(
         payload["grid_scale"],
         signal_events(route),
         corridor,
+        ends,
     )
     edges = Edges(
         *(
@@ -1000,18 +1009,25 @@ def replay_cycle_draw(
         model, edges, (seed, edge_ids, waits, timeline, score), result["solver"]
     )
     if draws is not None:
-        density = vehicle.fuel.density_kg_l
-        totals = np.empty((draws, 3))
-        for offset in range(draws):
-            _, encoded_path, sample_waits, _, sample_score = samples[
-                (index + offset) % len(samples)
-            ]
-            path = np.frombuffer(b64decode(encoded_path), dtype="<i4")
-            totals[offset] = (
-                edges.time_s[path].sum() + sum(wait[1] for wait in sample_waits),
-                (edges.fuel_kg[path].sum() + sum(wait[2] for wait in sample_waits))
-                / density,
-                sample_score,
-            )
-        trace["signal_spread"] = signal_spread(totals)
+        chosen = (index + np.arange(draws)) % len(samples)
+        trace["signal_spread"] = signal_spread(draw_totals(archive, vehicle)[chosen])
     return trace
+
+
+def draw_totals(archive: str, vehicle: Vehicle) -> np.ndarray:
+    """Time, litres and score of every sampled trip in a replay archive."""
+    payload = loads(decompress(b64decode(archive)))
+    time, fuel = (
+        np.asarray(payload["edges"][list(EDGE_TYPES).index(field)])
+        for field in ("time_s", "fuel_kg")
+    )
+    totals = np.empty((len(payload["samples"]), 3))
+    for row, (_, path, waits, _, score) in zip(totals, payload["samples"]):
+        used = np.frombuffer(b64decode(path), dtype="<i4")
+        row[:] = (
+            time[used].sum() + sum(wait[1] for wait in waits),
+            (fuel[used].sum() + sum(wait[2] for wait in waits))
+            / vehicle.fuel.density_kg_l,
+            score,
+        )
+    return totals

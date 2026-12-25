@@ -24,10 +24,11 @@ from pydantic import ValidationError
 
 from .domain import Draft, Route, RouteLookup, Vehicle, parse_vehicle
 from .mesh import grid_route
-from .optimizer import MODEL_VERSION, OPTIMIZER_VERSION, solve
+from .optimizer import MODEL_VERSION, OPTIMIZER_VERSION
 from .physics import CURVE_METHOD, CurvePoint, TorqueCurve, estimate_curve
 from .progress import ProgressCallback
 from .route_import import join_legs
+from .stretches import solve_trip
 
 BUILTIN = "haojue-chopper-road-150"
 BUILTIN_VEHICLES = (
@@ -199,7 +200,9 @@ def compute(
     request: dict[str, Any], progress: ProgressCallback | None = None
 ) -> dict[str, Any]:
     authored, vehicle, route, curve = resolved_inputs(request)
-    result = solve(route, vehicle, authored.settings, curve=curve, progress=progress)
+    result = solve_trip(
+        route, vehicle, authored.settings, curve=curve, progress=progress
+    )
     return {
         "schema_version": 1,
         "request": request,

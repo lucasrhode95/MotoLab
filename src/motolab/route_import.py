@@ -53,9 +53,9 @@ ELEVATION_BATCH = 100  # Open-Meteo accepts up to 100 points per elevation call.
 # Copernicus DEM cells are about 90 m, so denser elevation samples add calls,
 # not detail. Route points between samples are interpolated.
 ELEVATION_SPACING_M = 90.0
-# Open-Meteo's per-minute budget. Routes longer than this many samples at
-# ELEVATION_SPACING_M (about 54 km) get this many, spread evenly.
-ELEVATION_MAX_POINTS = 600
+# Routes longer than this many samples at ELEVATION_SPACING_M (270 km) get this
+# many, spread evenly. That is five minutes of Open-Meteo's budget.
+ELEVATION_MAX_POINTS = 3000
 # Open-Meteo weighs a call by its number of points and allows 600 per minute, so
 # a long route exceeds the minute's budget. The budget refills a minute later.
 RATE_LIMIT_WAIT_S = 61
@@ -967,8 +967,8 @@ def import_route(
     # Rescale to the router's own distance so speeds and times line up.
     distances = distances * segment_ends[-1] / distances[-1]
     total = float(distances[-1])
-    if total > 250_000:
-        raise ImportFailed("Routes longer than 250 km are not supported yet.")
+    if total > 1_000_000:
+        raise ImportFailed("Routes longer than 1,000 km are not supported.")
 
     sampled, sample_latitudes, sample_longitudes = resample(
         path, ELEVATION_SPACING_M, ELEVATION_MAX_POINTS

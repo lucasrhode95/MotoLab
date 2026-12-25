@@ -15,7 +15,6 @@ from pydantic import AwareDatetime, Field, StringConstraints, ValidationError
 from starlette.middleware.base import RequestResponseEndpoint
 
 from .domain import Draft, Fraction, Input, Name, Route, Settings, Vehicle
-from .optimizer import replay_cycle_draw
 from .route_import import (
     ImportProgress,
     Place,
@@ -25,6 +24,7 @@ from .route_import import (
     search_places,
 )
 from .storage import Store, Worker, read_json, resolved_inputs, route_data
+from .stretches import replay_trip
 
 
 class ProjectName(Input):
@@ -309,7 +309,7 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         result = read_json(store.run_folder(project, run) / "result.json")
         draft, vehicle, route, curve = resolved_inputs(result["request"])
-        return replay_cycle_draw(
+        return replay_trip(
             result, index, route, vehicle, draft.settings, curve, draws=draws
         )
 

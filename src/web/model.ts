@@ -238,6 +238,8 @@ export type Trip = {
   telemetry: Sample[];
   rpm_trace: Pick<Sample, "distance_m" | "time_s" | "speed_mps" | "rpm" | "clutch">[];
   shifts: { time_s: number; distance_m: number; gear: number }[];
+  /** Only on a long trip that burns more than it starts with. */
+  fuel_stop?: { needed_l: number; start_l: number };
   /** Only with speed targets. */
   speed_tracking?: {
     below_s: number; above_s: number; max_below_mps: number; max_above_mps: number; reference_rmse_mps: number;

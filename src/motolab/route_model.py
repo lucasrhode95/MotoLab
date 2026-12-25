@@ -54,6 +54,8 @@ MAX_TRANSITIONS = 8_000_000
 # Longest edge that holds the throttle closed or fully open, in control
 # intervals. Motion is exact inside it, so speed-grid rounding happens once.
 GLIDE_SEGMENTS = 12
+# Stations whose glides are computed together. Small arrays stay in the CPU cache.
+GLIDE_BATCH = 128
 
 
 def signal_probability(event: RouteEvent, settings: Settings) -> float:
@@ -144,6 +146,19 @@ def _free_edges(tails: np.ndarray, heads: np.ndarray, span: int = 0) -> Edges:
     """Changes of state that take no time and no fuel."""
     zeros = np.zeros(len(tails))
     return Edges(tails, heads, zeros, zeros, zeros, zeros, zeros, zeros, zeros + span)
+
+
+@dataclass(frozen=True, slots=True)
+class State:
+    """Speed and gear at one end of a stretch. A negative gear means declutched."""
+
+    speed_mps: float
+    gear: int
+
+
+# Where a stretch of a longer route must begin and end. None leaves it free.
+Ends = tuple[State | None, State | None]
+WHOLE_ROUTE: Ends = (None, None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,8 +290,11 @@ class RouteModel:
         grid_scale: float = 1.0,
         signals: Sequence[RouteEvent] = (),
         corridor: Corridor | None = None,
+        ends: Ends = WHOLE_ROUTE,
     ):
         self.route = RouteLookup(route)
+        self.ends = ends
+        begin, end = ends
         self.vehicle = vehicle
         self.settings = settings
         self.grid_scale = grid_scale
@@ -298,7 +316,7 @@ class RouteModel:
         # Optional soft arrival target, in every objective. Arriving later adds a
         # dimensionless penalty of 5 * (lateness / target)^2; it is never a limit.
         self.goal = route.time_goal_s
-        self.initial_gear = self._starting_gear()
+        self.initial_gear = begin.gear if begin else self._starting_gear()
         self.time_scale = self.route.length / 14
         self.fuel_scale = self.route.length * 0.000025 * self.vehicle.fuel.density_kg_l
         weights = {
@@ -370,6 +388,8 @@ class RouteModel:
             else 1.0,
             settings.start_speed_mps if settings.finish == "start_speed" else 0.0,
         )
+        if end:
+            self.finish_min = end.speed_mps
         # The powered region ends at the highest gear's redline. Add an
         # unpowered region where downhill and wind can carry speed above it.
         coast_limit = powered_limit
@@ -400,6 +420,8 @@ class RouteModel:
         extras = [self.settings.start_speed_mps, STOP_SPEED, *coast_speeds]
         if self.finish_band:
             extras.append(self.finish_band[0])
+        if end:
+            extras.append(end.speed_mps)
         regular_speeds = np.unique(np.round(np.r_[powered_speeds, extras], 9))
         self.submeter_launch = (
             self.settings.start_speed_mps == 0
@@ -424,6 +446,8 @@ class RouteModel:
             allowed = corridor.allows(self.stations, self.speeds)
             used = allowed.any(axis=0)
             self.speeds, self.allowed = self.speeds[used], allowed[:, used]
+        if end:
+            self.allowed[-1] = np.isclose(self.speeds, end.speed_mps)
         self.half_launch_speeds = np.isin(self.speeds, midpoints)
         self.regular_speeds = np.isin(self.speeds, regular_speeds)
         self.speed_count = len(self.speeds)
@@ -442,7 +466,8 @@ class RouteModel:
         # weight (Economy, no target) the cheapest plan would otherwise crawl.
         # The time stopped at events comes on top: no riding can shorten it.
         self.time_limit_s = (
-            min(28800, 90 + self.route.length / 2)
+            90
+            + self.route.length / 2
             + sum(
                 _fixed_wait(event, settings)
                 for event in self.route.events
@@ -1021,12 +1046,14 @@ class RouteModel:
         end) are evaluated together.
         """
         last = len(self.segments) if last is None else last
-        stage = StageProgress(progress, "glides", 3 * GLIDE_SEGMENTS)
-        blocks = [
-            *self._held_edges(first, last, False, stage, 0),
-            *self._held_edges(first, last, True, stage, GLIDE_SEGMENTS),
-            *self._shift_edges(first, last, stage, 2 * GLIDE_SEGMENTS),
-        ]
+        stage = StageProgress(progress, "glides", last - first)
+        blocks = []
+        for start in range(first, last, GLIDE_BATCH):
+            stage.advance(start - first)
+            end = min(last, start + GLIDE_BATCH)
+            blocks += self._held_edges(start, end, False)
+            blocks += self._held_edges(start, end, True)
+            blocks += self._shift_edges(start, end)
         stage.finish()
         if not blocks:
             return None
@@ -1034,9 +1061,7 @@ class RouteModel:
         order = np.argsort(glides.tails // self.layer_size, kind="stable")
         return glides.take(order)
 
-    def _held_edges(
-        self, first: int, last: int, pull: bool, stage: StageProgress, done: int
-    ) -> list[Edges]:
+    def _held_edges(self, first: int, last: int, pull: bool) -> list[Edges]:
         """Glides or, with ``pull``, full-throttle runs. See ``all_glides``."""
         engine = self.vehicle.engine
         count, size = len(self.segments), self.layer_size
@@ -1064,7 +1089,6 @@ class RouteModel:
         for k in range(min(GLIDE_SEGMENTS, count)):
             if not len(start):
                 break
-            stage.advance(done + k)
             index = start + k
             natural = (self._pull if pull else self._natural)(index, speed, mode)
             if k:
@@ -1189,9 +1213,7 @@ class RouteModel:
         reached[k] = self._pull(index[k], speed[k], gear[k], gap[k], work[k])
         return closes, reached, coasted
 
-    def _shift_edges(
-        self, first: int, last: int, stage: StageProgress, done: int
-    ) -> list[Edges]:
+    def _shift_edges(self, first: int, last: int) -> list[Edges]:
         """Shifts to the next gear up or down that outlast their first interval.
 
         The vehicle rolls until the clutch closes, then drives to any speed on
@@ -1240,7 +1262,6 @@ class RouteModel:
         for k in range(min(GLIDE_SEGMENTS, count)):
             if not len(start):
                 break
-            stage.advance(done + k)
             index = start + k
             closes, reached, coasted = self._through_shift(
                 index, speed, gear, gap, work
@@ -2304,7 +2325,16 @@ class RouteModel:
             last = int(np.flatnonzero(reachable.any(axis=1))[-1])
             self.unreachable_reason = self.describe_gap(last)
             return None
-        terminal = np.flatnonzero(reachable[final]) + final * size
+        arrivals = reachable[final]
+        if self.ends[1]:
+            arrivals &= (
+                np.arange(size) // self.speed_count
+                == self._node(self.ends[1].gear, 0) // self.speed_count
+            )
+        if not arrivals.any():
+            self.unreachable_reason = self.describe_gap(final - 1)
+            return None
+        terminal = np.flatnonzero(arrivals) + final * size
         blocks.append(_free_edges(terminal, np.full(len(terminal), self.sink), span=1))
         return _join_edges(blocks)
 

@@ -10,10 +10,18 @@ import type { Project, Result, Run, RunProgress, Sample, Scenario, Settings, Sig
 
 function elapsed(value: number) {
   const seconds = Math.round(value);
-  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = `${minutes % 60}m ${seconds % 60}s`;
+  return minutes < 60 ? rest : `${Math.floor(minutes / 60)}h ${rest}`;
+}
+
+/** Millilitres for a short trip, litres for a long one. */
+function volume(litres: number) {
+  return litres < 1 ? `${number(litres * 1000)} mL` : `${number(litres, 2)} L`;
 }
 
 const stageLabels: Record<string, string> = {
+  stretches: "Planning the route in stretches",
   graph: "Building route graph",
   glides: "Precomputing glides",
   path: "Finding the best path",
@@ -31,15 +39,17 @@ function lateness(seconds: number) {
 function KeyNumbers({ trip, result, spread }: { trip: Trip; result: Trip & Partial<SignalResult>; spread?: SignalSpread }) {
   const { summary, goal } = trip;
   const { expected } = result;
-  const ml = (litres: number) => number(litres * 1000);
   return <section className="panel key-numbers" aria-label="Key numbers"><dl>
     <div><dt>Travel time</dt><dd>{elapsed(summary.travel_time_s)}</dd>
       {goal && <dd className="key-note">{lateness(goal.difference_s)} for the {elapsed(goal.target_s)} target</dd>}
       {expected && <dd className="key-note">On average {elapsed(expected.travel_time_s)}{expected.goal && ` (${lateness(expected.goal.difference_s)})`}</dd>}
       {spread && <dd className="key-note">8 in 10 trips: {elapsed(spread.p10.travel_time_s)} – {elapsed(spread.p90.travel_time_s)}</dd>}</div>
-    <div><dt>Fuel used</dt><dd>{ml(summary.fuel_l)} mL</dd>
-      {expected && <dd className="key-note">On average {ml(expected.fuel_l)} mL</dd>}
-      {spread && <dd className="key-note">8 in 10 trips: {ml(spread.p10.fuel_l)} – {ml(spread.p90.fuel_l)} mL</dd>}</div>
+    <div><dt>Fuel used</dt><dd>{volume(summary.fuel_l)}</dd>
+      {expected && <dd className="key-note">On average {volume(expected.fuel_l)}</dd>}
+      {spread && <dd className="key-note">8 in 10 trips: {volume(spread.p10.fuel_l)} – {volume(spread.p90.fuel_l)}</dd>}
+      {result.fuel_stop && <dd className="key-note warning">
+        More than the {number(result.fuel_stop.start_l)} L at the start: plan a fuel stop, which this trip leaves out.
+      </dd>}</div>
     <div><dt>Fuel economy</dt><dd>{summary.fuel_l > 0 ? `${number(summary.distance_m / 1000 / summary.fuel_l)} km/L` : "—"}</dd>
       <dd className="key-note">{number(summary.fuel_l * 100000 / summary.distance_m, 2)} L/100 km</dd></div>
   </dl></section>;
@@ -287,7 +297,8 @@ export function Results({ project, run, result, error, defaults, edit }: {
   });
   const rpmSeries: Series[] = [{ key: "rpm", label: "RPM", color: chartColors[2],
     values: rpmTrace.map(sample => [x(sample), sample.rpm]) }];
-  const fuelSeries = [data("fuel", "Accumulated fuel", 3, s => s.fuel_kg / density * 1000)];
+  const [fuelUnit, perLitre] = summary.fuel_l < 1 ? ["mL", 1000] : ["L", 1];
+  const fuelSeries = [data("fuel", "Accumulated fuel", 3, s => s.fuel_kg / density * perLitre)];
   const timeline = selected.signal_timeline;
   // Gear and control percentages keep fixed scales; continuous traces rescale to the zoomed view.
   const charts: [string, string, number[], Series[]][] = [
@@ -300,7 +311,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
       { key: "clutch", label: automatic ? "Converter locked" : "Clutch fully engaged", color: chartColors[3], step: true, dash: true,
         values: rpmTrace.map(sample => [x(sample), Number(sample.clutch) * 100]) },
     ]],
-    ["Fuel used", "mL", fit(fuelSeries, yTicks(summary.fuel_l * 1000)), fuelSeries],
+    ["Fuel used", fuelUnit, fit(fuelSeries, yTicks(summary.fuel_l * perLitre)), fuelSeries],
   ];
   if (telemetry.some(sample => sample.lateral_accel_mps2 > 0)) {
     const lateral = [data("lateral", "Estimated lateral acceleration", 0, s => s.lateral_accel_mps2, true)];
@@ -378,7 +389,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
               {scenarios.map(key => {
                 const item = key === "sampled" && activeDraw ? activeDraw.trace : trip.scenarios![key];
                 return <tr key={key}><th>{scenarioLabels[key]}</th>{item.feasible
-                  ? <><td>{elapsed(item.summary.travel_time_s)}</td><td>{number(item.summary.fuel_l * 1000)} mL</td><td>{number(item.solver.objective, 4)}</td></>
+                  ? <><td>{elapsed(item.summary.travel_time_s)}</td><td>{volume(item.summary.fuel_l)}</td><td>{number(item.solver.objective, 4)}</td></>
                   : <><td>—</td><td>—</td><td>—</td></>}</tr>;
               })}
             </tbody></table>
