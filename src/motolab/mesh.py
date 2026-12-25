@@ -1,7 +1,10 @@
 """Distance mesh on one checkpoint grid, with bounded graph workload."""
 
 from bisect import bisect_left, bisect_right
+from collections.abc import Iterable
 from math import ceil, floor, sqrt
+
+from .domain import Route, RouteLookup, Settings
 
 STEP_LENGTHS = (0.5, 1, 1.5, 2, 3, 5, 8, 12, 18, 25, 37, 50, 75, 100, 150, 200, 250)
 CHANGE_RADIUS_M = 120
@@ -9,7 +12,7 @@ MAX_INTERVALS = 20000
 REFERENCE_SPEED_STEP = 0.5  # m/s; the default speed grid the cells were tuned for
 
 
-def grid_point(distance, step, length):
+def grid_point(distance: float, step: float, length: float) -> float:
     """The grid point nearest to a distance.
 
     The grid is every multiple of the step that leaves at least one step
@@ -25,7 +28,7 @@ def grid_point(distance, step, length):
     return length if length - distance <= distance - last else last
 
 
-def grid_route(route, step):
+def grid_route(route: Route, step: float) -> Route:
     """The route with every event moved to its nearest grid point."""
     snap = [
         grid_point(event.distance_m, step, route.length_m) for event in route.events
@@ -55,15 +58,15 @@ def grid_route(route, step):
 
 
 def distance_mesh(
-    route,
-    settings,
-    acceleration,
-    braking,
-    transition_limit,
-    layer_work,
-    scale,
-    signal_distances=(),
-):
+    route: RouteLookup,
+    settings: Settings,
+    acceleration: float,
+    braking: float,
+    transition_limit: int,
+    layer_work: int,
+    scale: float,
+    signal_distances: Iterable[float] = (),
+) -> tuple[list[float], int, int]:
     q = low = settings.step_min_m
     high = settings.step_max_m
     signal_stops = set(signal_distances)
@@ -138,7 +141,7 @@ def distance_mesh(
                 changes.add(grid_point(x, q, route.length))
     changes = sorted(changes)
 
-    def stations(tau):
+    def stations(tau: float) -> list[float]:
         result = [0.0]
         for end, road in zip(knots[1:], roads, strict=True):
             target = (

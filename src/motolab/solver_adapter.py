@@ -8,7 +8,7 @@ from ortools.linear_solver import pywraplp
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
-from .progress import StageProgress
+from .progress import ProgressCallback, StageProgress
 
 MIP_TIME_LIMIT_MS = 15_000
 MAX_MIP_TRANSITIONS = 60_000
@@ -53,7 +53,7 @@ class PathSolution:
 class _ShortestPath:
     """Solve the unit-flow model with SciPy's compiled shortest-path solver."""
 
-    def __init__(self, problem):
+    def __init__(self, problem: PathProblem):
         self.source = problem.source
         self.sink = problem.sink
         self.order = np.lexsort((problem.heads, problem.tails))
@@ -66,7 +66,7 @@ class _ShortestPath:
             shape=(problem.sink + 1, problem.sink + 1),
         )
 
-    def solve(self, costs):
+    def solve(self, costs: np.ndarray) -> tuple[np.ndarray, float] | None:
         self.matrix.data = costs[self.order]
         distances, predecessors = dijkstra(
             self.matrix, indices=self.source, return_predecessors=True
@@ -84,21 +84,26 @@ class _ShortestPath:
         return np.asarray(selected[::-1]), float(distances[self.sink])
 
 
-def _fits_budget(problem, selected):
+def _fits_budget(problem: PathProblem, selected: np.ndarray) -> bool:
     return (
         problem.time_s[selected].sum() <= problem.max_time_s
         and problem.fuel_kg[selected].sum() <= problem.max_fuel_kg
     )
 
 
-def _solve_time_goal(problem, shortest_path, selected, objective):
+def _solve_time_goal(
+    problem: PathProblem,
+    shortest_path: _ShortestPath,
+    selected: np.ndarray,
+    objective: float,
+) -> PathSolution:
     """Bound the coupled problem with weighted shortest-path solves."""
     slopes, offsets = problem.time_penalty
     incumbent = None
     best = float("inf")
     bound = objective
 
-    def consider(path, path_cost, elapsed):
+    def consider(path: np.ndarray, path_cost: float, elapsed: float) -> None:
         nonlocal incumbent, best
         total = path_cost + max(slopes * elapsed + offsets)
         if _fits_budget(problem, path) and total < best:
@@ -134,7 +139,9 @@ def _solve_time_goal(problem, shortest_path, selected, objective):
 POOL_LABELS = 96
 
 
-def _pool_path(problem, paths):
+def _pool_path(
+    problem: PathProblem, paths: list[np.ndarray]
+) -> tuple[np.ndarray, float] | None:
     """Exact time-constrained search restricted to the union of candidate paths.
 
     Labels carry elapsed time, cost and fuel. Nodes are settled in topological
@@ -199,7 +206,13 @@ def _pool_path(problem, paths):
     return np.asarray(selected[::-1]), float(cost)
 
 
-def _price_time(problem, shortest_path, selected, objective, progress=None):
+def _price_time(
+    problem: PathProblem,
+    shortest_path: _ShortestPath,
+    selected: np.ndarray,
+    objective: float,
+    progress: ProgressCallback | None = None,
+) -> PathSolution:
     """Price travel time until shortest paths bracket the time budget.
 
     For any price λ ≥ 0, the priced shortest-path cost minus λ times the
@@ -213,7 +226,7 @@ def _price_time(problem, shortest_path, selected, objective, progress=None):
     stage = StageProgress(progress, "pricing", PRICE_PASSES)
     passes = 0
 
-    def tick():
+    def tick() -> None:
         nonlocal passes
         passes += 1
         stage.advance(passes)
@@ -221,7 +234,7 @@ def _price_time(problem, shortest_path, selected, objective, progress=None):
     incumbent, best, bound = None, float("inf"), -float("inf")
     pool = [selected, fast[0]]
 
-    def evaluate(price):
+    def evaluate(price: float) -> float:
         nonlocal incumbent, best, bound
         tick()
         path, priced = shortest_path.solve(problem.costs + price * problem.time_s)
@@ -232,7 +245,7 @@ def _price_time(problem, shortest_path, selected, objective, progress=None):
             incumbent, best = path, cost
         return problem.time_s[path].sum()
 
-    def converged():
+    def converged() -> bool:
         return incumbent is not None and best - bound <= 1e-6 * max(1, abs(best))
 
     low, high = 0.0, max(1e-6, objective / max(budget, 1e-9))
@@ -284,7 +297,7 @@ def _price_time(problem, shortest_path, selected, objective, progress=None):
     )
 
 
-def _constrained_path(problem, initial):
+def _constrained_path(problem: PathProblem, initial: np.ndarray) -> PathSolution:
     """Solve the same path model with coupled trip time and fuel constraints."""
     solver = pywraplp.Solver.CreateSolver("SCIP")
     if solver is None:
@@ -362,7 +375,9 @@ def _constrained_path(problem, initial):
     )
 
 
-def solve_path(problem: PathProblem, progress=None) -> PathSolution:
+def solve_path(
+    problem: PathProblem, progress: ProgressCallback | None = None
+) -> PathSolution:
     """Solve the neutral model, keeping proof status distinct from feasibility."""
     shortest_path = _ShortestPath(problem)
     shortest = shortest_path.solve(problem.costs)

@@ -1,22 +1,27 @@
 """Discretized observations of a green–amber–red cycle."""
 
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 
 import numpy as np
 
+from .domain import Numeric
+
 GREEN, AMBER, RED, AMBER_GO = range(4)
 COLOURS = ("green", "amber", "red", "amber")
 
 
-def amber_seconds(limit_mps):
+def amber_seconds(limit_mps: float | None) -> float:
     """Use the route's authored maximum as the proxy for its posted limit."""
     if limit_mps is None or limit_mps <= 40 / 3.6:
         return 3
     return 4 if limit_mps <= 60 / 3.6 else 5
 
 
-def amber_decision(distance, speed, remaining_s, deceleration):
+def amber_decision(
+    distance: Numeric, speed: Numeric, remaining_s: float, deceleration: float
+) -> tuple[Numeric, Numeric]:
     """Return whether to proceed, with a separate flag for an impossible approach."""
     can_stop = speed**2 <= 2 * deceleration * distance + 1e-9
     can_clear = distance < speed * remaining_s - 1e-9
@@ -30,10 +35,10 @@ class Clock:
     known: bool
 
     @property
-    def phase(self):
+    def phase(self) -> int:
         return AMBER if self.colour == AMBER_GO else self.colour
 
-    def residuals(self):
+    def residuals(self) -> Sequence[int]:
         if self.known:
             return (self.remaining,)
         return range(1, self.remaining + 1)
@@ -53,7 +58,7 @@ class Cycle:
             tuple(max(1, round(duration / self.bucket_s)) for duration in self.seconds),
         )
 
-    def observations(self):
+    def observations(self) -> Iterator[Clock]:
         for colour, length in enumerate(self.ticks):
             modes = (AMBER, AMBER_GO) if colour == AMBER else (colour,)
             for mode in modes:
@@ -62,7 +67,7 @@ class Cycle:
                     if not self.countdown:
                         yield Clock(mode, remaining, False)
 
-    def initial(self):
+    def initial(self) -> Iterator[tuple[Clock, float]]:
         cycle_time = sum(self.seconds)
         for colour, (duration, ticks) in enumerate(
             zip(self.seconds, self.ticks, strict=True)
@@ -74,11 +79,11 @@ class Cycle:
             else:
                 yield Clock(colour, ticks, False), probability
 
-    def phase_seconds(self, phase, ticks):
+    def phase_seconds(self, phase: int, ticks: float) -> float:
         return ticks * self.seconds[phase] / self.ticks[phase]
 
     @lru_cache(maxsize=8192)
-    def waits(self, clock):
+    def waits(self, clock: Clock) -> tuple[float, ...]:
         if clock.colour not in (RED, AMBER):
             return (0.0,)
         red_after_amber = self.seconds[RED] if clock.colour == AMBER else 0.0
@@ -97,7 +102,7 @@ class Advance:
 
 
 @lru_cache(maxsize=32768)
-def advance(cycle, clock, elapsed):
+def advance(cycle: Cycle, clock: Clock, elapsed: int) -> tuple[Advance, ...]:
     """Condition on surviving the elapsed buckets or observing a phase change."""
     phases = cycle.ticks
     support = clock.residuals()

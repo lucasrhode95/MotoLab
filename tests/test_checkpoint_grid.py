@@ -61,10 +61,12 @@ def busy_route():
 
 
 def model(route, vehicle, **settings):
+    settings = Settings(**settings)
+    route = grid_route(route, settings.step_min_m)
     return RouteModel(
         route,
         vehicle,
-        Settings(**settings),
+        settings,
         estimate_curve(vehicle.engine),
         signals=signal_events(route),
     )

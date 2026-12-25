@@ -4,6 +4,7 @@ import asyncio
 import webbrowser
 from pathlib import Path
 from shutil import which
+from socket import socket
 from subprocess import run
 
 import uvicorn
@@ -12,7 +13,7 @@ from .api import create_app
 
 
 class BrowserServer(uvicorn.Server):
-    async def startup(self, sockets=None):
+    async def startup(self, sockets: list[socket] | None = None) -> None:
         await super().startup(sockets=sockets)
         if self.started:
             port = self.servers[0].sockets[0].getsockname()[1]
@@ -21,7 +22,7 @@ class BrowserServer(uvicorn.Server):
                 print(f"Open MotoLab at {url}")
 
 
-def build_frontend():
+def _build_frontend() -> None:
     npm = which("npm")
     if npm is None:
         raise ValueError("npm is required to build the MotoLab frontend.")
@@ -31,8 +32,8 @@ def build_frontend():
         raise ValueError("The MotoLab frontend build failed.")
 
 
-def main():
-    build_frontend()
+def main() -> None:
+    _build_frontend()
     BrowserServer(
         uvicorn.Config(
             create_app(Path("outputs"), Path("dist").resolve()),

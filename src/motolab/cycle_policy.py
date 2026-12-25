@@ -1,12 +1,14 @@
 """Local signal clocks on the layered riding graph."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from itertools import product
 from math import floor, prod
+from typing import Any
 
 import numpy as np
 
+from .domain import Numeric
 from .signal_cycle import (
     AMBER,
     AMBER_GO,
@@ -18,7 +20,18 @@ from .signal_cycle import (
     advance,
     amber_decision,
 )
-from .signal_policy import PolicyGraph, Signal, group_edges, improve
+from .signal_policy import EdgeGroup, PolicyGraph, Signal, group_edges, improve
+
+# What the driver sees of a light: its clock, or just whether it is closed.
+Observation = Clock | bool
+# An observation, its probability and the edges or speeds that may act on it.
+Variant = tuple[Any, float, Numeric]
+# By the observations of the lights in view: score, time, fuel and worst fuel
+# per state, and the edge chosen in each state.
+Values = dict[tuple[Observation, ...], np.ndarray]
+Decisions = dict[tuple[Observation, ...], np.ndarray]
+# Station, seconds, fuel and whether the engine was off.
+SignalWait = tuple[int, float, float, bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,31 +48,33 @@ class TimedSignal:
     )
     lag_s: float = 0.0  # how many seconds this light runs late against that one
 
-    def states(self):
+    def states(self) -> tuple[Observation, ...]:
         return tuple(self.cycle.observations()) if self.cycle else (False, True)
 
-    def initial(self):
+    def initial(self) -> tuple[tuple[Observation, float], ...]:
         if self.cycle:
             return tuple(self.cycle.initial())
         return ((False, 1 - self.base.probability), (True, self.base.probability))
 
-    def stop(self, state):
+    def stop(self, state: Observation) -> bool:
         return state.colour in (AMBER, RED) if self.cycle else state
 
-    def waits(self, state):
+    def waits(self, state: Observation) -> tuple[float, ...]:
         if self.cycle:
             return self.cycle.waits(state)
         return (self.base.wait_s if state else 0.0,)
 
-    def fuel(self, seconds):
+    def fuel(self, seconds: float) -> tuple[float, bool]:
         off = seconds > 0 and seconds >= self.shutdown_s
         return (self.restart_kg if off else seconds * self.idle_kg_s), off
 
 
-def choose_cycles(signals, limit):
+def choose_cycles(
+    signals: Sequence[TimedSignal], limit: int
+) -> tuple[TimedSignal, ...]:
     """Reserve binary states first, then spend the remaining budget in route order."""
 
-    def window_start(signal):
+    def window_start(signal: TimedSignal) -> int:
         # A light that follows another runs its clock from the previous
         # member's station. That stage belongs to the previous member's
         # window; the handover clock it carries there costs no extra states.
@@ -103,13 +118,19 @@ def choose_cycles(signals, limit):
     return tuple(selected)
 
 
-def ticks_for(seconds, width):
+def _ticks_for(seconds: float, width: float) -> tuple[tuple[int, float], ...]:
     whole = floor(seconds / width + 1e-10)
     rest = max(0.0, seconds / width - whole)
     return ((whole, 1 - rest), (whole + 1, rest)) if rest > 1e-10 else ((whole, 1.0),)
 
 
-def amber_variants(light, state, distance, speed, deceleration):
+def _amber_variants(
+    light: TimedSignal,
+    state: Clock,
+    distance: float,
+    speed: Numeric,
+    deceleration: float,
+) -> tuple[tuple[Clock, Numeric], ...]:
     lower = state.remaining if state.known else 1
     go, safe = amber_decision(
         distance, speed, light.cycle.phase_seconds(AMBER, lower), deceleration
@@ -135,7 +156,7 @@ class CyclePolicy:
         self.stations, self.speeds = np.asarray(stations), np.asarray(speeds)
         self.signals, self.deceleration, self.bucket_s = signals, deceleration, bucket_s
 
-        def window_start(light):
+        def window_start(light: TimedSignal) -> int:
             # A light that follows another runs its clock from the previous
             # member's station; it is never revealed on its own.
             if light.follows is not None:
@@ -198,10 +219,12 @@ class CyclePolicy:
                 self.clock_maxima[cycle] = max(limit, self.clock_maxima.get(cycle, 0))
 
     @property
-    def count(self):
+    def count(self) -> int:
         return self.graph.count
 
-    def _handover(self, light_index, clock):
+    def _handover(
+        self, light_index: int, clock: Clock
+    ) -> tuple[tuple[Clock, float], ...]:
         """Shift the previous light's clock so it describes this light now."""
         light = self.signals[light_index]
         if clock.colour == AMBER_GO:
@@ -218,7 +241,7 @@ class CyclePolicy:
         return self.handover_cache[key]
 
     @staticmethod
-    def _wait_totals(light, state):
+    def _wait_totals(light: TimedSignal, state: Observation) -> np.ndarray:
         waits = light.waits(state)
         fuel = [light.fuel(seconds)[0] for seconds in waits]
         time, mass = sum(waits) / len(waits), sum(fuel) / len(fuel)
@@ -226,7 +249,16 @@ class CyclePolicy:
             [light.time_cost * time + light.fuel_cost * mass, time, mass, max(fuel)]
         )
 
-    def _onset(self, light, start, end, v0, v1, offset, ticks):
+    def _onset(
+        self,
+        light: TimedSignal,
+        start: float,
+        end: float,
+        v0: Numeric,
+        v1: Numeric,
+        offset: int,
+        ticks: int,
+    ) -> tuple[Numeric, Numeric]:
         # A committed spatial edge uses constant acceleration across its span.
         fraction = offset / max(ticks, 1)
         speed = v0 + (v1 - v0) * fraction
@@ -238,7 +270,16 @@ class CyclePolicy:
             distance, speed, light.cycle.seconds[AMBER], self.deceleration
         )
 
-    def _choices(self, light, state, ticks, start, end, v0, v1):
+    def _choices(
+        self,
+        light: TimedSignal,
+        state: Observation,
+        ticks: int,
+        start: float,
+        end: float,
+        v0: Numeric,
+        v1: Numeric,
+    ) -> Iterator[tuple[Observation, float, Numeric, tuple]]:
         """Branches tagged with the speeds for which their amber action is legal."""
         if not light.cycle:
             yield state, 1.0, True, ()
@@ -272,14 +313,16 @@ class CyclePolicy:
             else:
                 yield branch.clock, branch.probability, legal, branch.changes
 
-    def _initial_variants(self, stage, active_light, speeds):
+    def _initial_variants(
+        self, stage: int, active_light: int, speeds: Numeric
+    ) -> Iterator[Variant]:
         light = self.signals[active_light]
         distance = self.stations[light.base.station] - self.stations[stage]
         for state, probability in light.initial():
             if not probability:
                 continue
             if light.cycle and state.colour == AMBER:
-                variants = amber_variants(
+                variants = _amber_variants(
                     light, state, distance, speeds, self.deceleration
                 )
                 for observed, legal in variants:
@@ -288,7 +331,11 @@ class CyclePolicy:
                 yield state, probability, True
 
     @staticmethod
-    def _expect(values, variants, width):
+    def _expect(
+        values: Callable[[Any, np.ndarray], np.ndarray],
+        variants: Iterable[Variant],
+        width: int,
+    ) -> np.ndarray:
         expected = np.zeros((4, width))
         probability = np.zeros(width)
         for value, weight, allowed in variants:
@@ -303,7 +350,7 @@ class CyclePolicy:
         expected[0, probability < 1 - 1e-9] = np.inf
         return expected
 
-    def _reveal(self, stage, local_values):
+    def _reveal(self, stage: int, local_values: Values) -> Values:
         if not self.reveals[stage]:
             return local_values
         before, after = self.before[stage], self.active[stage]
@@ -326,7 +373,7 @@ class CyclePolicy:
         return values
 
     @staticmethod
-    def _joint(branches):
+    def _joint(branches: Iterable[Iterable[tuple]]) -> Iterator[Variant]:
         for choice in product(*branches):
             state = tuple(item[0] for item in choice)
             probability = prod(item[1] for item in choice)
@@ -335,7 +382,14 @@ class CyclePolicy:
                 legal = legal & item[2]
             yield state, probability, legal
 
-    def _onward(self, stage, dest, group, clocks, continuation):
+    def _onward(
+        self,
+        stage: int,
+        dest: int,
+        group: EdgeGroup,
+        clocks: dict[int, Observation],
+        continuation: Values,
+    ) -> np.ndarray:
         """Average each edge's continuation over the observations it can produce."""
         ids, tail, head, _, _ = group
         active = self.before[dest]
@@ -396,7 +450,14 @@ class CyclePolicy:
                 expected[3, members] = np.maximum(expected[3, members], values[3])
         return expected
 
-    def _single_clock(self, stage, index, layer, packed, price):
+    def _single_clock(
+        self,
+        stage: int,
+        index: int,
+        layer: dict[int, EdgeGroup],
+        packed: dict[int, np.ndarray],
+        price: np.ndarray,
+    ) -> tuple[Values, Decisions]:
         from .cycle_kernel import clock_kernel, relax_clock, relax_shortcuts
 
         states = self.states[index]
@@ -441,7 +502,14 @@ class CyclePolicy:
             (state,): actions[i] for i, state in enumerate(states)
         }
 
-    def _waiting_values(self, stage, stop, departure, time_price, fuel_price):
+    def _waiting_values(
+        self,
+        stage: int,
+        stop: int,
+        departure: Values,
+        time_price: float,
+        fuel_price: float,
+    ) -> Values:
         active, light = self.active[stage], self.signals[stop]
         position = self.stations[stage]
         stopping = active.index(stop)
@@ -470,7 +538,7 @@ class CyclePolicy:
                 values = np.zeros_like(following)
                 for seconds in waits:
                     fuel, _ = light.fuel(seconds)
-                    for ticks, probability in ticks_for(seconds, self.bucket_s):
+                    for ticks, probability in _ticks_for(seconds, self.bucket_s):
                         branches = [
                             ((fresh if fresh is not None else clock, 1, True),)
                             if i == stop
@@ -508,7 +576,12 @@ class CyclePolicy:
             served[key] = values
         return served
 
-    def backward(self, time_price=0.0, fuel_price=0.0, progress=None):
+    def backward(
+        self,
+        time_price=0.0,
+        fuel_price=0.0,
+        progress: Callable[[int], None] | None = None,
+    ) -> tuple[np.ndarray, list[Decisions]]:
         graph, edges = self.graph, self.edges
         price = edges.costs + time_price * edges.time_s + fuel_price * edges.fuel_kg
         pending, packed, decisions = {}, {}, [None] * graph.count
@@ -600,7 +673,9 @@ class CyclePolicy:
             self.dead_reveal = dead
         return pending[0][()][:, graph.source], decisions
 
-    def follow(self, decisions, rng, *, green_only=False):
+    def follow(
+        self, decisions: list[Decisions], rng: np.random.Generator, *, green_only=False
+    ) -> tuple[np.ndarray, list[SignalWait], list[dict[str, Any]]] | None:
         """Sample the same conditional transitions used in the backward pass."""
         graph, edges = self.graph, self.edges
         node, elapsed = graph.source, 0.0
@@ -742,7 +817,9 @@ class CyclePolicy:
             node = int(edges.heads[edge])
         return np.asarray(path, dtype=np.int32), waits, list(observed.values())
 
-    def _ordinary_stretch(self, decisions, start):
+    def _ordinary_stretch(
+        self, decisions: list[Decisions], start: int
+    ) -> tuple[list[int], int, float]:
         if start in self.replay_stretches:
             return self.replay_stretches[start]
         node, elapsed, path = start, 0.0, []
@@ -761,12 +838,22 @@ class CyclePolicy:
         return stretch
 
     def _sample_advance(
-        self, clocks, observed, elapsed, seconds, stage, dest, v0, v1, rng, skip=None
-    ):
+        self,
+        clocks: dict[int, Observation],
+        observed: dict[int, dict[str, Any]],
+        elapsed: float,
+        seconds: float,
+        stage: int,
+        dest: int,
+        v0: float,
+        v1: float,
+        rng: np.random.Generator,
+        skip: int | None = None,
+    ) -> None:
         dynamic = [i for i in clocks if i != skip and self.signals[i].cycle]
         if not dynamic:
             return
-        ticks = self._sample(ticks_for(seconds, self.bucket_s), rng)
+        ticks = self._sample(_ticks_for(seconds, self.bucket_s), rng)
         for i in dynamic:
             state = clocks[i]
             key = (i, state, ticks, stage, dest, v0, v1)
@@ -792,7 +879,7 @@ class CyclePolicy:
                 )
 
     @staticmethod
-    def _sample(variants, rng):
+    def _sample(variants: Sequence[tuple[Any, float]], rng: np.random.Generator) -> Any:
         if len(variants) == 1:
             return variants[0][0]
         draw = rng.random()

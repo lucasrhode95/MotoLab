@@ -1,20 +1,29 @@
 """Loopback HTTP interface for the local React application."""
 
+from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, Field, StringConstraints, ValidationError
+from starlette.middleware.base import RequestResponseEndpoint
 
 from .domain import Draft, Fraction, Input, Name, Route, Settings, Vehicle
 from .optimizer import replay_cycle_draw
-from .route_import import Place, Stop, import_route, preview_route, search_places
+from .route_import import (
+    ImportProgress,
+    Place,
+    Stop,
+    import_route,
+    preview_route,
+    search_places,
+)
 from .storage import Store, Worker, read_json, resolved_inputs, route_data
 
 
@@ -36,12 +45,12 @@ class RouteEndpoints(Input):
     end: Coordinates
     stops: list[StopPoint] = Field(default_factory=list, max_length=10)
 
-    def places(self):
+    def places(self) -> tuple[Place, Place]:
         return Place(self.start.latitude, self.start.longitude), Place(
             self.end.latitude, self.end.longitude
         )
 
-    def stop_places(self):
+    def stop_places(self) -> tuple[Stop, ...]:
         return tuple(
             Stop(stop.latitude, stop.longitude, stop.wait_s) for stop in self.stops
         )
@@ -67,13 +76,13 @@ IMPORT_JOBS_KEPT = 20
 class ImportJobs:
     """Run route imports in the background and keep their recent progress."""
 
-    def __init__(self, store):
+    def __init__(self, store: Store):
         self.store = store
         self.lock = Lock()
         self.jobs = {}
         self.executor = ThreadPoolExecutor(max_workers=2)
 
-    def start(self, request):
+    def start(self, request: RouteImport) -> str:
         key = uuid4().hex
         skipped = request.departure is None
         steps = {
@@ -97,7 +106,7 @@ class ImportJobs:
         self.executor.submit(self._run, key, request)
         return key
 
-    def snapshot(self, key):
+    def snapshot(self, key: str) -> dict[str, Any]:
         with self.lock:
             job = self.jobs.get(key)
             if job is None:
@@ -109,7 +118,7 @@ class ImportJobs:
                 "error": job["error"],
             }
 
-    def _trim(self):
+    def _trim(self) -> None:
         for key in [
             key for key, job in self.jobs.items() if job["status"] != "running"
         ]:
@@ -117,8 +126,13 @@ class ImportJobs:
                 break
             del self.jobs[key]
 
-    def _report(self, key):
-        def report(step, done=None, total=None, note=None):
+    def _report(self, key: str) -> ImportProgress:
+        def report(
+            step: str,
+            done: int | None = None,
+            total: int | None = None,
+            note: str | None = None,
+        ) -> None:
             with self.lock:
                 steps = self.jobs[key]["steps"]
                 record = steps[step]
@@ -139,7 +153,7 @@ class ImportJobs:
 
         return report
 
-    def _run(self, key, request):
+    def _run(self, key: str, request: RouteImport) -> None:
         try:
             route, raw = import_route(
                 *request.places(),
@@ -161,7 +175,7 @@ class ImportJobs:
         except Exception as error:
             self._finish(key, "failed", error=str(error))
 
-    def _finish(self, key, status, **changes):
+    def _finish(self, key: str, status: str, **changes: Any) -> None:
         with self.lock:
             job = self.jobs[key]
             for step in job["steps"].values():
@@ -171,7 +185,7 @@ class ImportJobs:
                     step["state"] = "skipped"
             job.update(status=status, **changes)
 
-    def close(self):
+    def close(self) -> None:
         self.executor.shutdown(wait=True, cancel_futures=True)
 
 
@@ -179,7 +193,7 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     store = Store(data_dir)
 
     @asynccontextmanager
-    async def lifespan(app):
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with store.writer():
             app.state.worker = Worker(store)
             app.state.imports = ImportJobs(store)
@@ -192,7 +206,9 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     app = FastAPI(title="MotoLab local API", lifespan=lifespan)
 
     @app.middleware("http")
-    async def local_origin(request: Request, call_next):
+    async def local_origin(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
         origin = request.headers.get("origin")
         host = request.headers.get("host", "")
         allowed = host.split(":")[0] in {
@@ -212,7 +228,7 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
         return await call_next(request)
 
     @app.exception_handler(ValueError)
-    async def invalid(_request, error):
+    async def invalid(_request: Request, error: ValueError) -> JSONResponse:
         detail = (
             "; ".join(item["msg"] for item in error.errors())
             if isinstance(error, ValidationError)
@@ -221,26 +237,26 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
         return JSONResponse({"detail": detail}, status_code=422)
 
     @app.exception_handler(FileNotFoundError)
-    async def missing(_request, _error):
+    async def missing(_request: Request, _error: FileNotFoundError) -> JSONResponse:
         return JSONResponse(
             {"detail": "The requested local file or record was not found."},
             status_code=404,
         )
 
     @app.get("/api/settings/defaults")
-    def settings_defaults():
+    def settings_defaults() -> Settings:
         return Settings()
 
     @app.get("/api/projects")
-    def projects():
+    def projects() -> list[dict[str, Any]]:
         return store.projects()
 
     @app.post("/api/projects", status_code=201)
-    def create(body: ProjectName):
+    def create(body: ProjectName) -> dict[str, Any]:
         return store.create_project(body.name)
 
     @app.get("/api/projects/{project}")
-    def detail(project: str):
+    def detail(project: str) -> dict[str, Any]:
         return {
             "project": store.project_card(store.project(project)),
             "draft": store.draft(project),
@@ -248,20 +264,20 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
         }
 
     @app.delete("/api/projects/{project}")
-    def delete(project: str):
+    def delete(project: str) -> dict[str, str]:
         store.delete_project(project)
         return {"id": project}
 
     @app.put("/api/projects/{project}/draft")
-    def save(project: str, draft: Draft):
+    def save(project: str, draft: Draft) -> Draft:
         return store.save_draft(project, draft)
 
     @app.post("/api/projects/{project}/runs", status_code=202)
-    def submit(project: str, draft: Draft, request: Request):
+    def submit(project: str, draft: Draft, request: Request) -> dict[str, Any]:
         return request.app.state.worker.submit(project, draft)
 
     @app.get("/api/projects/{project}/runs/{run}")
-    def run_info(project: str, run: str):
+    def run_info(project: str, run: str) -> dict[str, Any]:
         folder = store.run_folder(project, run)
         return {
             "status": read_json(folder / "status.json"),
@@ -269,14 +285,14 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
         }
 
     @app.get("/api/projects/{project}/runs/{run}/result")
-    def result(project: str, run: str):
+    def result(project: str, run: str) -> FileResponse:
         path = store.run_folder(project, run) / "result.json"
         if not path.is_file():
             raise HTTPException(404, "This run has no saved result.")
         return FileResponse(path, media_type="application/json")
 
     @app.get("/api/projects/{project}/runs/{run}/route")
-    def route(project: str, run: str):
+    def route(project: str, run: str) -> FileResponse:
         return FileResponse(
             store.run_folder(project, run) / "route.json",
             filename="motolab-route.json",
@@ -289,7 +305,7 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
         run: str,
         index: int,
         draws: Annotated[int | None, Query(ge=1, le=5000)] = None,
-    ):
+    ) -> dict[str, Any]:
         result = read_json(store.run_folder(project, run) / "result.json")
         draft, vehicle, route, curve = resolved_inputs(result["request"])
         return replay_cycle_draw(
@@ -297,15 +313,15 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
         )
 
     @app.post("/api/projects/{project}/runs/{run}/use-as-draft")
-    def use_settings(project: str, run: str):
+    def use_settings(project: str, run: str) -> Draft:
         return store.use_run(project, run)
 
     @app.post("/api/routes/validate")
-    def validate_route(route: Route):
+    def validate_route(route: Route) -> dict[str, Any]:
         return route_data(route)
 
     @app.post("/api/routes/search")
-    def find_address(request: AddressSearch):
+    def find_address(request: AddressSearch) -> dict[str, Any]:
         near = request.near
         return {
             "matches": search_places(
@@ -314,27 +330,27 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
         }
 
     @app.post("/api/routes/preview")
-    def preview(request: RouteEndpoints):
+    def preview(request: RouteEndpoints) -> dict[str, Any]:
         return {"track": preview_route(*request.places(), request.stop_places())}
 
     @app.post("/api/routes/imports", status_code=202)
-    def start_import(body: RouteImport, request: Request):
+    def start_import(body: RouteImport, request: Request) -> dict[str, str]:
         return {"id": request.app.state.imports.start(body)}
 
     @app.get("/api/routes/imports/{import_id}")
-    def import_info(import_id: str, request: Request):
+    def import_info(import_id: str, request: Request) -> dict[str, Any]:
         return request.app.state.imports.snapshot(import_id)
 
     @app.get("/api/vehicles")
-    def vehicles():
+    def vehicles() -> list[dict[str, Any]]:
         return store.vehicles()
 
     @app.post("/api/vehicles", status_code=201)
-    def create_vehicle(vehicle: Vehicle):
+    def create_vehicle(vehicle: Vehicle) -> dict[str, Any]:
         return store.save_vehicle(vehicle)
 
     @app.put("/api/vehicles/{vehicle_id}")
-    def update_vehicle(vehicle_id: str, vehicle: Vehicle):
+    def update_vehicle(vehicle_id: str, vehicle: Vehicle) -> dict[str, Any]:
         return store.save_vehicle(vehicle, vehicle_id)
 
     if frontend is not None and (frontend / "index.html").is_file():
@@ -348,12 +364,12 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
         @app.get("/projects/{project}", include_in_schema=False)
         @app.get("/projects/{project}/map", include_in_schema=False)
         @app.get("/projects/{project}/runs/{run}", include_in_schema=False)
-        def ui():
+        def ui() -> FileResponse:
             return FileResponse(frontend / "index.html")
     else:
 
         @app.get("/", include_in_schema=False)
-        def startup():
+        def startup() -> dict[str, str]:
             return {
                 "detail": "Build the frontend with npm ci and npm run build. API documentation is at /docs."
             }

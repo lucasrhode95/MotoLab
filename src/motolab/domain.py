@@ -3,8 +3,9 @@
 from bisect import bisect_right
 from dataclasses import dataclass
 from math import pi
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, Self
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 RPM_TO_RAD_S = 2 * pi / 60
@@ -19,6 +20,11 @@ ENV_FIELDS = (
     "sea_level_pressure_pa",
     "curvature_per_m",
 )
+Numeric = float | np.ndarray
+# Lowest, average and highest speed targets; a missing average is None.
+Band = tuple[float, float | None, float]
+# Points along the map track: distance, latitude and longitude.
+Track = list[tuple[float, float, float]]
 Positive = Annotated[float, Field(gt=0)]
 Fraction = Annotated[float, Field(ge=0, le=1)]
 Name = Annotated[str, Field(min_length=1, max_length=80)]
@@ -48,13 +54,13 @@ class TorqueSample(Input):
     power_w: Positive | None = None
 
     @model_validator(mode="after")
-    def one_measurement(self):
+    def one_measurement(self) -> Self:
         if (self.torque_nm is None) == (self.power_w is None):
             raise ValueError("Each crankshaft sample needs either torque_nm or power_w")
         return self
 
     @property
-    def torque(self):
+    def torque(self) -> float:
         return (
             self.torque_nm
             if self.torque_nm is not None
@@ -145,7 +151,7 @@ class Drivetrain(Input):
     clutch_engage_s: Annotated[float, Field(ge=0, le=1)] = 0.28
 
     @model_validator(mode="after")
-    def descending_gears(self):
+    def descending_gears(self) -> Self:
         if any(a <= b for a, b in zip(self.gears, self.gears[1:])):
             raise ValueError("Gear ratios must decrease from first to highest gear")
         return self
@@ -162,7 +168,7 @@ class ChassisBase(Input):
     brake_limit_mps2: Annotated[float, Field(gt=0, le=15)] = 6
 
     @model_validator(mode="after")
-    def mass_reference(self):
+    def mass_reference(self) -> Self:
         if self.reference_fuel_l > self.tank_l:
             raise ValueError("Reference fuel exceeds tank capacity")
         if self.mass_basis == "dry" and self.reference_fuel_l:
@@ -182,7 +188,7 @@ class MotorcycleChassis(ChassisBase):
     wheelbase_m: Annotated[float, Field(ge=0.5, le=3)] = 1.285
     drag_area_m2: Annotated[float, Field(ge=0.1, le=2)]
 
-    def driven_load_n(self, normal_n, transfer_n):
+    def driven_load_n(self, normal_n: Numeric, transfer_n: Numeric) -> Numeric:
         """Vertical load on the driven rear wheel, given the load moved rearward."""
         return normal_n * self.rear_share + transfer_n
 
@@ -198,7 +204,7 @@ class CarChassis(ChassisBase):
     drag_area_m2: Annotated[float, Field(ge=0.4, le=3)]
     drive_axle: Literal["front", "rear", "all"]
 
-    def driven_load_n(self, normal_n, transfer_n):
+    def driven_load_n(self, normal_n: Numeric, transfer_n: Numeric) -> Numeric:
         """Vertical load on the driven wheels, given the load moved rearward."""
         if self.drive_axle == "front":
             return normal_n * (1 - self.rear_share) - transfer_n
@@ -224,7 +230,7 @@ class VehicleBase(Input):
     sources: str = Field(default="", max_length=20000)
 
     @model_validator(mode="after")
-    def reference_mass(self):
+    def reference_mass(self) -> Self:
         if self.mass_kg(0, 0) <= 0:
             raise ValueError("Reference mass must exceed the fuel mass included in it")
         return self
@@ -257,7 +263,7 @@ Vehicle = Annotated[Motorcycle | Car, Field(discriminator="kind")]
 vehicle_adapter = TypeAdapter(Vehicle)
 
 
-def parse_vehicle(data) -> Motorcycle | Car:
+def parse_vehicle(data: Any) -> Motorcycle | Car:
     """Validate a vehicle profile; its ``kind`` selects the model."""
     return vehicle_adapter.validate_python(data)
 
@@ -277,7 +283,7 @@ class Conditions(Input):
 TargetOff = Literal["before", "after"] | None
 
 
-def off_field(field: str) -> str:
+def _off_field(field: str) -> str:
     """The ``*_off`` field that switches a speed target off around a point."""
     return field.removesuffix("_mps") + "_off"
 
@@ -298,10 +304,10 @@ class Point(Conditions):
     rain_age_hours: Annotated[float, Field(ge=0, le=168)] | None = None
 
     @model_validator(mode="after")
-    def check_target_off(self):
+    def check_target_off(self) -> Self:
         for field in SPEED_FIELDS:
-            if getattr(self, off_field(field)) and getattr(self, field) is None:
-                raise ValueError(f"{off_field(field)} needs a {field} value")
+            if getattr(self, _off_field(field)) and getattr(self, field) is None:
+                raise ValueError(f"{_off_field(field)} needs a {field} value")
         if self.rain_age_hours is not None and self.road_condition != "wet":
             raise ValueError("rain_age_hours needs a wet road_condition")
         return self
@@ -369,7 +375,7 @@ class Route(Input):
     points: list[Point] = Field(default_factory=list, max_length=20000)
     # Provenance and geometry from a route provider; the physics ignores them.
     source: str = Field(default="", max_length=500)
-    track: list[tuple[float, float, float]] = Field(
+    track: Track = Field(
         default_factory=list, max_length=20000
     )  # (distance_m, latitude_deg, longitude_deg)
     events: list[RouteEvent] = Field(default_factory=list, max_length=20000)
@@ -381,7 +387,7 @@ class Route(Input):
     min_speed_fraction: Fraction | None = None
 
     @model_validator(mode="after")
-    def check_path(self):
+    def check_path(self) -> Self:
         stops = [waypoint.distance_m for waypoint in self.waypoints]
         if any(a >= b for a, b in zip(stops, stops[1:])) or (
             stops and stops[-1] >= self.length_m
@@ -483,7 +489,7 @@ class LocalRoad:
     headwind_mps: float
     pressure_pa: float | None
     grade_sin: float
-    band: tuple[float, float, float] | None
+    band: Band | None
     curvature_per_m: float = 0.0
 
 
@@ -536,7 +542,7 @@ class RouteLookup:
                 (
                     point.distance_m,
                     getattr(point, field),
-                    getattr(point, off_field(field)),
+                    getattr(point, _off_field(field)),
                 )
                 for point in route.points
                 if getattr(point, field) is not None
@@ -613,14 +619,14 @@ class RouteLookup:
         index = max(0, bisect_right(self.condition_starts, distance) - 1)
         return self.conditions[index]
 
-    def authored_band_at(self, distance: float):
+    def authored_band_at(self, distance: float) -> tuple[float | None, ...] | None:
         """The (min, average, max) targets at a distance; None where off or unset."""
         return tuple(
             self.speed[field].at(distance) if field in self.speed else None
             for field in SPEED_FIELDS
         )
 
-    def band_at(self, distance: float):
+    def band_at(self, distance: float) -> Band | None:
         """Effective (min, average, max) speeds at a distance, or None.
 
         A missing minimum is 0 and a missing maximum is infinite, so neither
@@ -710,7 +716,7 @@ class Settings(Input):
     stop_sign_wait_s: Annotated[float, Field(ge=0, le=600)] = 3
 
     @model_validator(mode="after")
-    def ordered_steps(self):
+    def ordered_steps(self) -> Self:
         if self.step_min_m > self.step_max_m:
             raise ValueError(
                 "The minimum distance step must be at most the maximum step"

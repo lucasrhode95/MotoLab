@@ -9,19 +9,26 @@ travel time are approximated conservatively. The continuous plan is replayed
 through the exact physics and kept only if it beats the graph plan.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from time import perf_counter
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from ortools.linear_solver import pywraplp
 
-from .domain import RPM_TO_RAD_S
+from .domain import RPM_TO_RAD_S, Band
 from .physics import AIR_REFERENCE
+
+if TYPE_CHECKING:
+    from .optimizer import PlanRow, RouteModel
 
 FREEZE_SPEED = 3.0  # m/s. Launches and stops below this keep the graph plan.
 SYNC_DELAY_S = 0.5  # Typical clutch re-engagement time, for idle fuel.
 SHIFT_MIN_S = 1.0  # Shortest interval that can contain a gear change.
 LP_TIME_LIMIT_S = 120
+
+Line = tuple[float, float]  # slope and offset
 
 
 @dataclass
@@ -44,7 +51,7 @@ class GearFit:
     fuel_error: float = 0.0
 
 
-def chords(x, y, knots):
+def _chords(x: np.ndarray, y: np.ndarray, knots: np.ndarray) -> list[Line]:
     """Lines through consecutive knots of a sampled curve."""
     points = np.interp(knots, x, y)
     return [
@@ -53,24 +60,26 @@ def chords(x, y, knots):
     ]
 
 
-def upper_lines(x, y, pieces=8):
+def _upper_lines(x: np.ndarray, y: np.ndarray, pieces=8) -> list[Line]:
     """Lines whose minimum never exceeds the sampled curve."""
-    lines = chords(x, y, np.linspace(x[0], x[-1], pieces + 1))
+    lines = _chords(x, y, np.linspace(x[0], x[-1], pieces + 1))
     envelope = np.min([b * x + c for b, c in lines], axis=0)
     excess = max(0.0, float(np.max(envelope - y)))
     return [(b, c - excess) for b, c in lines]
 
 
-def convex_chords(function, knots):
+def _convex_chords(
+    function: Callable[[np.ndarray], np.ndarray], knots: np.ndarray
+) -> list[Line]:
     """Chords of a convex function between consecutive knots.
 
     Each chord lies above the curve on its own interval and below it outside,
     so their maximum bounds the curve from above with only local error.
     """
-    return chords(knots, function(knots), knots)
+    return _chords(knots, function(knots), knots)
 
 
-def lower_hull(x, y):
+def _lower_hull(x: np.ndarray, y: np.ndarray) -> list[Line]:
     """Lines of the lower convex hull of sampled points."""
     hull = []
     for point in zip(x, y):
@@ -88,7 +97,9 @@ def lower_hull(x, y):
     ]
 
 
-def max_affine(columns, target, labels, iterations=60):
+def _max_affine(
+    columns: np.ndarray, target: np.ndarray, labels: np.ndarray, iterations=60
+) -> np.ndarray:
     """Least-squares fit of a convex max of planes (Magnani and Boyd).
 
     Alternates between fitting each plane to its points and reassigning
@@ -109,7 +120,9 @@ def max_affine(columns, target, labels, iterations=60):
     return planes
 
 
-def best_planes(columns, target, load, seed=0):
+def _best_planes(
+    columns: np.ndarray, target: np.ndarray, load: np.ndarray, seed=0
+) -> tuple[list[tuple[float, ...]], float]:
     """Best of several max-affine fits, scored on the operating loads.
 
     The fit has local optima, so several plane counts and starts are tried.
@@ -128,7 +141,7 @@ def best_planes(columns, target, load, seed=0):
         ]
         starts += [random.integers(0, count, len(load)) for _ in range(8)]
         for start in starts:
-            planes = max_affine(columns, target, start)
+            planes = _max_affine(columns, target, start)
             error = np.abs(np.max(columns @ planes.T, axis=1) - target) / target
             score = error[operating].mean() + 0.5 * error[~operating].mean()
             if score < best_score:
@@ -137,7 +150,7 @@ def best_planes(columns, target, load, seed=0):
     return [tuple(plane) for plane in best], best_error
 
 
-def fit_gear(model, gear, density):
+def _fit_gear(model: "RouteModel", gear: int, density: float) -> GearFit:
     """Fit one gear's force limits and fuel planes at an air density."""
     vehicle, engine = model.vehicle, model.engine
     spec = vehicle.engine
@@ -158,7 +171,7 @@ def fit_gear(model, gear, density):
         peak=float(np.max(full_force)),
         floor=float(np.min(closed) * ratio / efficiency),
     )
-    fit.upper = upper_lines(speeds**2, full_force)
+    fit.upper = _upper_lines(speeds**2, full_force)
 
     # Fuel per metre as a convex max of planes in (force, squared speed),
     # fitted over the operating range and closed throttle. Below about 15%
@@ -172,20 +185,22 @@ def fit_gear(model, gear, density):
     columns = np.c_[force.ravel(), squared.ravel(), np.ones(force.size)]
     target, band = per_metre.ravel(), load.ravel()
     used = (band >= 0.15) | (band <= 1e-9)
-    fit.fuel, fit.fuel_error = best_planes(columns[used], target[used], band[used])
+    fit.fuel, fit.fuel_error = _best_planes(columns[used], target[used], band[used])
 
-    cutoff = getattr(spec.fuel_system, "fuel_cut_rpm", None)
-    if engine.injected and cutoff is not None and cutoff < spec.redline_rpm:
+    cutoff = engine.fuel_cut_rpm
+    if cutoff is not None and cutoff < spec.redline_rpm:
         cut = speeds * factor >= cutoff
         if cut.sum() >= 2:
             motoring, _, _ = engine.operate(rpm[cut], -1e9, density)
             mot_force = motoring * ratio / efficiency
-            fit.motoring = upper_lines(speeds[cut] ** 2, mot_force, pieces=4)
+            fit.motoring = _upper_lines(speeds[cut] ** 2, mot_force, pieces=4)
             fit.u_cut = float(speeds[cut][0] ** 2)
     return fit
 
 
-def band_penalty(model, length, band, grid):
+def _band_penalty(
+    model: "RouteModel", length: float, band: Band, grid: np.ndarray
+) -> list[Line]:
     """Lower convex hull of the time-weighted speed-band penalty versus u."""
     lower, target, upper = band
     speed = np.sqrt(grid)
@@ -213,13 +228,13 @@ def band_penalty(model, length, band, grid):
             + settings.reference_weight * deviation
         )
     )
-    return lower_hull(grid, cost)
+    return _lower_hull(grid, cost)
 
 
 _FITS = {}
 
 
-def cached_fit(model, gear, group):
+def _cached_fit(model: "RouteModel", gear: int, group: float) -> GearFit:
     """Fit per vehicle, gear and air-density group, reused across runs."""
     key = (
         model.vehicle.model_dump_json(),
@@ -230,7 +245,7 @@ def cached_fit(model, gear, group):
     if key not in _FITS:
         if len(_FITS) > 256:
             _FITS.clear()
-        _FITS[key] = fit_gear(model, gear, group * AIR_REFERENCE)
+        _FITS[key] = _fit_gear(model, gear, group * AIR_REFERENCE)
     return _FITS[key]
 
 
@@ -241,7 +256,13 @@ class Refinement:
     info: dict
 
 
-def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
+def refine(
+    model: "RouteModel",
+    rows: "list[PlanRow]",
+    graph_cost: float,
+    time_penalty: tuple[np.ndarray, np.ndarray] | None,
+    time_limit_s: float = LP_TIME_LIMIT_S,
+) -> tuple[Refinement | None, dict[str, Any]]:
     """Optimize continuous speeds for the graph plan's gear and clutch sequence.
 
     Each interval keeps the graph's mode (declutched, a gear, or a gear under
@@ -267,17 +288,17 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
     graph_speed = [rows[0].v0] + [row.v1 for row in rows]
     injected = model.engine.injected
 
-    def mode(row):
+    def mode(row: "PlanRow") -> tuple[int, bool] | None:
         """Engine mode: None declutched, or (gear, fuel cut)."""
         if row.gear < 0:
             return None
         return row.gear, injected and row.fuel_kg == 0
 
-    # Stations: squared speed u, and speed v ≤ √u from chords of the root.
+    # Stations: squared speed u, and speed v ≤ √u from _chords of the root.
     u = [solver.NumVar(0.0, u_max, f"u{i}") for i in range(count + 1)]
     v = [solver.NumVar(0.0, speeds_max, f"v{i}") for i in range(count + 1)]
     root_knots = np.r_[0.0, np.geomspace(0.25, u_max, 28)]
-    root_lines = chords(root_knots, np.sqrt(root_knots), root_knots)
+    root_lines = _chords(root_knots, np.sqrt(root_knots), root_knots)
     for i in range(count + 1):
         for b, c in root_lines:
             solver.Add(v[i] <= b * u[i] + c)
@@ -287,7 +308,7 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
     else:
         solver.Add(u[count] >= (model.finish_min + 1e-4) ** 2)
 
-    time_lines = convex_chords(
+    time_lines = _convex_chords(
         lambda x: 1 / x, np.geomspace(0.5, speeds_max * 1.01, 40)
     )
     u_grid = np.linspace(1.0, u_max, 400)
@@ -343,7 +364,7 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
         ]
         # GLOP uses the graph interval's duration. Replay evaluates the cost
         # with the actual refined duration before accepting a new plan.
-        for slope, intercept in convex_chords(
+        for slope, intercept in _convex_chords(
             lambda force: model.brake_cost(force, brake_capacity, row.time_s),
             force_knots,
         ):
@@ -359,7 +380,7 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
                 solver.Add(time >= clicks * vehicle.drivetrain.click_time_s)
         else:
             gear, cut = current
-            fit = cached_fit(model, gear, groups[k])
+            fit = _cached_fit(model, gear, groups[k])
             factor = float(model.rpm_factors[gear - 1])
             ratio = float(model.wheel_torque_ratios[gear - 1])
             for end in (u[k], u[k + 1]):
@@ -443,7 +464,7 @@ def refine(model, rows, graph_cost, time_penalty, time_limit_s=LP_TIME_LIMIT_S):
         band = model.segments[k][3]
         if band:
             penalty = solver.NumVar(0.0, infinity, f"p{k}")
-            for b, c in band_penalty(model, length, band, u_grid):
+            for b, c in _band_penalty(model, length, band, u_grid):
                 solver.Add(penalty >= b * mean_u + c)
             objective.SetCoefficient(penalty, 1 / model.time_scale)
         objective.SetCoefficient(fuel, model.fuel_weight * 1e-6 / model.fuel_scale)

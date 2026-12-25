@@ -5,7 +5,6 @@ import pytest
 
 from motolab.domain import (
     RPM_TO_RAD_S,
-    Draft,
     FuelInjection,
     LocalRoad,
     Motorcycle,
@@ -215,14 +214,14 @@ def test_engine_core_and_fuel_systems(vehicle):
     for rpm in (3000, 6000, 8000):
         assert carb.limits(rpm, AIR_REFERENCE)[1] == pytest.approx(curve.at(rpm))
     # Warm idle burns roughly 0.1 L/h, from friction, pumping and efficiency.
-    idle_l_h = carb.idle_flow_ref * 3600 / vehicle.fuel.density_kg_l
+    idle_l_h = carb.idle_fuel(AIR_REFERENCE) * 3600 / vehicle.fuel.density_kg_l
     assert 0.05 < idle_l_h < 0.25
-    assert efi.idle_flow_ref < carb.idle_flow_ref
+    assert efi.idle_fuel(AIR_REFERENCE) < carb.idle_fuel(AIR_REFERENCE)
     # A choked closed throttle passes the idle air mass at any speed.
     for rpm in (3000, 6000, 9000):
         torque, load, fuel = carb.operate(rpm, -100.0, AIR_REFERENCE)
         assert torque < 0 and load == 0
-        assert fuel == pytest.approx(carb.idle_flow_ref)
+        assert fuel == pytest.approx(carb.idle_fuel(AIR_REFERENCE))
         cut_torque, _, cut_fuel = efi.operate(rpm, -100.0, AIR_REFERENCE)
         assert cut_fuel == 0 and cut_torque < torque
     # Below the cut-off speed, injection keeps the closed throttle fired.
@@ -922,7 +921,7 @@ def test_probabilistic_signal_reports_expected_open_closed_mix(vehicle):
     )
 
 
-def test_unreachable_stop_names_the_interval_and_nearby_event(vehicle, tmp_path):
+def test_unreachable_stop_names_the_interval_and_nearby_event(vehicle):
     route = Route.model_validate(
         {
             "schema_version": 1,
@@ -931,11 +930,6 @@ def test_unreachable_stop_names_the_interval_and_nearby_event(vehicle, tmp_path)
         }
     )
     settings = Settings(start_speed_mps=20, speed_step_mps=1)
-    store = Store(tmp_path)
-    project = store.create_project("Rolling stop")["id"]
-    with pytest.raises(ValueError, match="stop at 2.00 m is too close"):
-        store.save_draft(project, Draft(route=route, settings=settings))
-
     result = solve(route, vehicle, settings)
     assert not result["feasible"]
     assert "Station 2.00 m" in result["reason"]
@@ -1239,7 +1233,7 @@ def test_pulse_and_glide_beats_steady_cruise_at_low_speed(vehicle):
     loads = road_loads(LocalRoad(0, 293.15, 0, None, 0, None), vehicle, speed, mass)
     ratio = rpm_per_mps(vehicle)[-1]
     torque = (
-        loads.total
+        (loads.aero_n + loads.rolling_n + loads.grade_n)
         * vehicle.chassis.wheel_radius_m
         / (ratio * speed * RPM_TO_RAD_S * vehicle.chassis.wheel_radius_m)
         * speed

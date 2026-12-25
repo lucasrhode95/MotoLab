@@ -1,8 +1,8 @@
 """Warm engine, fuel-system and longitudinal road-load models."""
 
-from bisect import bisect_right
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from math import pi, sqrt
+from typing import Any
 
 import numpy as np
 
@@ -10,10 +10,13 @@ from .domain import (
     POWER_UNITS,
     RPM_TO_RAD_S,
     TORQUE_UNITS,
+    CarChassis,
     Engine,
     Fuel,
     FuelInjection,
     LocalRoad,
+    MotorcycleChassis,
+    Numeric,
     Vehicle,
 )
 
@@ -39,18 +42,15 @@ class TorqueCurve:
     max_torque_nm: float
     max_power_w: float
     method: str = CURVE_METHOD
-    rpms: tuple[float, ...] = field(init=False, repr=False)
 
-    def __post_init__(self):
-        object.__setattr__(self, "rpms", tuple(point.rpm for point in self.points))
-
-    def at(self, rpm: float) -> float:
-        rpm = clamp(rpm, self.rpms[0], self.rpms[-1])
-        index = min(bisect_right(self.rpms, rpm) - 1, len(self.points) - 2)
-        left, right = self.points[index : index + 2]
-        fraction = (rpm - left.rpm) / (right.rpm - left.rpm)
-        torque = left.torque_nm + fraction * (right.torque_nm - left.torque_nm)
-        return min(torque, self.max_torque_nm, self.max_power_w / (rpm * RPM_TO_RAD_S))
+    def at(self, rpm: Numeric) -> Numeric:
+        """Full-load torque, held at the end values outside the curve."""
+        rpms, torques = zip(*((point.rpm, point.torque_nm) for point in self.points))
+        rpm = np.clip(rpm, rpms[0], rpms[-1])
+        return np.minimum(
+            np.minimum(np.interp(rpm, rpms, torques), self.max_torque_nm),
+            self.max_power_w / (rpm * RPM_TO_RAD_S),
+        )
 
 
 def estimate_curve(engine: Engine) -> TorqueCurve:
@@ -63,7 +63,7 @@ def estimate_curve(engine: Engine) -> TorqueCurve:
         )
     points = {}
 
-    def add(rpm, torque, source):
+    def add(rpm: float, torque: float, source: str) -> None:
         if not engine.idle_rpm <= rpm <= engine.redline_rpm:
             raise ValueError(
                 f"Crankshaft sample at {rpm:g} RPM is outside the operating range"
@@ -130,12 +130,14 @@ class Loads:
     grade_n: float
     normal_n: float
 
-    @property
-    def total(self):
-        return self.aero_n + self.rolling_n + self.grade_n
 
-
-def drive_limits(chassis, normal_n, grade_n, mass, acceleration):
+def drive_limits(
+    chassis: MotorcycleChassis | CarChassis,
+    normal_n: Numeric,
+    grade_n: Numeric,
+    mass: float,
+    acceleration: Numeric,
+) -> tuple[Numeric, Numeric]:
     """Traction of the driven wheels and the remaining front normal force, in newtons."""
     transfer = (
         (mass * acceleration + grade_n) * chassis.cg_height_m / chassis.wheelbase_m
@@ -179,27 +181,17 @@ class EngineModel:
         self.engine, self.curve = engine, curve
         self.system = engine.fuel_system
         self.injected = isinstance(self.system, FuelInjection)
+        # Injection cuts the fuel on a closed throttle above this speed, if at all.
+        self.fuel_cut_rpm = self.system.fuel_cut_rpm if self.injected else None
         self.mep_to_torque = engine.displacement_cc * 1e-6 / (4 * pi)
         self.pumping = engine.closed_pumping_mep_bar * 1e5
         self.energy = engine.indicated_efficiency * fuel.lower_heating_value_mj_kg * 1e6
-        self.curve_rpm = np.array(curve.rpms)
-        self.curve_torque = np.array([point.torque_nm for point in curve.points])
-        self.idle_charge_ref = self.idle_charge(AIR_REFERENCE)
-        if not 0 < self.idle_charge_ref < 1:
+        if not 0 < self._idle_charge(AIR_REFERENCE) < 1:
             raise ValueError(
                 "Engine friction and pumping exceed the full-load torque at idle"
             )
-        self.idle_flow_ref = float(self.idle_fuel(AIR_REFERENCE))
 
-    def full_curve(self, rpm):
-        rpm = np.clip(rpm, self.curve_rpm[0], self.curve_rpm[-1])
-        torque = np.interp(rpm, self.curve_rpm, self.curve_torque)
-        return np.minimum(
-            np.minimum(torque, self.curve.max_torque_nm),
-            self.curve.max_power_w / (rpm * RPM_TO_RAD_S),
-        )
-
-    def fmep(self, rpm):
+    def fmep(self, rpm: Numeric) -> Numeric:
         """Mechanical friction plus the accessory drive, as a mean effective pressure."""
         friction = self.engine.friction
         rpm = np.asarray(rpm)
@@ -213,30 +205,32 @@ class EngineModel:
             + friction.per_krpm2_bar * krpm**2
         )
 
-    def full_imep(self, rpm, density):
+    def _full_imep(self, rpm: Numeric, density: Numeric) -> Numeric:
         """Gross indicated MEP with a full air charge at this density."""
-        reference = self.full_curve(rpm) / self.mep_to_torque + self.fmep(rpm)
+        reference = self.curve.at(rpm) / self.mep_to_torque + self.fmep(rpm)
         return reference * np.asarray(density) / AIR_REFERENCE
 
-    def torque(self, charge, rpm, density):
-        imep = self.full_imep(rpm, density)
+    def torque(self, charge: Numeric, rpm: Numeric, density: Numeric) -> Numeric:
+        imep = self._full_imep(rpm, density)
         bmep = charge * imep - self.fmep(rpm) - self.pumping * (1 - charge)
         return bmep * self.mep_to_torque
 
-    def idle_charge(self, density):
+    def _idle_charge(self, density: Numeric) -> Numeric:
         """Air charge that holds idle speed with no brake load."""
         idle = self.engine.idle_rpm
         losses = self.fmep(idle) + self.pumping
-        return losses / (self.full_imep(idle, density) + self.pumping)
+        return losses / (self._full_imep(idle, density) + self.pumping)
 
-    def closed_charge(self, rpm, density):
+    def _closed_charge(self, rpm: Numeric, density: Numeric) -> Numeric:
         """Choked flow past a closed throttle keeps the idle air mass rate."""
         idle = self.engine.idle_rpm
         rpm = np.maximum(rpm, idle)
-        idle_air = self.idle_charge(density) * self.full_imep(idle, density) * idle
-        return idle_air / (self.full_imep(rpm, density) * rpm)
+        idle_air = self._idle_charge(density) * self._full_imep(idle, density) * idle
+        return idle_air / (self._full_imep(rpm, density) * rpm)
 
-    def equivalence(self, charge, closed, density):
+    def _equivalence(
+        self, charge: Numeric, closed: Numeric, density: Numeric
+    ) -> Numeric:
         system = self.system
         idle_weight = np.clip(1 - (charge - closed) / 0.2, 0, 1)
         full_weight = np.clip((charge - 0.8) / 0.2, 0, 1) ** 2
@@ -253,29 +247,37 @@ class EngineModel:
             )
         return ratio
 
-    def fuel_rate(self, charge, rpm, density, closed=None):
-        closed = self.closed_charge(rpm, density) if closed is None else closed
+    def _fuel_rate(
+        self,
+        charge: Numeric,
+        rpm: Numeric,
+        density: Numeric,
+        closed: Numeric | None = None,
+    ) -> Numeric:
+        closed = self._closed_charge(rpm, density) if closed is None else closed
         indicated_w = (
             charge
-            * self.full_imep(rpm, density)
+            * self._full_imep(rpm, density)
             * self.engine.displacement_cc
             * 1e-6
             * np.asarray(rpm)
             / 120
         )
-        return indicated_w / self.energy * self.equivalence(charge, closed, density)
+        return indicated_w / self.energy * self._equivalence(charge, closed, density)
 
-    def idle_fuel(self, density):
+    def idle_fuel(self, density: Numeric) -> Numeric:
         """Fuel flow at governed idle with the clutch disengaged."""
-        charge = self.idle_charge(density)
-        return self.fuel_rate(charge, self.engine.idle_rpm, density, closed=charge)
+        charge = self._idle_charge(density)
+        return self._fuel_rate(charge, self.engine.idle_rpm, density, closed=charge)
 
-    def limits(self, rpm, density):
+    def limits(self, rpm: Numeric, density: Numeric) -> tuple[Numeric, Numeric]:
         """Lowest fired and full-load brake torque at a coupled engine speed."""
-        closed = self.closed_charge(rpm, density)
+        closed = self._closed_charge(rpm, density)
         return self.torque(closed, rpm, density), self.torque(1.0, rpm, density)
 
-    def operate(self, rpm, torque, density, *, shaft_only=False):
+    def operate(
+        self, rpm: Numeric, torque: Numeric, density: Numeric, *, shaft_only=False
+    ) -> Any:
         """Meet a brake-torque demand, returning shaft torque, load and fuel.
 
         Demand below the lowest available torque returns that torque; the
@@ -283,16 +285,15 @@ class EngineModel:
         of the range between the closed and full-load torque.
         """
         rpm, torque = np.broadcast_arrays(np.asarray(rpm, float), torque)
-        closed = self.closed_charge(rpm, density)
-        imep = self.full_imep(rpm, density)
+        closed = self._closed_charge(rpm, density)
+        imep = self._full_imep(rpm, density)
         losses = self.fmep(rpm) + self.pumping
         charge = np.clip(
             (torque / self.mep_to_torque + losses) / (imep + self.pumping), closed, 1
         )
         shaft = self.torque(charge, rpm, density)
-        cutoff = getattr(self.system, "fuel_cut_rpm", None)
-        cut = False
-        if self.injected and cutoff is not None:
+        cutoff, cut = self.fuel_cut_rpm, False
+        if cutoff is not None:
             # With fuel cut, the closed throttle pumps air without combustion.
             motoring = -(self.fmep(rpm) + self.pumping * (1 - closed)) * (
                 self.mep_to_torque
@@ -301,16 +302,14 @@ class EngineModel:
             shaft = np.where(cut, motoring, shaft)
         if shaft_only:
             return shaft
-        fuel = self.fuel_rate(charge, rpm, density, closed)
+        fuel = self._fuel_rate(charge, rpm, density, closed)
         load = np.divide(
             charge - closed,
             1 - closed,
             out=np.zeros_like(charge),
             where=closed < 1,
         )
-        if self.injected and cutoff is not None:
-            return shaft, np.where(cut, 0.0, load), np.where(cut, 0.0, fuel)
-        return shaft, load, fuel
+        return shaft, np.where(cut, 0.0, load), np.where(cut, 0.0, fuel)
 
 
 def overall_ratios(vehicle: Vehicle) -> tuple[float, ...]:
