@@ -19,7 +19,7 @@ export type Point = Conditions & Partial<Record<SpeedOffField, TargetOff | null>
 export type Track = [number, number, number][];
 export type RouteEvent = {
   distance_m: number; kind: "traffic_light" | "stop_sign" | "give_way" | "level_crossing";
-  mode?: "probabilistic" | "open" | "closed" | null;
+  mode?: "probabilistic" | "open" | "closed";
   cycle_s?: number | null; green_share?: number | null;
   probability_closed?: number | null;
   amber_s?: number | null; countdown?: boolean;

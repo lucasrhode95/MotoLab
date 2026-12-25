@@ -387,6 +387,9 @@ function RainAgeInput({ label, value, disabled, change }: {
 const amberFromLimit = (limit: number | null) =>
   limit == null || limit <= 40 / 3.6 ? 3 : limit <= 60 / 3.6 ? 4 : 5;
 
+/** A light whose colour is only known on seeing it. */
+const isUncertain = (event: RouteEvent) => event.kind === "traffic_light" && event.mode === "probabilistic";
+
 const waveColors = ["#a78bfa", "#60a5fa", "#e879f9", "#38bdf8", "#c084fc"];
 
 /** The lights of one wave in route order. */
@@ -640,7 +643,7 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
     if (!form) return;
     let events = route.events;
     let waves = route.waves ?? [];
-    const canJoin = form.kind === "traffic_light" && (form.mode ?? "probabilistic") === "probabilistic";
+    const canJoin = isUncertain(form);
     let stored = form;
     if (editedMember?.wave && !canJoin) {
       // The light can no longer stay in its wave: leave first, keeping the timing.
@@ -667,7 +670,7 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
       setIssue("Lights in a wave must be more than 30 m apart.");
       return;
     }
-    if (stored.kind === "traffic_light" && (stored.mode ?? "probabilistic") === "probabilistic") {
+    if (isUncertain(stored)) {
       const cycle = stored.cycle_s ?? settings.traffic_light_cycle_s;
       const share = stored.green_share ?? settings.traffic_light_green_share;
       const amber = stored.amber_s ?? amberFromLimit(speedTargetAt(route, "max_speed_mps", stored.distance_m));
@@ -788,9 +791,8 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
             if (drag?.index === index) { if (dragMoved.current) moveEvent(index, drag.distance); setDrag(null); }
           }} onPointerCancel={() => setDrag(null)} onClick={click => {
             if (readonly || dragMoved.current) { dragMoved.current = false; return; }
-            const canPick = item.kind === "traffic_light" && (item.mode ?? "probabilistic") === "probabilistic";
             if (click.ctrlKey || click.metaKey) {
-              if (!canPick) return;
+              if (!isUncertain(item)) return;
               setPicked(previous => {
                 const next = new Set(previous);
                 if (next.has(index)) next.delete(index); else next.add(index);
@@ -821,12 +823,14 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
       }} />
       <InputField label="Event type" help="Traffic light: the rider may have to stop, depending on its colour. Stop sign: the rider always stops for its wait. Give way: kept for reference; the plan does not slow down for it yet."><select value={form.kind} onChange={event => {
         const kind = event.target.value as RouteEvent["kind"];
-        const next: RouteEvent = kind === "traffic_light" ? defaultLight(form.distance_m)
+        // Back to a light: the edited one returns with its timing and its wave.
+        const light = editedMember?.kind === "traffic_light" ? { ...editedMember, distance_m: form.distance_m } : defaultLight(form.distance_m);
+        const next: RouteEvent = kind === "traffic_light" ? light
           : { distance_m: form.distance_m, kind, wait_s: kind === "stop_sign" ? settings.stop_sign_wait_s : 0, source: form.source };
         setForm(next);
       }}><option value="traffic_light">Traffic light</option><option value="stop_sign">Stop sign</option><option value="give_way">Give way</option></select></InputField>
       {form.kind === "traffic_light" && <>
-        <InputField label="Signal state" help="Probabilistic: the light cycles green, amber, red, and the rider only learns its colour on seeing it. The plan prepares for every colour, weighted by how long each lasts. Always open: the rider never stops here. Always closed: the rider always stops and waits."><select value={form.mode ?? "probabilistic"} onChange={event => setForm({ ...form, mode: event.target.value as RouteEvent["mode"] })}>
+        <InputField label="Signal state" help="Probabilistic: the light cycles green, amber, red, and the rider only learns its colour on seeing it. The plan prepares for every colour, weighted by how long each lasts. Always open: the rider never stops here. Always closed: the rider always stops and waits."><select value={form.mode} onChange={event => setForm({ ...form, mode: event.target.value as RouteEvent["mode"] })}>
           <option value="probabilistic">Probabilistic</option><option value="open">Always open</option><option value="closed">Always closed</option>
         </select></InputField>
         {editedWave && <>
@@ -837,14 +841,14 @@ function EventsCharts({ route, settings, readonly: locked, cursor, move, clear, 
             help="The speed a rider holds to meet green at every light of the wave after the head light."
             change={value => value !== null && setEditWaveSpeed(value)} />
         </>}
-        {(form.mode ?? "probabilistic") === "probabilistic" && ownTiming && <div className="form-grid">
+        {isUncertain(form) && ownTiming && <div className="form-grid">
           <Numeric label="Cycle (s)" help="The whole cycle: green, then amber, then red." value={form.cycle_s ?? settings.traffic_light_cycle_s} min={30} max={300}
             change={value => value !== null && setForm({ ...form, cycle_s: value, probability_closed: null })} />
           <Check label="Countdown display" checked={form.countdown ?? false}
             help="The light shows the seconds left in its colour. The rider then knows exactly when it will change and can time the arrival. Without it the rider sees only the colour."
             change={countdown => setForm({ ...form, countdown })} />
         </div>}
-        {(form.mode ?? "probabilistic") === "probabilistic" && ownTiming && <>
+        {isUncertain(form) && ownTiming && <>
           <InputField label="Timing" help="Drag the two handles to set how long the light is green and amber. Red is the rest of the cycle. Amber blank follows the speed limit. Arriving at a random moment, the chance of red is the share that is not green.">
             <LightTiming
               cycle={form.cycle_s ?? settings.traffic_light_cycle_s}
