@@ -188,6 +188,22 @@ class PlanRow:
     phase: ShiftPhase | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class EngineTrace:
+    """What the engine, clutch and gears do over one interval of a plan."""
+
+    gear: int
+    clutch: bool  # engine locked to the gearbox by the clutch or the converter
+    shifting: bool  # clutch open, on the way to another gear
+    rpm: float
+    points: list[tuple[float, float, bool]]  # time, engine speed, locked
+    shifts: list[tuple[float, int]]  # time and new gear
+    slip_s: float  # clutch or converter slipping
+    slip_j: float
+    hold_s: float = 0.0  # the vehicle still stands while the engine spins up
+    launch_rpm: float | None = None
+
+
 EDGE_TYPES = {
     "tails": np.int32,
     "heads": np.int32,
@@ -224,6 +240,25 @@ def _positive_moments(a: Numeric, b: Numeric) -> tuple[Numeric, Numeric]:
     ) / 3
 
 
+@dataclass(frozen=True, slots=True)
+class Moves:
+    """Speed changes over one interval, and what the road asks of each."""
+
+    v0: np.ndarray
+    v1: np.ndarray
+    rows: np.ndarray  # positions of v0 and v1 on the speed grid
+    cols: np.ndarray
+    acceleration: np.ndarray
+    force: np.ndarray  # push the wheels must give, negative to slow down
+    traction: np.ndarray
+    front: np.ndarray
+    duration: np.ndarray
+    allowed: np.ndarray
+    base_cost: np.ndarray  # everything but fuel, brakes and engine use
+    brake_capacity: float
+    capacity: np.ndarray  # grip left in a curve; infinite on a straight
+
+
 class RouteModel:
     """Layered speed graph over route stations.
 
@@ -248,7 +283,6 @@ class RouteModel:
         self.curve = curve
         self.engine = EngineModel(vehicle.engine, curve, vehicle.fuel)
         self.crank_inertia = vehicle.engine.crank_inertia_kg_m2
-        self.clutch_torque_limit = vehicle.drivetrain.clutch_capacity_nm
         self.ratios = overall_ratios(vehicle)
         self.rpm_factors = rpm_per_mps(vehicle)
         fuel_l = settings.fuel_in_tank_l(vehicle)
@@ -259,29 +293,12 @@ class RouteModel:
         # through its torque while the clutch is engaged.
         self.inertial_mass = self.mass + vehicle.wheel_mass_kg()
         idle, redline = vehicle.engine.idle_rpm, vehicle.engine.redline_rpm
-        peak_rpm = max(curve.points, key=lambda point: point.torque_nm).rpm
-        launch_cap = min(redline * 0.92, max(1.2 * idle, peak_rpm))
-        launch_cap = max(idle, launch_cap)
-        self.launch_rpms = tuple(
-            sorted(
-                {
-                    launch_cap,
-                    *(min(idle * ratio, launch_cap) for ratio in (1.2, 1.5, 2, 3)),
-                }
-            )
-        )
+        self._set_gearbox()
         self.targets = settings.use_speed_targets and self.route.has_speed
         # Optional soft arrival target, in every objective. Arriving later adds a
         # dimensionless penalty of 5 * (lateness / target)^2; it is never a limit.
         self.goal = route.time_goal_s
-        self.initial_gear = next(
-            (
-                i
-                for i, f in enumerate(self.rpm_factors, 1)
-                if settings.start_speed_mps * f <= vehicle.engine.redline_rpm * 0.8
-            ),
-            len(self.ratios),
-        )
+        self.initial_gear = self._starting_gear()
         self.time_scale = self.route.length / 14
         self.fuel_scale = self.route.length * 0.000025 * self.vehicle.fuel.density_kg_l
         weights = {
@@ -412,9 +429,7 @@ class RouteModel:
         self.speed_count = len(self.speeds)
         self.corridor = corridor
         self.gear_count = len(self.ratios)
-        self.physical_nodes = 2 * self.gear_count * self.speed_count
-        self.launch_nodes = self.physical_nodes + self.gear_count * self.speed_count
-        self.layer_size = self.launch_nodes + len(self.launch_rpms) * self.speed_count
+        self._number_nodes()
         start_speed_index = int(
             np.argmin(abs(self.speeds - self.settings.start_speed_mps))
         )
@@ -541,7 +556,7 @@ class RouteModel:
                 ],
                 dtype=float,
             )
-        self.road["idle_flow"] = self.engine.idle_fuel(self.road["density"])
+        self.road["idle_flow"] = self._idle_flow(self.road["density"])
         wave_heads = {}
         for event in route.events:
             if event.wave:
@@ -609,6 +624,37 @@ class RouteModel:
         self.mode_ratio = np.r_[1.0, self.wheel_torque_ratios]
         self.mode_factor = np.r_[0.0, self.rpm_factors]
 
+    def _set_gearbox(self) -> None:
+        """Clutch limits and the engine speeds a standing start may hold."""
+        engine = self.vehicle.engine
+        self.clutch_torque_limit = self.vehicle.drivetrain.clutch_capacity_nm
+        idle = engine.idle_rpm
+        peak_rpm = max(self.curve.points, key=lambda point: point.torque_nm).rpm
+        cap = max(idle, min(engine.redline_rpm * 0.92, max(1.2 * idle, peak_rpm)))
+        options = {cap, *(min(idle * ratio, cap) for ratio in (1.2, 1.5, 2, 3))}
+        self.launch_rpms = tuple(sorted(options))
+
+    def _starting_gear(self) -> int:
+        limit = 0.8 * self.vehicle.engine.redline_rpm
+        speed = self.settings.start_speed_mps
+        fitting = (i for i, f in enumerate(self.rpm_factors, 1) if speed * f <= limit)
+        return next(fitting, len(self.ratios))
+
+    def _number_nodes(self) -> None:
+        """Lay out one station: gears, declutched gears, glides and launches."""
+        self.physical_nodes = 2 * self.gear_count * self.speed_count
+        self.launch_nodes = self.physical_nodes + self.gear_count * self.speed_count
+        self.layer_size = self.launch_nodes + len(self.launch_rpms) * self.speed_count
+
+    def _idle_flow(self, density: Numeric) -> Numeric:
+        """Fuel flow with the vehicle stopped and the engine running."""
+        return self.engine.idle_fuel(density)
+
+    def _strongest_push(self) -> float:
+        """More force than the driveline can ever put on the road, in newtons."""
+        efficiency = self.vehicle.drivetrain.efficiency
+        return self.clutch_torque_limit * self.wheel_torque_ratios[0] * efficiency
+
     def time_penalty(self) -> tuple[np.ndarray, np.ndarray] | None:
         """Slopes and offsets of lines under the squared lateness cost."""
         if self.goal is None:
@@ -623,7 +669,7 @@ class RouteModel:
         start_stop = self.vehicle.start_stop
         off = start_stop.enabled and seconds >= start_stop.minimum_stop_s
         burning = start_stop.restart_fuel_idle_s if off else seconds
-        return Wait(seconds, float(self.engine.idle_fuel(density)) * burning, off)
+        return Wait(seconds, float(self._idle_flow(density)) * burning, off)
 
     def brake_cost(
         self, force: Numeric, capacity: Numeric, duration: Numeric
@@ -1478,6 +1524,126 @@ class RouteModel:
             work = 0.0 if closed else work
             speed = end
 
+    def expand(
+        self,
+        start: int,
+        span: int,
+        v0: float,
+        v1: float,
+        previous_gear: int,
+        gear: int,
+        *,
+        pull: bool,
+    ) -> list[PlanRow]:
+        """Rows of an edge over several intervals, recomputed as in the build.
+
+        A negative ``span`` marks a glide that ends by engaging a gear.
+        """
+        if span < 0:
+            return self.expand_shift(start, -span, v0, v1, previous_gear, gear)
+        if 0 < gear != previous_gear > 0:
+            return self.expand_gear_shift(start, span, v0, v1, previous_gear, gear)
+        return self.expand_glide(start, span, v0, v1, previous_gear, gear, pull)
+
+    def trace(self, row: PlanRow, duration: float, density: float) -> EngineTrace:
+        """The engine over a plan's interval of ``duration`` seconds in motion."""
+        gearbox, idle = self.vehicle.drivetrain, self.vehicle.engine.idle_rpm
+        v0, v1, phase = row.v0, row.v1, row.phase
+        previous_mode, mode = row.previous_gear, row.gear
+        open_shift = phase is not None and phase.crank_rpm is not None
+        # The clutch may close partway through a shift, or only as it ends.
+        clutch = mode > 0 and (
+            phase is None
+            or phase.locks_at_s is not None
+            and phase.locks_at_s < duration
+        )
+        gear = self.selected_gear(mode)
+        previous_gear = self.selected_gear(previous_mode)
+        clicks = abs(gear - previous_gear)
+        click_time = gearbox.shift_time_s if clutch else gearbox.click_time_s
+        if phase and phase.click_at_s is not None:
+            click_time = phase.click_at_s
+        if (clutch and clicks > 1) or clicks * click_time > duration:
+            raise RuntimeError(
+                "The selected route plan has an infeasible sequential gear change."
+            )
+        factor = self.rpm_factors[gear - 1]
+        rpm = max(idle, (v0 + v1) / 2 * factor) if clutch else idle
+        if open_shift and not clutch:
+            rpm = sum(phase.crank_rpm) / 2
+        option = self.launch_option(previous_mode)
+        launch_rpm = None if option is None else self.launch_rpms[option]
+        launch = launch_rpm is not None
+        delay = slipping = 0.0
+        sync_time = phase.sync_s if phase else 0.0
+        heat = phase.heat_j if phase else 0.0
+        if launch and row.index == 0 and self.settings.start_speed_mps == 0:
+            delay, _ = self.spin_up(launch_rpm, density)
+        if open_shift and clutch:
+            delay = phase.locks_at_s
+        elif clutch and not launch and mode != previous_mode:
+            prior = previous_mode if previous_mode > 0 else None
+            delay, _, heat, sync_time = map(float, self.engagement(gear, v0, prior))
+        hold = delay if launch else 0.0
+        acceleration = (v1 - v0) / (duration - hold)
+        lock_time = delay
+        if launch:
+            lock_speed = launch_rpm / factor
+            lock_time = (
+                delay + (lock_speed - v0) / acceleration
+                if v1 >= lock_speed
+                else float("inf")
+            )
+            slipping = max(0, min(duration, lock_time) - delay)
+            torque = row.drive_n / (
+                self.wheel_torque_ratios[0] * gearbox.efficiency
+            ) + self._drag(0.0)
+            slip_rpm = launch_rpm - (v0 * factor + min(launch_rpm, v1 * factor)) / 2
+            heat += torque * max(0, slip_rpm) * RPM_TO_RAD_S * slipping
+            rpm = max(rpm, launch_rpm)
+
+        def engine_rpm(offset: float) -> float:
+            if not clutch:
+                return phase.crank_rpm[1] if open_shift else idle
+            speed = v0 + acceleration * max(0, offset - hold)
+            return max(launch_rpm if launch else idle, speed * factor)
+
+        points = []
+        if open_shift:
+            points.append((0.0, phase.crank_rpm[0], False))
+        elif delay:
+            free_start = (
+                max(idle, v0 * self.rpm_factors[previous_mode - 1])
+                if previous_mode > 0 and not launch
+                else idle
+            )
+            points.append((0.0, free_start, False))
+        if clutch or not open_shift:
+            points.append((delay, engine_rpm(delay), clutch and delay >= lock_time))
+        if delay < lock_time < duration:
+            points.append((lock_time, engine_rpm(lock_time), True))
+        points.append(
+            (duration, engine_rpm(duration), clutch and duration >= lock_time)
+        )
+        if phase and phase.locks_at_s == duration:
+            points.append((duration, v1 * factor, True))
+        direction = 1 if gear > previous_gear else -1
+        return EngineTrace(
+            gear=gear,
+            clutch=clutch,
+            shifting=open_shift and not clutch,
+            rpm=rpm,
+            points=points,
+            shifts=[
+                (click * click_time, previous_gear + direction * click)
+                for click in range(1, clicks + 1)
+            ],
+            slip_s=min(duration, sync_time + slipping),
+            slip_j=heat,
+            hold_s=hold,
+            launch_rpm=launch_rpm,
+        )
+
     def expand_glide(
         self,
         start: int,
@@ -1690,7 +1856,7 @@ class RouteModel:
                 np.ones(len(k)),
             )
 
-    def _segment(
+    def _moves(
         self,
         length: float,
         loads: Loads,
@@ -1702,17 +1868,11 @@ class RouteModel:
         curvature: float,
         grip_scale: float,
         pairs: SpeedPairs,
-        *,
-        starting: bool,
-    ) -> Edges:
-        """Edges of one interval between some pairs of speeds."""
+    ) -> Moves:
+        """The speed changes the road and tyres allow, whatever drives them."""
         v0, v1, rows, cols = pairs
         mean_speed = (v0 + v1) / 2
         vehicle = self.vehicle
-        engine = vehicle.engine
-        density = loads.density
-        efficiency = vehicle.drivetrain.efficiency
-        idle_flow = float(self.engine.idle_fuel(density))
         grip = vehicle.chassis.grip_coefficient * loads.normal_n * grip_scale
         brake_capacity = min(grip, vehicle.chassis.brake_limit_mps2 * self.mass)
         air_speed = mean_speed + headwind
@@ -1754,8 +1914,8 @@ class RouteModel:
         else:
             allowed &= v1 > 0
         # Drop the pairs no gear can drive before the work per gear.
-        strongest = self.clutch_torque_limit * self.wheel_torque_ratios[0] * efficiency
-        k = np.flatnonzero(allowed & (force <= np.minimum(traction, strongest) + 1e-6))
+        strongest = np.minimum(traction, self._strongest_push())
+        k = np.flatnonzero(allowed & (force <= strongest + 1e-6))
         v0, v1, rows, cols, mean_speed, acceleration, force, traction, front = (
             values[k]
             for values in (
@@ -1773,12 +1933,68 @@ class RouteModel:
         duration, allowed = duration[k], allowed[k]
         tracking = self.tracking_cost(v0, v1, duration, band)
         base_cost = (tracking + self.time_weight * duration) / self.time_scale
+        capacity = np.full(len(v0), np.inf)
         if curvature:
             _, fraction = self.corner_load(v0, v1, curvature, grip)
             capacity = self._corner_force_limit(fraction, curvature, grip)
             allowed &= abs(force) <= capacity
             traction = np.minimum(traction, capacity)
             base_cost += self._corner_cost(fraction, duration)
+        return Moves(
+            v0,
+            v1,
+            rows,
+            cols,
+            acceleration,
+            force,
+            traction,
+            front,
+            duration,
+            allowed,
+            base_cost,
+            brake_capacity,
+            capacity,
+        )
+
+    def _segment(
+        self,
+        length: float,
+        loads: Loads,
+        headwind: float,
+        band: Band | None,
+        ends_route: bool,
+        stop_at_end: bool,
+        wait: Wait | None,
+        curvature: float,
+        grip_scale: float,
+        pairs: SpeedPairs,
+        *,
+        starting: bool,
+    ) -> Edges:
+        """Edges of one interval between some pairs of speeds."""
+        moves = self._moves(
+            length,
+            loads,
+            headwind,
+            band,
+            ends_route,
+            stop_at_end,
+            wait,
+            curvature,
+            grip_scale,
+            pairs,
+        )
+        v0, v1, rows, cols = moves.v0, moves.v1, moves.rows, moves.cols
+        acceleration, force = moves.acceleration, moves.force
+        traction, front, duration = moves.traction, moves.front, moves.duration
+        allowed, base_cost = moves.allowed, moves.base_cost
+        brake_capacity, capacity = moves.brake_capacity, moves.capacity
+        mean_speed = (v0 + v1) / 2
+        vehicle = self.vehicle
+        engine = vehicle.engine
+        density = loads.density
+        efficiency = vehicle.drivetrain.efficiency
+        idle_flow = float(self._idle_flow(density))
         blocks = []
         valid_open = allowed & (force <= 0)
         coasting = np.flatnonzero(valid_open)
@@ -1877,8 +2093,7 @@ class RouteModel:
                 net_drive = drive * share_k - work_k / length
                 brakes = np.maximum(0, net_drive - force[k])
                 keep = (brakes <= brake_capacity + 1e-9) & (drive <= traction[k] + 1e-9)
-                if curvature:
-                    keep &= abs(drive) <= capacity[k] + 1e-9
+                keep &= abs(drive) <= capacity[k] + 1e-9
                 keep &= np.abs(wheel) <= self.clutch_torque_limit + 1e-9
                 keep &= (drive <= 0) | (front[k] >= 0)
                 if prior < 0:
@@ -1942,17 +2157,20 @@ class RouteModel:
                 starting,
             )
         )
-        edges = _join_edges(blocks)
-        if wait:
-            edges = replace(
-                edges,
-                costs=edges.costs
-                + self.time_weight * wait.seconds / self.time_scale
-                + self.fuel_weight * wait.fuel_kg / self.fuel_scale,
-                time_s=edges.time_s + wait.seconds,
-                fuel_kg=edges.fuel_kg + wait.fuel_kg,
-            )
-        return edges
+        return self._after_wait(_join_edges(blocks), wait)
+
+    def _after_wait(self, edges: Edges, wait: Wait | None) -> Edges:
+        """Edges that leave a stop, with the time and fuel of the wait."""
+        if not wait:
+            return edges
+        return replace(
+            edges,
+            costs=edges.costs
+            + self.time_weight * wait.seconds / self.time_scale
+            + self.fuel_weight * wait.fuel_kg / self.fuel_scale,
+            time_s=edges.time_s + wait.seconds,
+            fuel_kg=edges.fuel_kg + wait.fuel_kg,
+        )
 
     def _grid_segment(
         self, segment: tuple, starts: bytes, ends: bytes, starting: bool
@@ -2024,16 +2242,17 @@ class RouteModel:
                     heads = np.tile(targets, len(sources)) + index * size
                     blocks.append(_free_edges(tails, heads))
                     reachable[index, targets] = True
-            # Share each unpowered edge between coupled and already-open
-            # sources. The auxiliary node only has outgoing coast edges.
-            coast_nodes = self.physical_nodes + active_nodes % (
-                self.gear_count * self.speed_count
-            )
-            reachable[index, coast_nodes] = True
-            blocks.append(
-                _free_edges(active_nodes + index * size, coast_nodes + index * size)
-            )
-            transition_count += len(active_nodes)
+            if self.launch_nodes > self.physical_nodes:
+                # Share each unpowered edge between coupled and already-open
+                # sources. The auxiliary node only has outgoing coast edges.
+                coast_nodes = self.physical_nodes + active_nodes % (
+                    self.gear_count * self.speed_count
+                )
+                reachable[index, coast_nodes] = True
+                blocks.append(
+                    _free_edges(active_nodes + index * size, coast_nodes + index * size)
+                )
+                transition_count += len(active_nodes)
             block = shared_segment(
                 self.segments[index],
                 self.allowed[index].tobytes(),

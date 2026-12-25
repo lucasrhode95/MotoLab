@@ -26,6 +26,11 @@ def hb20(store):
 
 
 @pytest.fixture(scope="module")
+def manual(store):
+    return store.vehicle("hyundai-hb20-1-6-mt-2018")
+
+
+@pytest.fixture(scope="module")
 def bike(store):
     return store.vehicle(BUILTIN)
 
@@ -159,10 +164,12 @@ def test_the_hb20_burns_more_per_kilometre_when_it_cruises_faster(hb20):
     assert 0.03 < litres[80] < 0.09
 
 
-def test_the_route_model_runs_the_car_physics(hb20):
-    model = RouteModel(flat(500, 20.0), hb20, Settings(), estimate_curve(hb20.engine))
+def test_the_route_model_runs_the_car_physics(manual):
+    model = RouteModel(
+        flat(500, 20.0), manual, Settings(), estimate_curve(manual.engine)
+    )
     assert model.mass == pytest.approx(
-        hb20.mass_kg(10 * hb20.fuel.density_kg_l, 80), rel=0.01
+        manual.mass_kg(10 * manual.fuel.density_kg_l, 80), rel=0.01
     )
 
 
@@ -179,7 +186,7 @@ def test_the_api_stores_and_lists_a_car(tmp_path, hb20):
         assert api.post("/api/vehicles", json=bad).status_code == 422
 
 
-def test_the_clutch_engagement_time_is_part_of_every_shift(hb20, bike):
+def test_the_clutch_engagement_time_is_part_of_every_shift(manual, bike):
     def delay(vehicle, **drivetrain):
         changed = vehicle.model_copy(
             update={"drivetrain": vehicle.drivetrain.model_copy(update=drivetrain)}
@@ -189,28 +196,14 @@ def test_the_clutch_engagement_time_is_part_of_every_shift(hb20, bike):
         )
         return float(model.engagement(3, 15.0, 2)[0])
 
-    for vehicle in (hb20, bike):
+    for vehicle in (manual, bike):
         slower = delay(
             vehicle, clutch_engage_s=vehicle.drivetrain.clutch_engage_s + 0.2
         )
         assert slower - delay(vehicle) == pytest.approx(0.2)
     # The car's own engagement time makes a shift cost little more than its shift time.
-    assert hb20.drivetrain.clutch_engage_s < bike.drivetrain.clutch_engage_s
-    assert delay(hb20) < hb20.drivetrain.shift_time_s + 0.3
-
-
-def test_a_full_throttle_run_to_100_kph_is_in_the_catalog_range(hb20):
-    # The catalog gives 11.0 s on gasoline. The solver's 0.5 m/s speed lattice
-    # costs a second or two against the vehicle model's own 10.5 s.
-    result = solve(
-        flat(320, 45.0, minimum=0.0),
-        hb20,
-        Settings(objective="performance", finish="rolling", high_rpm_threshold=1.0),
-    )
-    assert result["feasible"], result.get("reason")
-    telemetry = result["telemetry"]
-    reached = next(s["time_s"] for s in telemetry if s["speed_mps"] >= 100 / 3.6)
-    assert 10.5 < reached < 14.0
+    assert manual.drivetrain.clutch_engage_s < bike.drivetrain.clutch_engage_s
+    assert delay(manual) < manual.drivetrain.shift_time_s + 0.3
 
 
 def downhill_start(length_m=400, drop_m=-6.0):
@@ -240,7 +233,7 @@ def test_a_coarse_speed_grid_can_launch_from_rest_downhill(hb20):
     assert coarse["summary"]["travel_time_s"] < 2 * fine["summary"]["travel_time_s"]
 
 
-def test_automatic_speed_coarsening_keeps_a_standing_start(hb20, monkeypatch):
+def test_automatic_speed_coarsening_keeps_a_standing_start(manual, monkeypatch):
     # The same start through build_graph's own coarsening ladder, which is
     # what long routes actually hit.
     import motolab.route_model as route_model
@@ -248,7 +241,7 @@ def test_automatic_speed_coarsening_keeps_a_standing_start(hb20, monkeypatch):
     monkeypatch.setattr(route_model, "MAX_TRANSITIONS", 100_000)
     result = solve(
         downhill_start(),
-        hb20,
+        manual,
         Settings(speed_step_mps=0.5),
     )
     assert result["feasible"], result.get("reason")

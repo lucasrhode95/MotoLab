@@ -10,9 +10,9 @@ from typing import Any
 
 import numpy as np
 
+from .automatic import AutomaticModel
 from .cycle_policy import CyclePolicy
 from .domain import (
-    RPM_TO_RAD_S,
     Band,
     Route,
     RouteEvent,
@@ -41,8 +41,8 @@ from .route_model import (
 from .signal_policy import PolicyGraph, price_policy
 from .solver_adapter import PathProblem, PathSolution, solve_path
 
-MODEL_VERSION = "spatial-physics-v9"
-OPTIMIZER_VERSION = "spatial-path-v20"
+MODEL_VERSION = "spatial-physics-v10"
+OPTIMIZER_VERSION = "spatial-path-v21"
 MAX_SPEED_STEP = 4.0  # m/s. Coarsest grid tried automatically for long routes.
 # After the whole grid, passes with finer steps look only near the best plan.
 FINEST_SPEED_STEP = 0.0625  # m/s
@@ -143,32 +143,15 @@ def _path_rows(model: RouteModel, edges: Edges, path: np.ndarray) -> list[PlanRo
         v0, previous_gear = model.decode(tail if coast_origin is None else coast_origin)
         coast_origin = None
         v1, engaged_gear = model.decode(head)
-        if signed_span < 0:
-            rows.extend(
-                model.expand_shift(
-                    start,
-                    span,
-                    v0,
-                    v1,
-                    previous_gear,
-                    engaged_gear,
-                )
-            )
-        elif span == 1:
+        if signed_span == 1:
             rows.append(
                 _edge_row(edges, edge, start, v0, v1, previous_gear, engaged_gear)
             )
-        elif 0 < engaged_gear != previous_gear > 0:
-            rows.extend(
-                model.expand_gear_shift(
-                    start, span, v0, v1, previous_gear, engaged_gear
-                )
-            )
         else:
             rows.extend(
-                model.expand_glide(
+                model.expand(
                     start,
-                    span,
+                    signed_span,
                     v0,
                     v1,
                     previous_gear,
@@ -203,34 +186,12 @@ def _plan_result(
         raise RuntimeError("The solver did not cover every route interval once.")
     for row in rows:
         index, v0, v1 = row.index, row.v0, row.v1
-        previous_mode, mode, phase = row.previous_gear, row.gear, row.phase
-        load, brake, drive = row.load, row.brake_n, row.drive_n
+        brake, drive = row.brake_n, row.drive_n
         wait = waits.get(index)
         wait_s, wait_fuel = (wait.seconds, wait.fuel_kg) if wait else (0.0, 0.0)
         engine_off_wait = wait is not None and wait.engine_off
         duration = row.time_s - wait_s
         left, right = model.stations[index : index + 2]
-        shifting = phase is not None and phase.crank_rpm is not None
-        # The clutch may close partway through a shift, or only as it ends.
-        clutch = mode > 0 and (
-            phase is None
-            or phase.locks_at_s is not None
-            and phase.locks_at_s < duration
-        )
-        gear = model.selected_gear(mode)
-        previous_gear = model.selected_gear(previous_mode)
-        clicks = abs(gear - previous_gear)
-        click_time = (
-            vehicle.drivetrain.shift_time_s
-            if clutch
-            else vehicle.drivetrain.click_time_s
-        )
-        if phase and phase.click_at_s is not None:
-            click_time = phase.click_at_s
-        if (clutch and clicks > 1) or clicks * click_time > duration:
-            raise RuntimeError(
-                "The selected route plan has an infeasible sequential gear change."
-            )
         road = model.interval_road(left, right)
         length, mid_speed = right - left, (v0 + v1) / 2
         loads = road_loads(road, vehicle, mid_speed, model.mass)
@@ -238,85 +199,29 @@ def _plan_result(
             model.road["grip"][index],
             model.mass * vehicle.chassis.brake_limit_mps2,
         )
-        factor = model.rpm_factors[gear - 1]
-        rpm = max(engine.idle_rpm, mid_speed * factor) if clutch else engine.idle_rpm
-        if shifting and not clutch:
-            rpm = sum(phase.crank_rpm) / 2
-        option = model.launch_option(previous_mode)
-        launch_rpm = None if option is None else model.launch_rpms[option]
-        launch = launch_rpm is not None
-        delay = 0.0
-        sync_time = phase.sync_s if phase else 0.0
-        heat = phase.heat_j if phase else 0.0
-        if launch and index == 0 and model.settings.start_speed_mps == 0:
-            delay, _ = model.spin_up(launch_rpm, loads.density)
-        if shifting and clutch:
-            delay = phase.locks_at_s
-        elif clutch and not launch and mode != previous_mode:
-            delay, _, heat, sync_time = map(
-                float,
-                model.engagement(
-                    gear, v0, previous_mode if previous_mode > 0 else None
-                ),
-            )
-        lock_time = delay
-        motion_time = duration - delay if launch else duration
+        trace = model.trace(row, duration, loads.density)
+        motion_time = duration - trace.hold_s
         acceleration = (v1 - v0) / motion_time
-        if launch:
-            lock_speed = launch_rpm / factor
-            lock_time = (
-                delay + (lock_speed - v0) / acceleration
-                if v1 >= lock_speed
-                else float("inf")
-            )
-            launch_slip = max(0, min(duration, lock_time) - delay)
-            launch_torque = drive / (
-                model.wheel_torque_ratios[0] * vehicle.drivetrain.efficiency
-            ) + model._drag(0.0)
-            slip_start = v0 * factor
-            slip_end = min(launch_rpm, v1 * factor)
-            heat += (
-                launch_torque
-                * max(0, launch_rpm - (slip_start + slip_end) / 2)
-                * RPM_TO_RAD_S
-                * launch_slip
-            )
-            rpm = max(rpm, launch_rpm)
-        else:
-            launch_slip = 0.0
-        slip_duration = min(duration, sync_time + launch_slip)
-        slip_s += slip_duration
-        slip_j += heat
+        slip_s += trace.slip_s
+        slip_j += trace.slip_j
 
         def position(offset: float) -> float:
             if offset == duration:
                 return right
-            if launch:
-                offset = max(0, offset - delay)
-            return left + v0 * offset + 0.5 * acceleration * offset**2
+            moving = max(0, offset - trace.hold_s)
+            return left + v0 * moving + 0.5 * acceleration * moving**2
 
-        direction = 1 if gear > previous_gear else -1
-        for click, next_gear in enumerate(
-            range(previous_gear + direction, gear + direction, direction), 1
-        ):
-            shift_time = click * click_time
+        for shift_time, next_gear in trace.shifts:
+            # An automatic is back in first gear before it waits.
+            waited = wait_s if shift_time else 0.0
             shifts.append(
                 {
                     "distance_m": position(min(duration, shift_time)),
-                    "time_s": time + wait_s + shift_time,
+                    "time_s": time + waited + shift_time,
                     "gear": next_gear,
                 }
             )
 
-        def interval_rpm(offset: float) -> float:
-            if not clutch:
-                return phase.crank_rpm[1] if shifting else engine.idle_rpm
-            floor = launch_rpm if launch else engine.idle_rpm
-            if launch:
-                offset = max(0, offset - delay)
-            return max(floor, (v0 + acceleration * offset) * factor)
-
-        rpm_points = []
         if wait_s:
             wait_rpm = 0.0 if engine_off_wait else engine.idle_rpm
             rpm_trace.extend(
@@ -337,49 +242,25 @@ def _plan_result(
                     },
                 ]
             )
-        if shifting:
-            rpm_points.append((0.0, phase.crank_rpm[0], False))
-        elif delay:
-            free_start = (
-                max(engine.idle_rpm, v0 * model.rpm_factors[previous_mode - 1])
-                if previous_mode > 0 and not launch
-                else engine.idle_rpm
-            )
-            rpm_points.append((0.0, free_start, False))
-        if clutch or not shifting:
-            rpm_points.append(
-                (delay, interval_rpm(delay), clutch and delay >= lock_time)
-            )
-        if delay < lock_time < duration:
-            rpm_points.append((lock_time, interval_rpm(lock_time), True))
-        rpm_points.append(
-            (duration, interval_rpm(duration), clutch and duration >= lock_time)
-        )
-        if phase and phase.locks_at_s == duration:
-            rpm_points.append((duration, v1 * factor, True))
-        for offset, point_rpm, locked in rpm_points:
-            moving = max(0, offset - delay) if launch else offset
+        for offset, point_rpm, locked in trace.points:
             rpm_trace.append(
                 {
                     "distance_m": position(offset),
                     "time_s": time + wait_s + offset,
                     "rpm": point_rpm,
                     "clutch": locked,
-                    "speed_mps": v0 + acceleration * moving,
+                    "speed_mps": v0 + acceleration * max(0, offset - trace.hold_s),
                 }
             )
         if acceleration_to_50 is None and v0 < 50 / 3.6 <= v1:
             acceleration_to_50 = (
-                time
-                + wait_s
-                + (delay if launch else 0)
-                + (50 / 3.6 - v0) / acceleration
+                time + wait_s + trace.hold_s + (50 / 3.6 - v0) / acceleration
             )
         peak_speed = max(peak_speed, v1)
         if tracking and road.band:
             tracking.add(road.band, v0, v1, motion_time)
-            if launch and delay:
-                tracking.add(road.band, v0, v0, delay)
+            if trace.hold_s:
+                tracking.add(road.band, v0, v0, trace.hold_s)
         aero, rolling, grade = (
             force * length for force in (loads.aero_n, loads.rolling_n, loads.grade_n)
         )
@@ -389,11 +270,11 @@ def _plan_result(
         energy["brake_j"] += brake * length
         energy["drive_j"] += drive * length
         controls = {
-            "gear": gear,
-            "clutch": clutch,
-            "shifting": shifting and not clutch,
-            "rpm": rpm,
-            "load": load,
+            "gear": trace.gear,
+            "clutch": trace.clutch,
+            "shifting": trace.shifting,
+            "rpm": trace.rpm,
+            "load": row.load,
             "brake": brake_fraction,
             "fuel_kg_s": max(0.0, row.fuel_kg - wait_fuel) / max(duration, 1e-9),
         }
@@ -422,7 +303,7 @@ def _plan_result(
                     "time_s": time,
                     "speed_mps": 0.0,
                     "fuel_kg": fuel,
-                    "gear": gear,
+                    "gear": trace.gear,
                     "clutch": False,
                     "shifting": False,
                     "rpm": idle_rpm,
@@ -441,7 +322,7 @@ def _plan_result(
                 "speed_mps": v0,
                 "fuel_kg": fuel + wait_fuel,
                 **controls,
-                "rpm": rpm_points[0][1],
+                "rpm": trace.points[0][1],
             }
         )
         plan.append(
@@ -458,9 +339,9 @@ def _plan_result(
                 "fuel_kg": row.fuel_kg,
                 "brake_force_n": brake,
                 "drive_force_n": drive,
-                "clutch_slip_s": slip_duration,
-                "clutch_slip_j": heat,
-                "launch_rpm": launch_rpm,
+                "clutch_slip_s": trace.slip_s,
+                "clutch_slip_j": trace.slip_j,
+                "launch_rpm": trace.launch_rpm,
                 **controls,
             }
         )
@@ -518,7 +399,7 @@ def _plan_result(
             )
             / vehicle.fuel.density_kg_l,
             "launch_rpm": plan[0]["launch_rpm"],
-            "declutched_time_s": sum(
+            "unlocked_time_s": sum(
                 step["event_wait_s"]
                 + (
                     0
@@ -546,6 +427,11 @@ def _plan_result(
     return result
 
 
+def model_type(vehicle: Vehicle) -> type[RouteModel]:
+    kinds = {"manual": RouteModel, "automatic": AutomaticModel}
+    return kinds[vehicle.drivetrain.kind]
+
+
 def build_graph(
     route: Route,
     vehicle: Vehicle,
@@ -559,7 +445,9 @@ def build_graph(
     grid_scale = 1.0
     while True:
         grid_settings = settings.model_copy(update={"speed_step_mps": step})
-        model = RouteModel(route, vehicle, grid_settings, curve, grid_scale, signals)
+        model = model_type(vehicle)(
+            route, vehicle, grid_settings, curve, grid_scale, signals
+        )
         try:
             edges = model.build(progress)
             break
@@ -618,7 +506,7 @@ def _build_near(
     """The graph of a finer speed grid near some plans, if it fits and connects."""
     settings = model.settings.model_copy(update={"speed_step_mps": step})
     while margin >= 2 * step:
-        near = RouteModel(
+        near = type(model)(
             route,
             model.vehicle,
             settings,
@@ -1091,7 +979,7 @@ def replay_cycle_draw(
     if corridor is not None:
         plans = [tuple(map(np.array, plan)) for plan in corridor["plans"]]
         corridor = Corridor(plans, corridor["margin"])
-    model = RouteModel(
+    model = model_type(vehicle)(
         route,
         vehicle,
         settings.model_copy(update={"speed_step_mps": payload["speed_step_mps"]}),

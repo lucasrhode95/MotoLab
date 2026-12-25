@@ -1234,7 +1234,7 @@ def test_arrival_target_start_speed_finish_and_glides(vehicle):
     # Multi-interval glides follow the natural deceleration without braking.
     glide = [step for step in plan if not step["clutch"] and step["brake"] < 1e-6]
     assert len(glide) > 5
-    assert summary["declutched_time_s"] > 0.3 * summary["travel_time_s"]
+    assert summary["unlocked_time_s"] > 0.3 * summary["travel_time_s"]
     for left, right in zip(plan, plan[1:]):
         assert left["end_speed_mps"] == pytest.approx(right["start_speed_mps"])
 

@@ -8,7 +8,8 @@ from collections.abc import Callable
 
 import numpy as np
 
-from motolab.domain import Vehicle
+from motolab.automatic import SPEED_RATIO, AutomaticModel, Converter
+from motolab.domain import RPM_TO_RAD_S, Route, Settings, Vehicle
 from motolab.physics import (
     AIR_REFERENCE,
     EngineModel,
@@ -138,3 +139,71 @@ def top_speed_kph(vehicle: Vehicle, mass: float) -> float:
         )
         best = max(best, speed[moving].max(initial=0.0))
     return float(best * 3.6)
+
+
+def automatic_litres_per_100_km(
+    vehicle: Vehicle, mass: float
+) -> tuple[float, float, float]:
+    """The same test with the gearbox's own shift map, second by second."""
+    model = automatic_model(vehicle, mass)
+    totals = []
+    for cycle, repeats in ((CITY, 4), (ROAD, 1)):
+        trace = speeds(cycle)
+        gear, fuel = np.array([1]), 0.0
+        for start, end in zip(trace, trace[1:]):
+            if start == end == 0:
+                fuel += float(model._idle_flow(AIR_REFERENCE))
+                gear = np.array([1])
+                continue
+            v0, v1 = np.array([start]), np.array([end])
+            road = {**model._road_arrays(0), "length": (v0 + v1) / 2}
+            mean, _, force = model._force(road, v0, v1)
+            gear = model._settle(gear, v0, model._pedal(force, mean))
+            fuel += float(model._ride(road, v0, v1, gear).fuel[0])
+        totals.append((repeats * fuel, repeats * (trace[1:] + trace[:-1]).sum() / 2))
+    totals.append(tuple(np.sum(totals, axis=0)))
+    return tuple(
+        fuel / vehicle.fuel.density_kg_l / metres * 1e5 for fuel, metres in totals
+    )
+
+
+def automatic_model(vehicle: Vehicle, mass: float) -> AutomaticModel:
+    route = Route.model_validate({"schema_version": 1, "length_m": 100})
+    model = AutomaticModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
+    model.mass, model.inertial_mass = mass, mass + vehicle.wheel_mass_kg()
+    model.road["resist"][:] = vehicle.chassis.rolling_coefficient * mass * G
+    model.road["drag"][:] = 0.5 * AIR_REFERENCE * vehicle.chassis.drag_area_m2
+    return model
+
+
+def automatic_sprint(vehicle: Vehicle, mass: float, target_kph: float) -> float:
+    """Seconds from rest at full throttle, engine and car stepped separately."""
+    curve, box = estimate_curve(vehicle.engine), vehicle.drivetrain
+    converter = Converter(box, curve)
+    ratios, factors = overall_ratios(vehicle), rpm_per_mps(vehicle)
+    crank = vehicle.engine.crank_inertia_kg_m2
+    engine = vehicle.engine.idle_rpm * RPM_TO_RAD_S
+    speed = time = acceleration = 0.0
+    gear, step = 0, 0.002
+    while speed < target_kph / 3.6:
+        if speed * factors[gear] > 0.97 * vehicle.engine.redline_rpm:
+            gear += 1
+        turbine = speed * factors[gear] * RPM_TO_RAD_S
+        lever = ratios[gear] / vehicle.chassis.wheel_radius_m * box.efficiency
+        drag = gearbox_drag(box, speed * factors[gear])
+        inertia = mass + vehicle.wheel_mass_kg()
+        if gear and turbine >= box.lockup_rpm * RPM_TO_RAD_S:
+            engine = turbine
+            torque = curve.at(engine / RPM_TO_RAD_S)
+            inertia += crank * lever * ratios[gear] / vehicle.chassis.wheel_radius_m
+        else:
+            ratio = min(turbine / engine, SPEED_RATIO[-1])
+            load = np.interp(ratio, SPEED_RATIO, converter.capacity) * engine**2
+            torque = load * np.interp(ratio, SPEED_RATIO, converter.multiplication)
+            full = curve.at(engine / RPM_TO_RAD_S)
+            engine = max(turbine, engine + (full - load) / crank * step)
+        grip, _ = drive_limits(vehicle.chassis, mass * G, 0.0, mass, acceleration)
+        push = min((torque - drag) * lever, float(grip))
+        acceleration = (push - resistance(vehicle, mass, speed)) / inertia
+        speed, time = speed + acceleration * step, time + step
+    return time
