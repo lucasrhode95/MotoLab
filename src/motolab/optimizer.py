@@ -13,7 +13,7 @@ from math import ceil, sqrt
 import numpy as np
 
 from .cycle_policy import CyclePolicy, TimedSignal, choose_cycles
-from .domain import RPM_TO_RAD_S, Route, RouteLookup, Settings, Vehicle
+from .domain import RPM_TO_RAD_S, Route, RouteEvent, RouteLookup, Settings, Vehicle
 from .mesh import distance_mesh, grid_point, grid_route
 from .physics import (
     EngineModel,
@@ -67,6 +67,13 @@ def signal_wait(event, settings):
     return settings.traffic_light_wait_s
 
 
+def fixed_wait(event: RouteEvent, settings: Settings) -> float:
+    """Seconds stopped at an event that always stops the vehicle."""
+    if event.kind == "traffic_light":
+        return signal_wait(event, settings)
+    return settings.stop_sign_wait_s if event.wait_s is None else event.wait_s
+
+
 def light_phases(event, settings, limit_mps):
     """Green, amber and red seconds of a light's cycle."""
     cycle = event.cycle_s or settings.traffic_light_cycle_s
@@ -90,13 +97,9 @@ def validate_first_stop(route, vehicle, settings):
     stops = [
         event.distance_m
         for event in route.events
-        if event.kind == "stop_sign"
-        or event.kind == "traffic_light"
-        and (
-            event.mode == "closed"
-            or event.mode != "open"
-            and signal_probability(event, settings) > 0
-        )
+        if event.always_stops
+        or event.is_uncertain
+        and signal_probability(event, settings) > 0
     ]
     if settings.finish == "stop":
         stops.append(route.length_m)
@@ -313,10 +316,6 @@ class RouteModel:
             ),
             len(self.ratios),
         )
-        # Internal safety bound that keeps the graph finite. Without a time
-        # weight (Economy, no target) the cheapest plan would otherwise crawl.
-        self.time_limit_s = min(28800, 90 + self.route.length / 2)
-        self.edge_time_limit_s = float("inf") if signals else self.time_limit_s
         self.time_scale = self.route.length / 14
         self.fuel_scale = self.route.length * 0.000025 * self.vehicle.fuel.density_kg_l
         weights = {
@@ -436,13 +435,29 @@ class RouteModel:
         self.wheel_torque_ratios = (
             np.array(self.ratios) / self.vehicle.chassis.wheel_radius_m
         )
+        # Internal safety bound that keeps the graph finite. Without a time
+        # weight (Economy, no target) the cheapest plan would otherwise crawl.
+        # The time stopped at events comes on top: no riding can shorten it.
+        self.time_limit_s = (
+            min(28800, 90 + self.route.length / 2)
+            + sum(
+                fixed_wait(event, settings)
+                for event in self.route.events
+                if event.always_stops
+            )
+            + sum(
+                max(
+                    signal_wait(event, settings),
+                    event.cycle_s or settings.traffic_light_cycle_s,
+                )
+                for event in signals
+            )
+        )
+        self.edge_time_limit_s = float("inf") if signals else self.time_limit_s
         self.segments = []
-        events_at = {float(event.distance_m): event for event in self.route.events}
+        events_at = {event.distance_m: event for event in self.route.events}
         known_stops = sorted(
-            event.distance_m
-            for event in self.route.events
-            if event.kind == "stop_sign"
-            or (event.kind == "traffic_light" and event.mode == "closed")
+            event.distance_m for event in self.route.events if event.always_stops
         )
         if self.settings.finish == "stop":
             known_stops.append(self.route.length)
@@ -473,29 +488,13 @@ class RouteModel:
                     None if target is None else min(target, approach_speed),
                     maximum,
                 )
-            event = events_at.get(float(right))
-            stops = bool(
-                event
-                and (
-                    event.kind == "stop_sign"
-                    or event.kind == "traffic_light"
-                    and (event.mode or "probabilistic") == "closed"
-                )
+            arrival, departure = events_at.get(right), events_at.get(left)
+            stops = arrival is not None and arrival.always_stops
+            wait_s = (
+                fixed_wait(departure, settings)
+                if departure is not None and departure.always_stops
+                else 0.0
             )
-            departure_event = events_at.get(float(left))
-            wait_s = 0.0
-            if departure_event and departure_event.kind == "stop_sign":
-                wait_s = (
-                    self.settings.stop_sign_wait_s
-                    if departure_event.wait_s is None
-                    else departure_event.wait_s
-                )
-            elif (
-                departure_event
-                and departure_event.kind == "traffic_light"
-                and (departure_event.mode or "probabilistic") == "closed"
-            ):
-                wait_s = signal_wait(departure_event, self.settings)
             loads = road_loads(road, self.vehicle, 0, self.mass)
             wait_fuel, off = self.stop_fuel(wait_s, loads.density)
             self.stop_at.append(stops)
@@ -2365,12 +2364,7 @@ def _solve_single(effective, vehicle, settings, curve, progress=None):
     solver.update(objective=solution.objective, best_bound=solution.best_bound)
     rows = path_rows(model, edges, solution.path)
     mode = settings.continuous_speeds
-    has_events = any(
-        event.kind == "stop_sign"
-        or event.kind == "traffic_light"
-        and (event.mode or "probabilistic") != "open"
-        for event in effective.events
-    )
+    has_events = any(event.may_stop for event in effective.events)
     if not has_events and (mode == "on" or mode == "auto" and coarsened_to is not None):
         refine_stage = StageProgress(progress, "refine", 1)
         refine_stage.advance(0)
@@ -2413,12 +2407,7 @@ def _solve_single(effective, vehicle, settings, curve, progress=None):
 
 def signal_events(route):
     candidates = sorted(
-        [
-            event
-            for event in route.events
-            if event.kind == "traffic_light"
-            and (event.mode or "probabilistic") == "probabilistic"
-        ],
+        (event for event in route.events if event.is_uncertain),
         key=lambda event: event.distance_m,
     )
     signals = []

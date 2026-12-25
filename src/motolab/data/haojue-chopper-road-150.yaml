@@ -58,7 +58,7 @@ sources: |-
   128 kg running order and 9 L total capacity. Reference fuel assumes exactly the stated minimum 90% fill. The separate catalog lists 9.5 L and dry mass.
   https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
 
-  Midpoint of the 1,400–1,600 RPM warm idle specification.
+  Idle speed. The manual gives 1,400–1,600 RPM warm. The profile uses 1,800 RPM, because this bike stalled when set to 1,500 RPM.
   https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
 
   Catalog supplies RPM for both peaks. Converted peak power agrees with the manual within its rounding.

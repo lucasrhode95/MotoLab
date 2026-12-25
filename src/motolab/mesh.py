@@ -40,10 +40,7 @@ def grid_route(route, step):
             )
         seen[distance] = event.distance_m
     for event, distance in zip(route.events, snap):
-        stopping = event.kind == "stop_sign" or (
-            event.kind == "traffic_light" and (event.mode or "probabilistic") != "open"
-        )
-        if stopping and distance in (0.0, route.length_m):
+        if event.may_stop and distance in (0.0, route.length_m):
             where = "start" if distance == 0.0 else "end"
             raise ValueError(
                 f"The minimum distance step of {step:g} m moves the "
@@ -83,13 +80,7 @@ def distance_mesh(
         }
     )
     stops = sorted(
-        {
-            event.distance_m
-            for event in route.events
-            if event.kind == "stop_sign"
-            or event.kind == "traffic_light"
-            and event.mode == "closed"
-        }
+        {event.distance_m for event in route.events if event.always_stops}
         | ({route.length} if settings.finish == "stop" else set())
         | signal_stops
     )
@@ -97,13 +88,7 @@ def distance_mesh(
         0.0,
         route.length,
         *stops,
-        *(
-            event.distance_m
-            for event in route.events
-            if event.kind == "stop_sign"
-            or event.kind == "traffic_light"
-            and (event.mode or "probabilistic") != "open"
-        ),
+        *(event.distance_m for event in route.events if event.may_stop),
         *(
             grid_point(x, q, route.length)
             for x in route.speed_knots | route.condition_knots

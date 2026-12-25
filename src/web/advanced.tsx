@@ -65,8 +65,8 @@ export function Advanced({ settings, defaults, readonly, tankCapacity, update }:
           {field("finish", "Finish", <Field label="Finish" help="How the trip must end at the destination. Rolling: any speed, but at least the minimum speed target there. Finish at starting speed: at least the starting speed, so plans can't save fuel by slowing down before the line. Stopped: at a standstill."><select value={settings.finish} disabled={readonly} onChange={e => set("finish", e.target.value as Settings["finish"])}>
             <option value="rolling">Rolling finish</option><option value="start_speed">Finish at starting speed</option><option value="stop">Stopped finish</option>
           </select></Field>)}
-          {numeric("payload_kg", "Rider and cargo (kg)", 0, 350, { help: "Everything carried besides the motorcycle and its fuel: rider, passenger and luggage." })}
-          {numeric("initial_fuel_l", "Starting fuel (L)", 0.001, 80, { optional: true, help: "Fuel in the tank at the start. It adds mass, and the plan cannot burn more than this. Blank ignores fuel mass and the fuel limit. Values above the tank capacity use the capacity." })}
+          {numeric("payload_kg", "Rider and cargo (kg)", 0, 600, { help: "Everything carried besides the motorcycle and its fuel: rider, passenger and luggage." })}
+          {numeric("initial_fuel_l", "Starting fuel (L)", 0.001, 200, { optional: true, help: "Fuel in the tank at the start. It adds mass, and the plan cannot burn more than this. Blank ignores fuel mass and the fuel limit. Values above the tank capacity use the capacity." })}
         </div>
         {tankCapacity !== undefined && (settings.initial_fuel_l ?? 0) > tankCapacity && <small>The simulation uses the {tankCapacity} L tank capacity.</small>}
       </>}

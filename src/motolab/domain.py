@@ -310,7 +310,8 @@ class Point(Conditions):
 class RouteEvent(Input):
     distance_m: Annotated[float, Field(ge=0)]
     kind: Literal["traffic_light", "stop_sign", "give_way", "level_crossing"]
-    mode: Literal["probabilistic", "open", "closed"] | None = None
+    # How a traffic light behaves; the other kinds ignore it.
+    mode: Literal["probabilistic", "open", "closed"] = "probabilistic"
     cycle_s: Annotated[float, Field(ge=30, le=300)] | None = None
     green_share: Annotated[float, Field(gt=0, lt=1)] | None = None
     amber_s: Annotated[float, Field(ge=3, le=6)] | None = None
@@ -319,6 +320,21 @@ class RouteEvent(Input):
     wait_s: Annotated[float, Field(ge=0, le=3600)] | None = None
     wave: str | None = None
     source: str = Field(default="", max_length=100)
+
+    @property
+    def is_uncertain(self) -> bool:
+        """A light whose colour is only known on seeing it."""
+        return self.kind == "traffic_light" and self.mode == "probabilistic"
+
+    @property
+    def always_stops(self) -> bool:
+        return self.kind == "stop_sign" or (
+            self.kind == "traffic_light" and self.mode == "closed"
+        )
+
+    @property
+    def may_stop(self) -> bool:
+        return self.always_stops or self.is_uncertain
 
 
 class Wave(Input):
@@ -399,12 +415,7 @@ class Route(Input):
         if any(event.distance_m > self.length_m for event in self.events):
             raise ValueError("Route event distances must fall within the route")
         if any(
-            event.distance_m in (0, self.length_m)
-            and (
-                event.kind == "stop_sign"
-                or event.kind == "traffic_light"
-                and event.mode != "open"
-            )
+            event.distance_m in (0, self.length_m) and event.may_stop
             for event in self.events
         ):
             raise ValueError(
@@ -430,7 +441,7 @@ class Route(Input):
                     f"Only traffic lights can join a wave; the "
                     f"{event.kind.replace('_', ' ')} at {event.distance_m:g} m cannot"
                 )
-            if (event.mode or "probabilistic") != "probabilistic":
+            if not event.is_uncertain:
                 raise ValueError(
                     f"Only probabilistic lights can join a wave; the light at "
                     f"{event.distance_m:g} m is {event.mode}"
@@ -678,7 +689,7 @@ class Settings(Input):
     # route needs a coarser speed grid, always, or never.
     continuous_speeds: Literal["auto", "on", "off"] = "auto"
     payload_kg: Annotated[float, Field(ge=0, le=600)] = 80
-    initial_fuel_l: Annotated[float, Field(gt=0, le=80)] | None = 10
+    initial_fuel_l: Annotated[float, Field(gt=0, le=200)] | None = 10
     use_speed_targets: bool = True
     # Off: the run ignores the route's traffic lights, stop signs and give-way signs.
     use_events: bool = True
