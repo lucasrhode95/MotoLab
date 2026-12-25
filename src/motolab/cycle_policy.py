@@ -30,6 +30,9 @@ Variant = tuple[Any, float, Numeric]
 # per state, and the edge chosen in each state.
 Values = dict[tuple[Observation, ...], np.ndarray]
 Decisions = dict[tuple[Observation, ...], np.ndarray]
+# Edges that take the same whole ticks: the ticks, their positions in the group,
+# their share of the duration, tails and heads.
+TickGroup = tuple[int, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 # Station, seconds, fuel and whether the engine was off.
 SignalWait = tuple[int, float, float, bool]
 
@@ -332,20 +335,19 @@ class CyclePolicy:
 
     @staticmethod
     def _expect(
-        values: Callable[[Any, np.ndarray], np.ndarray],
-        variants: Iterable[Variant],
-        width: int,
+        values: Values, columns: np.ndarray, variants: Iterable[Variant]
     ) -> np.ndarray:
+        """Average some columns of the values over the observations that can follow."""
+        from .cycle_kernel import add_branch
+
+        width = len(columns)
         expected = np.zeros((4, width))
         probability = np.zeros(width)
         for value, weight, allowed in variants:
             allowed = np.broadcast_to(allowed, (width,))
             if not allowed.any() or weight <= 0:
                 continue
-            probability[allowed] += weight
-            branch = values(value, allowed)
-            expected[:3, allowed] += weight * branch[:3]
-            expected[3, allowed] = np.maximum(expected[3, allowed], branch[3])
+            add_branch(values[value], columns, weight, allowed, expected, probability)
         # Every possible branch must have a legal action.
         expected[0, probability < 1 - 1e-9] = np.inf
         return expected
@@ -366,9 +368,7 @@ class CyclePolicy:
                 for i in after
             ]
             values[known] = self._expect(
-                lambda state, keep: local_values[state][:, keep],
-                self._joint(branches),
-                self.graph.size,
+                local_values, np.arange(self.graph.size), self._joint(branches)
             )
         return values
 
@@ -382,56 +382,44 @@ class CyclePolicy:
                 legal = legal & item[2]
             yield state, probability, legal
 
-    def _onward(
-        self,
-        stage: int,
-        dest: int,
-        group: EdgeGroup,
-        clocks: dict[int, Observation],
-        continuation: Values,
-    ) -> np.ndarray:
-        """Average each edge's continuation over the observations it can produce."""
+    def _by_ticks(self, group: EdgeGroup) -> list[TickGroup]:
+        """The edges by duration, shared between the two nearest whole ticks."""
         ids, tail, head, _, _ = group
-        active = self.before[dest]
-        if not any(self.signals[i].cycle for i in active):
-            return continuation[tuple(clocks[i] for i in active)][:, head]
         duration = self.edges.time_s[ids] / self.bucket_s
         whole = np.floor(duration + 1e-10).astype(np.int32)
         remainder = np.maximum(0.0, duration - whole)
-        expected = np.zeros((4, len(ids)))
-        start, end = self.stations[stage], self.stations[dest]
+        groups = []
         for extra, weight in ((0, 1 - remainder), (1, remainder)):
             offsets = whole + extra
             for tick in np.unique(offsets[weight > 1e-10]):
                 members = np.flatnonzero((offsets == tick) & (weight > 1e-10))
-                origin, target = self.speeds[tail[members]], self.speeds[head[members]]
-                branches = []
-                for i in active:
-                    if i in clocks:
-                        branches.append(
-                            tuple(
-                                self._choices(
-                                    self.signals[i],
-                                    clocks[i],
-                                    tick,
-                                    start,
-                                    end,
-                                    origin,
-                                    target,
-                                )
-                            )
-                        )
-                        continue
-                    # This light is the successor of the stop at this stage: its
-                    # clock is handed over from the one that follows.
-                    handed = self._handover(i, clocks[self.signals[i].follows])
+                groups.append(
+                    (tick, members, weight[members], tail[members], head[members])
+                )
+        return groups
+
+    def _onward(
+        self,
+        stage: int,
+        dest: int,
+        tick_groups: list[TickGroup],
+        width: int,
+        clocks: dict[int, Observation],
+        continuation: Values,
+    ) -> np.ndarray:
+        """Average each edge's continuation over the observations it can produce."""
+        expected = np.zeros((4, width))
+        start, end = self.stations[stage], self.stations[dest]
+        for tick, members, weight, tails, heads in tick_groups:
+            origin, target = self.speeds[tails], self.speeds[heads]
+            branches = []
+            for i in self.before[dest]:
+                if i in clocks:
                     branches.append(
                         tuple(
-                            (after, chance * probability, legal)
-                            for state, chance in handed
-                            for after, probability, legal, _ in self._choices(
+                            self._choices(
                                 self.signals[i],
-                                state,
+                                clocks[i],
                                 tick,
                                 start,
                                 end,
@@ -440,14 +428,28 @@ class CyclePolicy:
                             )
                         )
                     )
-                heads = head[members]
-                values = self._expect(
-                    lambda state, keep: continuation[state][:, heads[keep]],
-                    self._joint(branches),
-                    len(members),
+                    continue
+                # This light is the successor of the stop at this stage: its
+                # clock is handed over from the one that follows.
+                handed = self._handover(i, clocks[self.signals[i].follows])
+                branches.append(
+                    tuple(
+                        (after, chance * probability, legal)
+                        for state, chance in handed
+                        for after, probability, legal, _ in self._choices(
+                            self.signals[i],
+                            state,
+                            tick,
+                            start,
+                            end,
+                            origin,
+                            target,
+                        )
+                    )
                 )
-                expected[:3, members] += weight[members] * values[:3]
-                expected[3, members] = np.maximum(expected[3, members], values[3])
+            values = self._expect(continuation, heads, self._joint(branches))
+            expected[:3, members] += weight * values[:3]
+            expected[3, members] = np.maximum(expected[3, members], values[3])
         return expected
 
     def _single_clock(
@@ -556,9 +558,9 @@ class CyclePolicy:
                             for i, clock in zip(active, key, strict=True)
                         ]
                         onward = self._expect(
-                            lambda observed, keep: departure[observed][:, keep],
+                            departure,
+                            np.arange(self.graph.size),
                             self._joint(branches),
-                            self.graph.size,
                         )
                         immediate = (
                             (light.time_cost + time_price) * seconds
@@ -602,6 +604,14 @@ class CyclePolicy:
                 local, actions = self._single_clock(
                     stage, active[0], layer, packed, price
                 )
+            # Light states share how each edge's duration splits into ticks.
+            by_ticks = {
+                dest: self._by_ticks(group)
+                for dest, group in layer.items()
+                if not single_clock
+                and dest not in (stage, graph.count)
+                and any(self.signals[i].cycle for i in self.before[dest])
+            }
             shared_departure = {}
             for key in (
                 () if single_clock else product(*(self.states[i] for i in active))
@@ -624,14 +634,18 @@ class CyclePolicy:
                         continue
                     if dest == graph.count:
                         onward = np.zeros((4, len(group[0])))
-                    else:
+                    elif dest in by_ticks:
                         onward = self._onward(
                             stage,
                             dest,
-                            group,
+                            by_ticks[dest],
+                            len(group[0]),
                             clocks,
                             pending[dest],
                         )
+                    else:
+                        observed = tuple(clocks[i] for i in self.before[dest])
+                        onward = pending[dest][observed][:, group[2]]
                     improved = improve(group, onward, price, totals, chosen)
                     if improved is not None:
                         origin, taken = improved

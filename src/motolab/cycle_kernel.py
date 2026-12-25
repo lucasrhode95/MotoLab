@@ -170,6 +170,25 @@ def relax_clock(*args: Any) -> None:
 
 
 @njit(cache=True)
+def add_branch(
+    values: np.ndarray,
+    columns: np.ndarray,
+    weight: float,
+    allowed: np.ndarray,
+    expected: np.ndarray,
+    probability: np.ndarray,
+) -> None:
+    """Add one possible observation where its amber action is legal."""
+    for i in range(len(columns)):
+        if allowed[i]:
+            column = columns[i]
+            probability[i] += weight
+            for total in range(3):
+                expected[total, i] += weight * values[total, column]
+            expected[3, i] = max(expected[3, i], values[3, column])
+
+
+@njit(cache=True)
 def relax_shortcuts(
     ids: np.ndarray,
     tails: np.ndarray,
