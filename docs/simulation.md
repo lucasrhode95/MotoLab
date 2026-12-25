@@ -220,6 +220,7 @@ can cancel a solve. With no callback the solve is unchanged.
 | `path` | The path search around `solve_path` | `0/1`, then `1/1` |
 | `pricing` | Time and fuel pricing passes | pass / a fixed upper bound, closed at the bound |
 | `policy` | Backward passes in `solve_signals` | stations done / station count |
+| `finer` | Passes with finer speeds near the best plan | passes done / passes |
 | `refine` | The GLOP refinement | `0/1`, then `1/1` |
 | `draws` | Sampled trips in `cycle_result` | draws done / `signal_draws` |
 
@@ -243,7 +244,42 @@ For an arrival target, in any objective, weighted shortest-path solves
 provide an incumbent and a lower bound for the piecewise-linear lateness cost. SCIP handles small
 coupled cases, up to 60,000 transitions and 15 seconds, and never replaces a
 better plan. A graph projected above 8 million transitions first reduces the distance
-budget. Only then does it try the coarser 1 or 2 m/s speed lattice.
+budget. Only then does it try a coarser speed lattice, up to 4 m/s.
+
+### Finer speeds near the best plan
+
+The speed step is the largest source of error: every interval that ends off
+the lattice pays to reach it. Halving the step on the whole grid costs up to
+four times the memory, so finer steps look only in a corridor around the best
+plan found so far:
+
+- Each pass divides the step by up to 4 and keeps the speeds within 3 of the
+  previous steps, and at least 0.75 m/s, of the plan at each station. All gears
+  and clutch states stay available.
+- Passes stop at 0.0625 m/s, or 0.125 m/s on routes with traffic lights, where
+  a further pass gained only 0.4%.
+- With lights, the corridor covers 200 sampled trips. The score of a policy
+  counts every light outcome, sampled or not.
+- A pass is kept only if its score is better. A corridor that would exceed the
+  transition limit is halved until it fits.
+- The result is the best plan inside the corridor, not a proven optimum of the
+  fine lattice, so it has no lower bound. Starting from 0.5, 1 or 2 m/s changes
+  the final score by up to 0.3% on the routes below, which suggests the
+  corridor rarely hides a better plan.
+
+| Route | Vehicle | Score on the 0.5 m/s grid | With finer speeds |
+| --- | --- | --- | --- |
+| Flat 2 km | Chopper Road 150 | 1.0794 | 1.0715 (−0.7%) |
+| Flat 2 km | HB20 | 1.5255 | 1.5061 (−1.3%) |
+| Hills 2.5 km, two stop signs | Chopper Road 150 | 1.3011 | 1.2648 (−2.8%) |
+| Hills 2.5 km, two stop signs | HB20 | 2.0024 | 1.9434 (−2.9%) |
+| Hills 1.5 km, two traffic lights | Chopper Road 150 | 1.5240 | 1.4936 (−2.0%) |
+| Hills 1.5 km, two traffic lights | HB20 | 2.2941 | 2.2329 (−2.7%) |
+| Performance, 400 m | HB20 | 10.5747 | 9.8094 (−7.2%) |
+| Hills 15 km (2 m/s grid) | HB20 | 1.4390 | 1.3875 (−3.6%) |
+
+Adding distance checkpoints as well was tried. The gain was uneven, and some
+finer meshes had no plan at all, so the finer passes keep the mesh rules.
 
 ### Continuous speeds for long routes
 
@@ -268,7 +304,8 @@ grid:
   if it scores better than the graph plan.
 
 **Continuous speeds** is automatic by default: it runs when a route needed a
-coarser grid. Fits are cached per vehicle, gear and air density.
+coarser grid, after the finer speeds above. Fits are cached per vehicle, gear
+and air density.
 
 Measurements from the earlier uniform-distance mesh illustrate the refinement's effect.
 

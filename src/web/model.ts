@@ -220,6 +220,8 @@ export type Trip = {
   solver: {
     name: string; status: "optimal" | "feasible"; objective: number; best_bound?: number | null;
     control_intervals: number; detail?: string;
+    /** Speed step near the best plan, when finer steps improved it. */
+    finest_speed_step_mps?: number;
   };
   summary: {
     distance_m: number; travel_time_s: number; fuel_l: number; max_speed_mps: number;

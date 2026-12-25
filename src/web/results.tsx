@@ -17,6 +17,7 @@ const stageLabels: Record<string, string> = {
   graph: "Building route graph",
   glides: "Precomputing glides",
   path: "Finding the best path",
+  finer: "Trying finer speeds",
   pricing: "Fitting time and fuel limits",
   policy: "Planning for traffic lights",
   refine: "Refining speeds",
@@ -330,10 +331,14 @@ export function Results({ project, run, result, error, defaults, edit }: {
         <div className="controls">
           <span className="section-label">Run {run.number} · {objectiveLabel[run.objective]}</span>
           <span className="status completed">Completed</span>
-          <Balloon label="Solver details" trigger={selected.solver.status === "optimal" ? "Optimal on solver grid" : "Feasible solver plan"}>
+          <Balloon label="Solver details" trigger={selected.solver.finest_speed_step_mps ? "Refined solver plan"
+            : selected.solver.status === "optimal" ? "Optimal on solver grid" : "Feasible solver plan"}>
             <p>{selected.solver.name} · {number(selected.solver.control_intervals, 0)} control intervals</p>
             {selected.solver.status === "feasible" && selected.solver.best_bound != null && <p>
               Score {number(selected.solver.objective, 4)} · Lower bound {number(selected.solver.best_bound, 4)}
+            </p>}
+            {selected.solver.finest_speed_step_mps && <p>
+              Best plan found on the whole speed grid, then improved in steps of {number(selected.solver.finest_speed_step_mps * 3.6, 2)} km/h around it.
             </p>}
             {selected.solver.detail && <p>{selected.solver.detail}</p>}
           </Balloon>
