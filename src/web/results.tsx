@@ -113,6 +113,7 @@ type Phase = { kind: string; start: number; end: number; distance: number; secon
 
 /** How the vehicle moves over one control interval. */
 function drivingMode(sample: Sample) {
+  if (sample.shifting) return "Changing gear";
   if (!sample.clutch) return "Gliding, declutched";
   if (sample.brake > 1e-3) return "Braking";
   if (sample.load <= 1e-3) return sample.fuel_kg_s === 0 ? "Coasting in gear, fuel cut" : "Coasting in gear";

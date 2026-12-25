@@ -43,8 +43,9 @@ from .signal_policy import PolicyGraph, Signal, price_policy
 from .solver_adapter import PathProblem, PathSolution, solve_path
 
 MODEL_VERSION = "spatial-physics-v8"
-OPTIMIZER_VERSION = "spatial-path-v18"
+OPTIMIZER_VERSION = "spatial-path-v19"
 SHIFT_COST_S = 0.25
+MIN_ENGAGED_S = 0.35  # drive left in an interval that holds a whole gear shift
 BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}
 BRAKE_PENALTY_WEIGHT = 20.0
 CORNER_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.45}
@@ -174,11 +175,15 @@ class Wait:
 
 @dataclass(frozen=True, slots=True)
 class ShiftPhase:
-    cost: float
+    """One interval of a gear change that crosses several of them."""
+
     click_at_s: float | None = None
     sync_s: float = 0.0
     heat_j: float = 0.0
-    locks_at_end: bool = False
+    locks_at_s: float | None = None  # when the clutch closes, if it does here
+    # Free engine speed over the open part. Only for shifts from gear to gear:
+    # a glide idles instead.
+    crank_rpm: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -816,12 +821,16 @@ class RouteModel:
         *,
         closed: bool,
         brake_only=False,
+        gap: Numeric = 0.0,
+        work: Numeric = 0.0,
     ) -> Any:
         """Terms of intervals ridden declutched (mode 0) or in gear ``mode``.
 
         Arguments broadcast. In gear, ``closed`` holds the throttle closed;
         otherwise the engine supplies the demand. Brakes cover the
         remaining force, so a negative brake marks an infeasible pair.
+        In gear, a shift keeps the clutch open for the first ``gap`` seconds and
+        takes ``work`` from the wheels as it closes; an upshift gives work back.
         """
         vehicle = self.vehicle
         road = self._road_arrays(index)
@@ -834,6 +843,9 @@ class RouteModel:
             + road["drag"] * air * abs(air)
         )
         duration = road["length"] / np.maximum(mean, 1e-9)
+        share = np.maximum(1 - gap / duration, 1e-9)
+        sync_force = work / road["length"]
+        needed = (force + sync_force) / share
         mode = np.asarray(mode)
         efficiency = vehicle.drivetrain.efficiency
         ratio = self.mode_ratio[mode]
@@ -842,7 +854,7 @@ class RouteModel:
         demand = (
             np.full(np.broadcast(force, rpm).shape, -1e9)
             if closed
-            else force / ratio * np.where(force >= 0, 1 / efficiency, efficiency)
+            else needed / ratio * np.where(needed >= 0, 1 / efficiency, efficiency)
             + crank
         )
         operation = self.engine.operate(
@@ -852,14 +864,27 @@ class RouteModel:
         wheel = shaft - crank
         engaged = mode > 0
         drive = np.where(
-            engaged, wheel * ratio * np.where(wheel >= 0, efficiency, 1 / efficiency), 0
+            engaged,
+            wheel * ratio * np.where(wheel >= 0, efficiency, 1 / efficiency) * share
+            - sync_force,
+            0,
         )
         brake = drive - force
         if brake_only:
             return brake
         _, load, flow = operation
-        fuel = np.where(engaged, flow, road["idle_flow"]) * duration
+        coupled = np.where(engaged, share, 0.0) * duration
+        fuel = flow * coupled + road["idle_flow"] * (duration - coupled)
         load = np.where(engaged, load, 0.0)
+        tip_cost = 0.0
+        if np.any(gap):
+            # The throttle was closed for the shift.
+            idle = vehicle.engine.idle_rpm
+            opening = np.where(np.asarray(gap) > 0, load, 0.0)
+            tip_cost, extra = self.tip_in(
+                np.maximum(v0 * self.mode_factor[mode], idle), opening, flow, coupled
+            )
+            fuel = fuel + extra
         band = (road["lower"], road["target"], road["upper"])
         tracking = np.where(
             road["banded"], self.tracking_cost(v0, v1, duration, band), 0.0
@@ -867,10 +892,10 @@ class RouteModel:
         cost = (
             tracking + self.time_weight * duration
         ) / self.time_scale + self.fuel_weight * fuel / self.fuel_scale
-        cost += self.brake_cost(brake, road["brake_capacity"], duration)
+        cost += self.brake_cost(brake, road["brake_capacity"], duration) + tip_cost
         factor = self.mode_factor[mode]
         cost += self.rev_cost(v0 * factor, v1 * factor, duration)
-        cost += np.where(engaged, self.lug_cost(rpm, load, duration), 0.0)
+        cost += np.where(engaged, self.lug_cost(rpm, load, coupled), 0.0)
         if np.any(road["curvature"]):
             _, fraction = self.corner_load(v0, v1, road["curvature"], road["grip"])
             cost += self._corner_cost(fraction, duration)
@@ -953,57 +978,72 @@ class RouteModel:
             result = np.where(engaged, np.where(converged, speed, np.nan), result)
         return np.where(result > 1e-6, result - 1e-7, np.nan)
 
-    def _pull(self, index: np.ndarray, v0: np.ndarray, gear: np.ndarray) -> np.ndarray:
+    def _pull(
+        self,
+        index: np.ndarray,
+        v0: np.ndarray,
+        gear: np.ndarray,
+        gap: Numeric = 0.0,
+        work: Numeric = 0.0,
+    ) -> np.ndarray:
         """End speed of intervals ridden at full throttle in one gear.
 
         Newton steps on the force balance at the mean speed. As in
         ``_natural``, the result is nudged down to keep the interval valid.
+        ``gap`` and ``work`` are those of ``_held``.
         """
         road = self._road_arrays(index)
         ratio, factor = self.mode_ratio[gear], self.mode_factor[gear]
         lever = ratio * self.vehicle.drivetrain.efficiency
-        inertia = (self.inertial_mass + self.crank_inertia * ratio * lever) / (
-            2 * road["length"]
-        )
+        length = road["length"]
+        crank = self.crank_inertia * ratio
         redline = self.vehicle.engine.redline_rpm
+        # Only an open clutch lets the vehicle slow down here.
+        slowest = np.where(np.asarray(gap) > 0, v0 / 2, v0)
 
         def surplus(v1: np.ndarray) -> np.ndarray:
             mean = (v0 + v1) / 2
+            acceleration = (v1**2 - v0**2) / (2 * length)
             rpm, air = mean * factor, mean + road["headwind"]
             torque = self.engine.torque(1.0, rpm, road["density"])
             torque = torque * np.clip((redline - rpm) / 150, 0, 1)
+            share = np.maximum(0, 1 - gap * mean / length)
             return (
-                torque * lever
-                - inertia * (v1**2 - v0**2)
+                (torque - crank * acceleration) * lever * share
+                - work / length
+                - self.inertial_mass * acceleration
                 - road["resist"]
                 - road["drag"] * air * abs(air)
             )
 
+        inertia = (self.inertial_mass + crank * lever) / (2 * length)
         speed = np.sqrt(v0**2 + np.maximum(0, surplus(v0)) / inertia)
         step = 1e-4
         for _ in range(4):
             force = surplus(speed)
             slope = (surplus(speed + step) - force) / step
             change = np.divide(force, slope, out=np.zeros_like(force), where=slope < 0)
-            speed = np.maximum(v0, speed - change)
+            speed = np.maximum(slowest, speed - change)
         converged = abs(surplus(speed)) <= 1e-6 * self.inertial_mass * G
         return np.where(converged, speed - 1e-7, np.nan)
 
     def all_glides(
         self, first=0, last: int | None = None, progress: ProgressCallback | None = None
     ) -> Edges | None:
-        """Edges that hold the throttle over 2 to ``GLIDE_SEGMENTS`` intervals.
+        """Edges that cross 2 to ``GLIDE_SEGMENTS`` intervals.
 
-        The throttle is closed (glides, declutched or in gear) or fully open
-        (pulls). Speed follows the exact motion and is rounded to the grid
-        only in the final interval. Edges starting at stations ``first`` to
-        ``last`` (exclusive, default the end) are evaluated together.
+        The throttle is held closed (glides, declutched or in gear) or fully
+        open (pulls), or a gear shift outlasts its first interval. Speed follows
+        the exact motion and is rounded to the grid only in the final interval.
+        Edges starting at stations ``first`` to ``last`` (exclusive, default the
+        end) are evaluated together.
         """
         last = len(self.segments) if last is None else last
-        stage = StageProgress(progress, "glides", 2 * GLIDE_SEGMENTS)
+        stage = StageProgress(progress, "glides", 3 * GLIDE_SEGMENTS)
         blocks = [
             *self._held_edges(first, last, False, stage, 0),
             *self._held_edges(first, last, True, stage, GLIDE_SEGMENTS),
+            *self._shift_edges(first, last, stage, 2 * GLIDE_SEGMENTS),
         ]
         stage.finish()
         if not blocks:
@@ -1147,6 +1187,191 @@ class RouteModel:
             speed = natural[keep]
         return blocks
 
+    def _through_shift(
+        self,
+        index: np.ndarray,
+        speed: np.ndarray,
+        gear: np.ndarray,
+        gap: np.ndarray,
+        work: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Carry gear shifts with ``gap`` seconds left through one interval.
+
+        Returns whether the clutch closes in it, the end speed with full
+        throttle from then on, and the end speed without closing the clutch.
+        """
+        coasted = self._natural(index, speed, 0)
+        closes = gap * (speed + coasted) < 2 * self.road["length"][index]
+        reached = coasted.copy()
+        k = np.flatnonzero(closes)
+        reached[k] = self._pull(index[k], speed[k], gear[k], gap[k], work[k])
+        return closes, reached, coasted
+
+    def _shift_edges(
+        self, first: int, last: int, stage: StageProgress, done: int
+    ) -> list[Edges]:
+        """Shifts to the next gear up or down that outlast their first interval.
+
+        The vehicle rolls until the clutch closes, then drives to any speed on
+        the grid by the end of that interval or, after full throttle, the next.
+        """
+        engine = self.vehicle.engine
+        count, size = len(self.segments), self.layer_size
+        offset, column = np.nonzero(self.allowed[first:last])
+        states = []
+        for gear in range(1, self.gear_count + 1):
+            for prior in (gear - 1, gear + 1):
+                if not 1 <= prior <= self.gear_count:
+                    continue
+                speed = self.speeds[column]
+                before, after = (speed * self.rpm_factors[g - 1] for g in (prior, gear))
+                delay, work, _, _ = self.engagement(gear, speed, prior)
+                k = np.flatnonzero(
+                    (speed >= 1)
+                    & (np.minimum(before, after) >= 1.15 * engine.idle_rpm)
+                    & (np.maximum(before, after) <= engine.redline_rpm)
+                    # A longer interval holds the whole shift: see _segment.
+                    & (
+                        self.road["length"][first + offset]
+                        < speed * (delay + MIN_ENGAGED_S)
+                    )
+                )
+                states.append(
+                    (
+                        first + offset[k],
+                        column[k],
+                        np.full(len(k), prior),
+                        np.full(len(k), gear),
+                        delay[k],
+                        work[k],
+                    )
+                )
+        if not states:
+            return []
+        start, column, prior, gear, gap, work = map(np.concatenate, zip(*states))
+        speed = self.speeds[column]
+        totals = np.zeros((3, len(start)))  # time, fuel, cost
+        totals[2] = SHIFT_COST_S / self.time_scale
+        boundary = np.zeros(count + 1, dtype=bool)
+        boundary[[*self.signal_stations, *self.signal_reveals]] = True
+        blocks = []
+        for k in range(min(GLIDE_SEGMENTS, count)):
+            if not len(start):
+                break
+            stage.advance(done + k)
+            index = start + k
+            closes, reached, coasted = self._through_shift(
+                index, speed, gear, gap, work
+            )
+            if k:
+                # Every grid speed from rolling on to full throttle.
+                low = np.searchsorted(self.speeds, np.nan_to_num(coasted))
+                high = np.searchsorted(self.speeds, np.nan_to_num(reached) + 1e-9)
+                choices = np.where(closes, np.maximum(high - low, 0), 0)
+                row = np.repeat(np.arange(len(start)), choices)
+                target = np.arange(len(row)) - np.repeat(
+                    np.cumsum(choices) - choices - low, choices
+                )
+                station, landing = index[row], self.speeds[target]
+                keep = (
+                    self.allowed[station + 1, target]
+                    & (landing >= 1)
+                    & (landing * self.mode_factor[gear[row]] <= engine.redline_rpm)
+                    & ~self.road["stops"][station]
+                    & (
+                        ~self.road["ends"][station]
+                        | (
+                            (self.settings.finish != "stop")
+                            & (landing >= self.finish_min - 1e-8)
+                        )
+                    )
+                )
+                row, target = row[keep], target[keep]
+                station, landing = station[keep], landing[keep]
+                duration, fuel, load, brake, drive, cost = self._held(
+                    station,
+                    speed[row],
+                    landing,
+                    gear[row],
+                    closed=False,
+                    gap=gap[row],
+                    work=work[row],
+                )
+                share = 1 - gap[row] / duration
+                pushing = (drive + work[row] / self.road["length"][station]) / share
+                keep = (
+                    # Brakes would only waste the power.
+                    (abs(brake) <= 1e-6 * self.inertial_mass)
+                    & (totals[0][row] + duration <= self.edge_time_limit_s)
+                    & self._glide_drive_allowed(
+                        station, speed[row], landing, gear[row], pushing, brake
+                    )
+                )
+                row, target = row[keep], target[keep]
+                zeros = np.zeros(len(row))
+                blocks.append(
+                    Edges(
+                        self._node(prior[row], column[row]) + start[row] * size,
+                        self._node(gear[row], target) + (index[row] + 1) * size,
+                        totals[2][row] + cost[keep],
+                        totals[0][row] + duration[keep],
+                        totals[1][row] + fuel[keep],
+                        load[keep],
+                        zeros,
+                        zeros,
+                        zeros + k + 1,
+                    )
+                )
+            alive = np.flatnonzero(
+                (index + 1 < count)
+                & ~self.road["ends"][index]
+                & ~boundary[index + 1]
+                & (reached >= 1)
+                & (gap > 0)
+            )
+            if not len(alive):
+                break
+            start, column, prior, gear, gap, work, index, speed, reached, closes = (
+                values[alive]
+                for values in (
+                    start,
+                    column,
+                    prior,
+                    gear,
+                    gap,
+                    work,
+                    index,
+                    speed,
+                    reached,
+                    closes,
+                )
+            )
+            duration, fuel, _, brake, drive, cost = self._held(
+                index,
+                speed,
+                reached,
+                np.where(closes, gear, 0),
+                closed=False,
+                gap=np.where(closes, gap, 0),
+                work=np.where(closes, work, 0),
+            )
+            totals = totals[:, alive] + np.array([duration, fuel, cost])
+            share = np.where(closes, 1 - gap / duration, 1)
+            pushing = (
+                drive + np.where(closes, work, 0) / self.road["length"][index]
+            ) / np.maximum(share, 1e-9)
+            keep = self._glide_drive_allowed(
+                index, speed, reached, np.where(closes, gear, 0), pushing, brake
+            )
+            gap = np.where(closes, 0, gap - duration)
+            work = np.where(closes, 0, work)
+            start, column, prior, gear, gap, work, speed = (
+                values[keep]
+                for values in (start, column, prior, gear, gap, work, reached)
+            )
+            totals = totals[:, keep]
+        return blocks
+
     def _spanning_shifts(
         self,
         start: np.ndarray,
@@ -1217,8 +1442,8 @@ class RouteModel:
         v1: float,
         source_mode: int,
         gear: int,
-        cost: float,
     ) -> Iterator[PlanRow]:
+        """Rows of an edge from ``_spanning_shifts``."""
         rows = self.expand_glide(start, span, v0, v1, -gear, -gear)
         _, work, heat, sync = map(float, self.engagement(gear, v1, None))
         selected = self.selected_gear(source_mode)
@@ -1239,11 +1464,10 @@ class RouteModel:
                 0, min(elapsed + seconds, duration) - max(elapsed, duration - sync)
             )
             phase = ShiftPhase(
-                cost if final else 0,
                 click - elapsed if clicking else None,
                 sync_duration,
                 heat if final else 0,
-                final,
+                seconds if final else None,
             )
             yield replace(
                 row,
@@ -1255,6 +1479,68 @@ class RouteModel:
             )
             elapsed += seconds
             selected = next_gear
+
+    def expand_gear_shift(
+        self, start: int, span: int, v0: float, v1: float, prior: int, gear: int
+    ) -> Iterator[PlanRow]:
+        """Rows of an edge from ``_shift_edges``, recomputed as in the build."""
+        delay, work, heat, sync = map(float, self.engagement(gear, v0, prior))
+        click = self.vehicle.drivetrain.shift_time_s
+        speed, gap, elapsed = np.array([v0]), np.array([delay]), 0.0
+        selected, previous = prior, prior
+        for k in range(span):
+            index = np.array([start + k])
+            closes, reached, _ = self._through_shift(
+                index, speed, np.array([gear]), gap, np.array([work])
+            )
+            end = np.array([v1]) if k == span - 1 else reached
+            closed = bool(closes[0])
+            duration, fuel, load, brake, drive, _ = self._held(
+                index,
+                speed,
+                end,
+                np.array([gear if closed else 0]),
+                closed=False,
+                gap=gap if closed else 0.0,
+                work=work if closed else 0.0,
+            )
+            seconds, left = float(duration[0]), float(gap[0])
+            phase = None
+            if left > 0:
+                open_s = min(left, seconds)
+                clicking = elapsed < click <= elapsed + open_s
+                if clicking:
+                    selected = gear
+                landing_rpm = float(speed[0]) * self.rpm_factors[gear - 1]
+                free_rpm = v0 * self.rpm_factors[prior - 1]
+                phase = ShiftPhase(
+                    click - elapsed if clicking else None,
+                    max(0.0, open_s - max(0.0, left - sync)),
+                    heat if closed else 0.0,
+                    left if closed else None,
+                    tuple(
+                        free_rpm + (landing_rpm - free_rpm) * moment / delay
+                        for moment in (elapsed, elapsed + open_s)
+                    ),
+                )
+            mode = gear if closed else -selected
+            yield PlanRow(
+                start + k,
+                float(speed[0]),
+                float(end[0]),
+                previous,
+                mode,
+                seconds,
+                float(fuel[0]),
+                float(load[0]),
+                max(0.0, float(brake[0])),
+                float(drive[0]),
+                phase,
+            )
+            previous, elapsed = mode, elapsed + seconds
+            gap = np.zeros(1) if closed else gap - duration
+            work = 0.0 if closed else work
+            speed = end
 
     def expand_glide(
         self,
@@ -1963,12 +2249,17 @@ def _path_rows(model: RouteModel, edges: Edges, path: np.ndarray) -> list[PlanRo
                     v1,
                     previous_gear,
                     engaged_gear,
-                    float(edges.costs[edge]),
                 )
             )
         elif span == 1:
             rows.append(
                 _edge_row(edges, edge, start, v0, v1, previous_gear, engaged_gear)
+            )
+        elif 0 < engaged_gear != previous_gear > 0:
+            rows.extend(
+                model.expand_gear_shift(
+                    start, span, v0, v1, previous_gear, engaged_gear
+                )
             )
         else:
             rows.extend(
@@ -2016,7 +2307,13 @@ def _plan_result(
         engine_off_wait = wait is not None and wait.engine_off
         duration = row.time_s - wait_s
         left, right = model.stations[index : index + 2]
-        clutch = mode > 0 and phase is None
+        shifting = phase is not None and phase.crank_rpm is not None
+        # The clutch may close partway through a shift, or only as it ends.
+        clutch = mode > 0 and (
+            phase is None
+            or phase.locks_at_s is not None
+            and phase.locks_at_s < duration
+        )
         gear = model.selected_gear(mode)
         previous_gear = model.selected_gear(previous_mode)
         clicks = abs(gear - previous_gear)
@@ -2040,6 +2337,8 @@ def _plan_result(
         )
         factor = model.rpm_factors[gear - 1]
         rpm = max(engine.idle_rpm, mid_speed * factor) if clutch else engine.idle_rpm
+        if shifting and not clutch:
+            rpm = sum(phase.crank_rpm) / 2
         option = model.launch_option(previous_mode)
         launch_rpm = None if option is None else model.launch_rpms[option]
         launch = launch_rpm is not None
@@ -2048,7 +2347,9 @@ def _plan_result(
         heat = phase.heat_j if phase else 0.0
         if launch and index == 0 and model.settings.start_speed_mps == 0:
             delay, _ = model.spin_up(launch_rpm, loads.density)
-        if clutch and not launch and mode != previous_mode:
+        if shifting and clutch:
+            delay = phase.locks_at_s
+        elif clutch and not launch and mode != previous_mode:
             delay, _, heat, sync_time = map(
                 float,
                 model.engagement(
@@ -2106,7 +2407,7 @@ def _plan_result(
 
         def interval_rpm(offset: float) -> float:
             if not clutch:
-                return engine.idle_rpm
+                return phase.crank_rpm[1] if shifting else engine.idle_rpm
             floor = launch_rpm if launch else engine.idle_rpm
             if launch:
                 offset = max(0, offset - delay)
@@ -2133,20 +2434,25 @@ def _plan_result(
                     },
                 ]
             )
-        if delay:
+        if shifting:
+            rpm_points.append((0.0, phase.crank_rpm[0], False))
+        elif delay:
             free_start = (
                 max(engine.idle_rpm, v0 * model.rpm_factors[previous_mode - 1])
                 if previous_mode > 0 and not launch
                 else engine.idle_rpm
             )
             rpm_points.append((0.0, free_start, False))
-        rpm_points.append((delay, interval_rpm(delay), clutch and delay >= lock_time))
+        if clutch or not shifting:
+            rpm_points.append(
+                (delay, interval_rpm(delay), clutch and delay >= lock_time)
+            )
         if delay < lock_time < duration:
             rpm_points.append((lock_time, interval_rpm(lock_time), True))
         rpm_points.append(
             (duration, interval_rpm(duration), clutch and duration >= lock_time)
         )
-        if phase and phase.locks_at_end:
+        if phase and phase.locks_at_s == duration:
             rpm_points.append((duration, v1 * factor, True))
         for offset, point_rpm, locked in rpm_points:
             moving = max(0, offset - delay) if launch else offset
@@ -2182,6 +2488,7 @@ def _plan_result(
         controls = {
             "gear": gear,
             "clutch": clutch,
+            "shifting": shifting and not clutch,
             "rpm": rpm,
             "load": load,
             "brake": brake_fraction,
@@ -2214,6 +2521,7 @@ def _plan_result(
                     "fuel_kg": fuel,
                     "gear": gear,
                     "clutch": False,
+                    "shifting": False,
                     "rpm": idle_rpm,
                     "load": 0.0,
                     "brake": 0.0,
@@ -2250,7 +2558,6 @@ def _plan_result(
                 "clutch_slip_s": slip_duration,
                 "clutch_slip_j": heat,
                 "launch_rpm": launch_rpm,
-                "spanning_shift": phase is not None,
                 **controls,
             }
         )
@@ -2310,11 +2617,15 @@ def _plan_result(
             "launch_rpm": plan[0]["launch_rpm"],
             "declutched_time_s": sum(
                 step["event_wait_s"]
-                + (0 if step["clutch"] else step["motion_duration_s"])
+                + (
+                    0
+                    if step["clutch"] or step["shifting"]
+                    else step["motion_duration_s"]
+                )
                 for step in plan
             ),
             "clutch_engagements": sum(
-                not left["clutch"] and right["clutch"]
+                not left["clutch"] and not left["shifting"] and right["clutch"]
                 for left, right in zip(plan, plan[1:])
             ),
             "energy_j": energy,
