@@ -129,7 +129,7 @@ function Hover({ cursor, series, view, unit, tickLabel, details, highlight }: {
   highlight?: (position: number) => View | null;
 }) {
   const position = useCursorPosition(cursor);
-  if (position === null) return null;
+  if (position === null || !visibleIn(position, view)) return null;
   const readouts = series.flatMap(line => {
     const value = valueAt(line, position);
     return value === undefined ? [] : [{ ...line, value }];
