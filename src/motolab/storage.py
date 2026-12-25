@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -14,6 +15,7 @@ from shutil import rmtree
 from tempfile import NamedTemporaryFile, mkdtemp
 from threading import BoundedSemaphore, RLock
 from time import monotonic, sleep
+from typing import Any
 from uuid import uuid4
 
 import yaml
@@ -44,8 +46,18 @@ def utc_now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def read_json(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+def retry_locked[T](action: Callable[[], T]) -> T:
+    """Windows refuses a file for a moment while another thread replaces it."""
+    for attempt in range(7):
+        try:
+            return action()
+        except PermissionError:
+            sleep(0.02 * (attempt + 1))
+    return action()
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    return json.loads(retry_locked(lambda: path.read_text(encoding="utf-8")))
 
 
 def atomic_text(path, content):
@@ -63,15 +75,7 @@ def atomic_text(path, content):
             temp.unlink(missing_ok=True)
             raise
     try:
-        for attempt in range(8):
-            try:
-                os.replace(temp, path)
-                break
-            except PermissionError as exc:
-                # A Windows reader can briefly hold the destination open.
-                if getattr(exc, "winerror", None) not in (5, 32) or attempt == 7:
-                    raise
-                sleep(0.02 * (attempt + 1))
+        retry_locked(lambda: os.replace(temp, path))
     finally:
         temp.unlink(missing_ok=True)
 
@@ -310,15 +314,7 @@ class Store:
         )
 
     def draft(self, project):
-        record = read_json(self.project(project) / "draft.json")
-        # Retain editable projects created before the distance grid became adaptive.
-        # A subsequent save writes the canonical schema. Saved runs have their own version gate.
-        settings = record.get("settings", {})
-        settings.pop("step_m", None)
-        settings.pop("placement", None)
-        if "use_route_targets" in settings:
-            settings.setdefault("use_speed_targets", settings.pop("use_route_targets"))
-        return Draft.model_validate(record)
+        return Draft.model_validate(read_json(self.project(project) / "draft.json"))
 
     def save_draft(self, project, draft):
         with self.lock:
