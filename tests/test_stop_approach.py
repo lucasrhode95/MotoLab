@@ -60,7 +60,7 @@ def test_a_light_beside_a_centimetre_rounded_point_can_be_stopped_at(vehicle):
     result = solve(
         route,
         vehicle,
-        Settings(start_speed_mps=13.0, finish="rolling", continuous_speeds="off"),
+        Settings(start_speed_mps=13.0, finish="rolling"),
     )
     assert result["feasible"], result.get("reason")
     assert result["solver"]["name"] == "Backward signal cycle policy"

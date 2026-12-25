@@ -68,7 +68,6 @@ export type Settings = {
   lug_load_threshold: number;
   wet_grip_multiplier: number;
   drying_time_hours: number;
-  continuous_speeds: "auto" | "on" | "off";
   event_visibility_m: number;
   signal_bucket_s: number;
   stop_deceleration_mps2: number;

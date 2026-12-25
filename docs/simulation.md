@@ -221,7 +221,6 @@ can cancel a solve. With no callback the solve is unchanged.
 | `pricing` | Time and fuel pricing passes | pass / a fixed upper bound, closed at the bound |
 | `policy` | Backward passes in `solve_signals` | stations done / station count |
 | `finer` | Passes with finer speeds near the best plan | passes done / passes |
-| `refine` | The GLOP refinement | `0/1`, then `1/1` |
 | `draws` | Sampled trips in `cycle_result` | draws done / `signal_draws` |
 
 `graph` starts only after the early size projection has passed, so a grid that
@@ -281,46 +280,6 @@ plan found so far:
 Adding distance checkpoints as well was tried. The gain was uneven, and some
 finer meshes had no plan at all, so the finer passes keep the mesh rules.
 
-### Continuous speeds for long routes
-
-With the graph's gear, clutch and fuel-cut choice fixed for every interval,
-the rest of the problem is linear in squared speed (kinetic energy), forces
-and time, like economic dispatch once generating units are committed. A
-linear program (OR-Tools GLOP) then sets continuous speeds with no speed
-grid:
-
-- Fuel per metre in each gear is a convex maximum of 6–10 planes in wheel
-  force and squared speed, fitted to the exact engine model by max-affine
-  regression with several starts (about 0.7% mean error from 15% to full
-  load). Below 15% load the mixture enrichment is not convex and is left out.
-  The closed-throttle idle charge is a separate floor per second.
-- Full-load force and travel time are approximated conservatively: chords
-  of the force curve are lowered to stay under it, and chords of 1/v lie
-  above it. Drag uses the mean of squared speeds, which never understates
-  resistance. Clutch re-engagement costs force, spin-up work and idle fuel.
-- Standing-start slip, spanning shifts and intervals below 3 m/s keep
-  their validated graph speeds.
-- The continuous plan is replayed through the exact physics, and kept only
-  if it scores better than the graph plan.
-
-**Continuous speeds** is automatic by default: it runs when a route needed a
-coarser grid, after the finer speeds above. Fits are cached per vehicle, gear
-and air density.
-
-Measurements from the earlier uniform-distance mesh illustrate the refinement's effect.
-
-| Route | Grid only | With continuous speeds |
-| --- | --- | --- |
-| Flat 15 km, pulse and glide at 50 km/h, 1 m/s grid | 309.8 mL, 17 s | 299.4 mL (−3.4%), 20 s |
-| Mixed 15 km (hills, wind, limits), 1 m/s grid | 343.4 mL, score 0.980, 17 s | 342.5 mL, score 0.960 (−2.0%), 29 s |
-| Flat 3 km and fixtures, 0.5 m/s grid | — | 0–0.3% better, 4–7 s more |
-
-A full mixed-integer program that could also change gears and clutch was
-tried first. Started from the graph plan, it never found a better sequence
-within 20–120 s, and its lower bound stayed 4–99% below the best plan: the
-relaxation can run the engine partly on, which removes the cost of cycling
-it, much as start-up costs weaken unit-commitment relaxations. Its gains all
-came from continuous speeds, so only the linear program is kept.
 Solver status and the reported bound apply to this discretization and the
 model assumptions.
 
@@ -360,9 +319,8 @@ It uses the highest speed and sharpest curvature in the interval. On curves,
 the combined longitudinal and lateral tire-force estimate must stay within
 80% of the configured grip. Lateral usage also receives a time-weighted
 quadratic penalty starting at 25% in Economy, 30% in Balanced, or 45% in
-Performance. These are calibration defaults. Continuous refinement holds
-the graph's speeds on curved intervals. Results show interval estimates for
-lateral acceleration, lateral grip use, and combined grip use.
+Performance. These are calibration defaults. Results show interval estimates
+for lateral acceleration, lateral grip use, and combined grip use.
 
 Engine use has two comfort penalties with the same form as the braking
 penalty: a weight of 20 times the interval duration times a squared excess,
@@ -392,10 +350,6 @@ throttle history, so gradual roll-ons within a gear are covered only by the
 lugging penalty. All these values are provisional and are to be calibrated
 with phone-recorded roll-on and snap-throttle runs.
 
-Continuous-speed refinement does not model these engine penalties; exact
-replay includes them, and a refined plan is kept only if its replayed cost
-is lower.
-
 Friction braking has a soft threshold of 25% of available force in Economy,
 30% in Balanced, and 50% in Performance. Each motion interval adds 20 times
 its duration in seconds times the squared fraction above the threshold, using
@@ -406,8 +360,7 @@ a changing light requires a hard stop. Approaching a stop sign, a fixed red
 light, or a stopped finish, the minimum and reference speeds taper toward the
 stop at the nominal deceleration corresponding to the threshold. The upper
 speed bound is unchanged. Variable signals retain their shared route targets
-across signal outcomes. Continuous-speed refinement approximates the brake
-cost at the original interval duration and checks the exact cost on replay.
+across signal outcomes.
 
 Time is normalized by a 14 m/s reference trip and fuel by 2.5 L/100 km.
 Economy minimizes normalized fuel. Performance minimizes normalized travel
@@ -522,8 +475,8 @@ probabilistic signals within 30 m use the first control at the intersection.
 Overlapping observations are evaluated jointly, including colour changes
 during another light's wait. When the configurable joint state budget is
 exceeded, farther lights use the binary observation and fixed-wait model.
-The result identifies those lights. Pooled-label search, SCIP, and the
-continuous speed refinement are skipped for probabilistic routes. When no
+The result identifies those lights. Pooled-label search and SCIP are
+skipped for probabilistic routes. When no
 policy can handle every outcome, the failure reports the deepest dead
 visibility station; every reveal in front of it is dead only because
 infeasibility propagates backward.
@@ -678,11 +631,6 @@ part. Two effects dominated:
    searches their union exactly. The remaining difference to the
    Lagrangian lower bound is reported as the solver gap and was below 2% in
    these studies.
-
-The continuous-speed linear program described above removes the speed grid
-for the graph's gear sequence. It is used automatically where the grid had to
-be coarsened, since the 0.5 m/s grid is already within a fraction of a
-percent on shorter routes.
 
 ## How optimistic are these numbers?
 

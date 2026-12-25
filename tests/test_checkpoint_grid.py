@@ -262,7 +262,6 @@ def test_a_coarse_speed_grid_launches_past_a_profile_sample(vehicle):
         speed_step_mps=2.0,
         finish="rolling",
         start_speed_mps=8,
-        continuous_speeds="off",
     )
     stations = model(route, vehicle, **settings).stations
     assert 102.65 not in stations

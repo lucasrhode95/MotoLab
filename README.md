@@ -165,8 +165,8 @@ estimated friction, pumping and efficiency parameters and have yet to be
 validated against a Haojue dynamometer or road dataset. To compare strategies at the same
 average and endpoint speeds, set the arrival target and choose **Match starting
 speed** as the finish in Simulation → Trip. SciPy solves the route path model,
-OR-Tools supplies SCIP when trip-wide constraints require a mixed-integer
-solve, and GLOP refines speeds continuously on long routes. An optimal
+and OR-Tools supplies SCIP when trip-wide constraints require a mixed-integer
+solve. An optimal
 result is optimal on the modeled grid. The adaptive mesh resolves standing
 starts with short intervals and preserves authored route points. The solver
 chooses the launch RPM within rear grip, front-load, engine and clutch limits.

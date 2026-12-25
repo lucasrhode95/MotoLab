@@ -89,14 +89,6 @@ def test_signal_solve_reports_graph_then_policy(vehicle):
     assert "path" not in stages
 
 
-def test_continuous_refinement_reports_its_stage(vehicle):
-    _, events = recorded(
-        short_route(), vehicle, continuous_speeds="on", finish="rolling"
-    )
-    stages = check_contract(events)
-    assert stages.index("path") < stages.index("refine")
-
-
 def test_progress_does_not_change_the_plan(vehicle):
     settings = Settings(use_speed_targets=False)
     route = short_route()

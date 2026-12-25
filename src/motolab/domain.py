@@ -691,9 +691,6 @@ class Settings(Input):
     # Hours for a wet road to dry: grip recovers linearly from the wet
     # multiplier at a rain age of 0 to full dry grip at this age.
     drying_time_hours: Annotated[float, Field(gt=0, le=48)] = 2
-    # Continuous speeds for the graph's gear sequence: automatic when a long
-    # route needs a coarser speed grid, always, or never.
-    continuous_speeds: Literal["auto", "on", "off"] = "auto"
     payload_kg: Annotated[float, Field(ge=0, le=600)] = 80
     initial_fuel_l: Annotated[float, Field(gt=0, le=200)] | None = 10
     use_speed_targets: bool = True

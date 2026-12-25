@@ -230,8 +230,8 @@ def test_a_coarse_speed_grid_can_launch_from_rest_downhill(hb20):
     # on the -1.5% start no slip speed could reach the next grid speed inside
     # the 2 m launch cells, so the solve reported the route as infeasible.
     route = downhill_start()
-    fine = solve(route, hb20, Settings(speed_step_mps=0.5, continuous_speeds="off"))
-    coarse = solve(route, hb20, Settings(speed_step_mps=2.0, continuous_speeds="off"))
+    fine = solve(route, hb20, Settings(speed_step_mps=0.5))
+    coarse = solve(route, hb20, Settings(speed_step_mps=2.0))
     assert fine["feasible"], fine.get("reason")
     assert coarse["feasible"], coarse.get("reason")
     # A real launch drives the route; creeping below first-gear idle speed
@@ -248,7 +248,7 @@ def test_automatic_speed_coarsening_keeps_a_standing_start(hb20, monkeypatch):
     result = solve(
         downhill_start(),
         hb20,
-        Settings(speed_step_mps=0.5, continuous_speeds="off"),
+        Settings(speed_step_mps=0.5),
     )
     assert result["feasible"], result.get("reason")
     assert result["solver"]["speed_step_mps"] == 2.0

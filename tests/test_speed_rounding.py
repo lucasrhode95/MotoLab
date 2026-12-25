@@ -46,6 +46,6 @@ def test_a_mild_stop_works_on_the_coarsest_grid(car):
         "points": [{"distance_m": x, "elevation_m": z} for x, z in heights.items()],
         "events": [{"distance_m": 164, "kind": "stop_sign"}],
     }
-    settings = Settings(speed_step_mps=2, step_min_m=0.5, continuous_speeds="off")
+    settings = Settings(speed_step_mps=2, step_min_m=0.5)
     result = solve(Route.model_validate(route), car, settings)
     assert result["feasible"], result["reason"]

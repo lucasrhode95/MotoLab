@@ -49,7 +49,7 @@ def test_the_starting_grid_barely_changes_the_plan(vehicle):
     route = hilly([{"distance_m": 400, "kind": "stop_sign"}])
     scores = []
     for step in (0.5, 2.0):
-        settings = Settings(speed_step_mps=step, continuous_speeds="off")
+        settings = Settings(speed_step_mps=step)
         solver = solve(route, vehicle, settings)["solver"]
         assert solver["finest_speed_step_mps"] == optimizer.FINEST_SPEED_STEP
         assert solver["objective"] < solver["grid_objective"]
