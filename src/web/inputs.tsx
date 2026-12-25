@@ -1,5 +1,15 @@
+import { Info as InfoIcon, X } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
+
+/** A button that shows only an icon. Its label is the tooltip too. */
+export function IconButton({ icon: Icon, label, className = "", disabled, onClick }: {
+  icon: LucideIcon; label: string; className?: string; disabled?: boolean; onClick: () => void;
+}) {
+  return <button type="button" className={`icon-button ${className}`} aria-label={label} title={label} disabled={disabled}
+    onClick={onClick}><Icon aria-hidden="true" /></button>;
+}
 
 /**
  * A dropdown with a search box on top, used by every searchable picker.
@@ -51,7 +61,7 @@ export function Notice({ title, children, action }: { title: string; children?: 
       {children}
       {action && <div className="notice-action">{action}</div>}
     </div>
-    <button type="button" className="icon-button" aria-label={`Close: ${title}`} onClick={() => setClosed(true)}>×</button>
+    <IconButton icon={X} label={`Close: ${title}`} onClick={() => setClosed(true)} />
   </div>;
 }
 
@@ -95,7 +105,7 @@ export function Balloon({ label, trigger, className, children, dismissOnAction =
 }
 
 export function Info({ label, help }: { label: string; help: ReactNode }) {
-  return <Balloon label={`About ${label}`} trigger="i" className="field-info">{help}</Balloon>;
+  return <Balloon label={`About ${label}`} trigger={<InfoIcon aria-hidden="true" />} className="field-info">{help}</Balloon>;
 }
 
 export function Field({ label, help, children, check = false }: {

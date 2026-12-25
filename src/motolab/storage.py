@@ -3,7 +3,8 @@
 import json
 import logging
 import os
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -14,16 +15,18 @@ from shutil import rmtree
 from tempfile import NamedTemporaryFile, mkdtemp
 from threading import BoundedSemaphore, RLock
 from time import monotonic, sleep
+from typing import Any
 from uuid import uuid4
 
 import yaml
 from filelock import FileLock
 from pydantic import ValidationError
 
-from .domain import Draft, Route, RouteLookup, parse_vehicle
+from .domain import Draft, Route, RouteLookup, Vehicle, parse_vehicle
 from .mesh import grid_route
-from .optimizer import MODEL_VERSION, OPTIMIZER_VERSION, solve, validate_first_stop
+from .optimizer import MODEL_VERSION, OPTIMIZER_VERSION, solve
 from .physics import CURVE_METHOD, CurvePoint, TorqueCurve, estimate_curve
+from .progress import ProgressCallback
 from .route_import import join_legs
 
 BUILTIN = "haojue-chopper-road-150"
@@ -40,15 +43,25 @@ ASSUMPTIONS = [
 ]
 
 
-def utc_now():
+def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def read_json(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+def _retry_locked[T](action: Callable[[], T]) -> T:
+    """Windows refuses a file for a moment while another thread replaces it."""
+    for attempt in range(7):
+        try:
+            return action()
+        except PermissionError:
+            sleep(0.02 * (attempt + 1))
+    return action()
 
 
-def atomic_text(path, content):
+def read_json(path: Path) -> dict[str, Any]:
+    return json.loads(_retry_locked(lambda: path.read_text(encoding="utf-8")))
+
+
+def _atomic_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=path.parent, delete=False
@@ -63,40 +76,32 @@ def atomic_text(path, content):
             temp.unlink(missing_ok=True)
             raise
     try:
-        for attempt in range(8):
-            try:
-                os.replace(temp, path)
-                break
-            except PermissionError as exc:
-                # A Windows reader can briefly hold the destination open.
-                if getattr(exc, "winerror", None) not in (5, 32) or attempt == 7:
-                    raise
-                sleep(0.02 * (attempt + 1))
+        _retry_locked(lambda: os.replace(temp, path))
     finally:
         temp.unlink(missing_ok=True)
 
 
-def atomic_json(path, value):
-    atomic_text(
+def atomic_json(path: Path, value: Any) -> None:
+    _atomic_text(
         path,
         json.dumps(value, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
         + "\n",
     )
 
 
-def route_data(route):
+def route_data(route: Route) -> dict[str, Any]:
     return route.model_dump(mode="json", exclude_none=True)
 
 
-def read_route(name):
+def read_route(name: str) -> Route:
     return Route.model_validate_json(DATA.joinpath(name).read_text(encoding="utf-8"))
 
 
-def default_draft():
+def default_draft() -> Draft:
     return Draft(route=read_route("flat.json"))
 
 
-def read_vehicle(text):
+def read_vehicle(text: str) -> Vehicle:
     try:
         vehicle = parse_vehicle(yaml.safe_load(text))
     except yaml.YAMLError as exc:
@@ -105,7 +110,7 @@ def read_vehicle(text):
     return vehicle
 
 
-def simulated_route(draft):
+def simulated_route(draft: Draft) -> Route:
     """The draft route as the run sees it: events on the checkpoint grid, and none when they are off."""
     if draft.settings.use_events:
         return grid_route(draft.route, draft.settings.step_min_m)
@@ -115,7 +120,9 @@ def simulated_route(draft):
     )
 
 
-def make_request(draft, vehicle, project_id, run_id):
+def make_request(
+    draft: Draft, vehicle: Vehicle, project_id: str, run_id: str
+) -> dict[str, Any]:
     curve = estimate_curve(vehicle.engine)
     effective = simulated_route(draft)
     settings = draft.settings
@@ -145,17 +152,17 @@ def make_request(draft, vehicle, project_id, run_id):
         "optimizer_version": OPTIMIZER_VERSION,
         "project_id": project_id,
         "run_id": run_id,
-        "submitted_at": utc_now(),
+        "submitted_at": _utc_now(),
         "draft": draft.model_dump(mode="json"),
         "vehicle": vehicle.model_dump(mode="json"),
         "effective_route": route_data(effective),
-        "curve": {key: value for key, value in asdict(curve).items() if key != "rpms"},
+        "curve": asdict(curve),
         "assumptions": ASSUMPTIONS,
         "effective_settings": effective_settings,
     }
 
 
-def require_current_model(request):
+def _require_current_model(request: dict[str, Any]) -> None:
     if (
         request["model_version"] != MODEL_VERSION
         or request["optimizer_version"] != OPTIMIZER_VERSION
@@ -164,8 +171,10 @@ def require_current_model(request):
         raise ValueError("This saved run uses a different simulation model.")
 
 
-def resolved_inputs(request):
-    require_current_model(request)
+def resolved_inputs(
+    request: dict[str, Any],
+) -> tuple[Draft, Vehicle, Route, TorqueCurve]:
+    _require_current_model(request)
     authored = Draft.model_validate(request["draft"])
     vehicle = parse_vehicle(request["vehicle"])
     route = Route.model_validate(request["effective_route"])
@@ -178,16 +187,11 @@ def resolved_inputs(request):
     return authored, vehicle, route, curve
 
 
-def compute(request, progress=None):
+def compute(
+    request: dict[str, Any], progress: ProgressCallback | None = None
+) -> dict[str, Any]:
     authored, vehicle, route, curve = resolved_inputs(request)
-    result = solve(
-        authored.route,
-        vehicle,
-        authored.settings,
-        effective=route,
-        curve=curve,
-        progress=progress,
-    )
+    result = solve(route, vehicle, authored.settings, curve=curve, progress=progress)
     return {
         "schema_version": 1,
         "request": request,
@@ -206,13 +210,13 @@ class Store:
         self.lock = RLock()
 
     @contextmanager
-    def writer(self):
+    def writer(self) -> Iterator["Store"]:
         self.root.mkdir(parents=True, exist_ok=True)
         with FileLock(self.root / ".writer.lock", timeout=0):
-            self.recover()
+            self._recover()
             yield self
 
-    def recover(self):
+    def _recover(self) -> None:
         for folder in self.projects_root.glob("*/runs/*"):
             path = folder / "status.json"
             if not fullmatch(r"[0-9a-f]{32}", folder.name) or not path.exists():
@@ -232,25 +236,25 @@ class Store:
                     )
 
     @staticmethod
-    def _id(key):
+    def _id(key: str) -> str:
         if not fullmatch(r"[0-9a-f]{32}", key):
             raise FileNotFoundError("Project, run, or vehicle was not found.")
         return key
 
-    def project(self, key):
+    def project(self, key: str) -> Path:
         path = self.projects_root / self._id(key)
         if not (path / "project.json").is_file():
             raise FileNotFoundError("Project was not found.")
         return path
 
-    def run_folder(self, project, run):
+    def run_folder(self, project: str, run: str) -> Path:
         path = self.project(project) / "runs" / self._id(run)
         if not (path / "status.json").is_file():
             raise FileNotFoundError("Run was not found in this project.")
-        require_current_model(read_json(path / "request.json"))
+        _require_current_model(read_json(path / "request.json"))
         return path
 
-    def project_card(self, path):
+    def project_card(self, path: Path) -> dict[str, Any]:
         metadata = read_json(path / "project.json")
         try:
             vehicle_name = self.vehicle(self.draft(metadata["id"]).vehicle_id).name
@@ -258,7 +262,7 @@ class Store:
             vehicle_name = None
         return {**metadata, "vehicle_name": vehicle_name}
 
-    def projects(self):
+    def projects(self) -> list[dict[str, Any]]:
         with self.lock:
             return sorted(
                 (
@@ -270,7 +274,7 @@ class Store:
                 reverse=True,
             )
 
-    def delete_project(self, project):
+    def delete_project(self, project: str) -> None:
         with self.lock:
             path = self.project(project)
             if any(item["status"] in PENDING for item in self.runs(project)):
@@ -281,9 +285,9 @@ class Store:
             deleted.mkdir(exist_ok=True)
             path.rename(deleted / project)
 
-    def create_project(self, name, draft=None):
+    def create_project(self, name: str, draft: Draft | None = None) -> dict[str, Any]:
         key = uuid4().hex
-        metadata = {"id": key, "name": name, "created_at": utc_now()}
+        metadata = {"id": key, "name": name, "created_at": _utc_now()}
         self.projects_root.mkdir(parents=True, exist_ok=True)
         stage = Path(mkdtemp(prefix=".project-", dir=self.projects_root))
         try:
@@ -297,7 +301,7 @@ class Store:
                 rmtree(stage)
         return self.project_card(self.projects_root / key)
 
-    def runs(self, project):
+    def runs(self, project: str) -> list[dict[str, Any]]:
         root = self.project(project) / "runs"
         return sorted(
             (
@@ -309,27 +313,20 @@ class Store:
             reverse=True,
         )
 
-    def draft(self, project):
-        record = read_json(self.project(project) / "draft.json")
-        # Retain editable projects created before the distance grid became adaptive.
-        # A subsequent save writes the canonical schema. Saved runs have their own version gate.
-        settings = record.get("settings", {})
-        settings.pop("step_m", None)
-        settings.pop("placement", None)
-        if "use_route_targets" in settings:
-            settings.setdefault("use_speed_targets", settings.pop("use_route_targets"))
-        return Draft.model_validate(record)
+    def draft(self, project: str) -> Draft:
+        return Draft.model_validate(read_json(self.project(project) / "draft.json"))
 
-    def save_draft(self, project, draft):
+    def save_draft(self, project: str, draft: Draft) -> Draft:
+        """Save a draft that can be simulated: its vehicle exists and its events fit."""
         with self.lock:
-            vehicle = self.vehicle(draft.vehicle_id)
-            validate_first_stop(simulated_route(draft), vehicle, draft.settings)
+            self.vehicle(draft.vehicle_id)
+            simulated_route(draft)
             atomic_json(
                 self.project(project) / "draft.json", draft.model_dump(mode="json")
             )
         return draft
 
-    def use_run(self, project, run):
+    def use_run(self, project: str, run: str) -> Draft:
         request = read_json(self.run_folder(project, run) / "request.json")
         draft = Draft.model_validate(request["draft"])
         original = parse_vehicle(request["vehicle"])
@@ -343,7 +340,7 @@ class Store:
                 draft.vehicle_id = recovered["id"]
             return self.save_draft(project, draft)
 
-    def save_import(self, route, raw):
+    def save_import(self, route: Route, raw: dict[str, Any]) -> str:
         """Keep an imported route and its raw provider responses locally."""
         key = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid4().hex[:8]}"
         folder = self.imports_root / key
@@ -351,7 +348,9 @@ class Store:
         atomic_json(folder / "providers.json", raw)
         return key
 
-    def cached_overpass(self, annotation):
+    def cached_overpass(
+        self, annotation: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]] | None:
         """Look up prior map data on the exact directed OSRM segments."""
         for path in sorted(self.imports_root.glob("*/providers.json"), reverse=True):
             try:
@@ -377,7 +376,7 @@ class Store:
                 continue
         return None
 
-    def vehicle(self, key):
+    def vehicle(self, key: str) -> Vehicle:
         if key in BUILTIN_VEHICLES:
             return read_vehicle(
                 DATA.joinpath(f"{key}.yaml").read_text(encoding="utf-8")
@@ -385,7 +384,7 @@ class Store:
         path = self.profiles_root / f"{self._id(key)}.yaml"
         return read_vehicle(path.read_text(encoding="utf-8"))
 
-    def vehicles(self):
+    def vehicles(self) -> list[dict[str, Any]]:
         records = [
             {"id": key, "builtin": True, "vehicle": self.vehicle(key)}
             for key in BUILTIN_VEHICLES
@@ -403,7 +402,7 @@ class Store:
                 records.append({"id": path.stem, "error": str(exc)})
         return records
 
-    def save_vehicle(self, vehicle, key=None):
+    def save_vehicle(self, vehicle: Vehicle, key: str | None = None) -> dict[str, Any]:
         estimate_curve(vehicle.engine)
         if key is None:
             key = uuid4().hex
@@ -411,7 +410,7 @@ class Store:
             self._id(key)
             if not (self.profiles_root / f"{key}.yaml").is_file():
                 raise FileNotFoundError("Custom vehicle profile was not found.")
-        atomic_text(
+        _atomic_text(
             self.profiles_root / f"{key}.yaml",
             yaml.safe_dump(
                 vehicle.model_dump(mode="json", exclude_none=True),
@@ -422,11 +421,17 @@ class Store:
         return {"id": key, "builtin": False, "vehicle": vehicle}
 
     @staticmethod
-    def set_status(folder, status, phase, message=None, progress=None):
+    def set_status(
+        folder: Path,
+        status: dict[str, Any],
+        phase: str,
+        message: str | None = None,
+        progress: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         record = {
             **status,
             "status": phase,
-            "updated_at": utc_now(),
+            "updated_at": _utc_now(),
             "message": message,
         }
         record.pop("progress", None)
@@ -435,7 +440,7 @@ class Store:
         atomic_json(folder / "status.json", record)
         return record
 
-    def submit(self, project, draft):
+    def submit(self, project: str, draft: Draft) -> dict[str, Any]:
         key = uuid4().hex
         with self.lock:
             vehicle = self.vehicle(draft.vehicle_id)
@@ -469,7 +474,7 @@ class Store:
                     rmtree(stage)
         return status
 
-    def execute(self, project, run):
+    def execute(self, project: str, run: str) -> dict[str, Any]:
         folder = self.run_folder(project, run)
         status = read_json(folder / "status.json")
         if status["status"] != "queued":
@@ -496,14 +501,14 @@ class RunProgress:
     stage always write, so the last stored value of a stage is exact.
     """
 
-    def __init__(self, store, folder, status):
+    def __init__(self, store: Store, folder: Path, status: dict[str, Any]):
         self.store = store
         self.folder = folder
         self.status = status
         self.stage = None
         self.written = None
 
-    def __call__(self, stage, done, total):
+    def __call__(self, stage: str, done: int, total: int) -> None:
         now = monotonic()
         if (
             stage != self.stage
@@ -522,12 +527,12 @@ class RunProgress:
 
 
 class Worker:
-    def __init__(self, store):
+    def __init__(self, store: Store):
         self.store = store
         self.slots = BoundedSemaphore(5)
         self.executor = ThreadPoolExecutor(max_workers=1)
 
-    def submit(self, project, draft):
+    def submit(self, project: str, draft: Draft) -> dict[str, Any]:
         if not self.slots.acquire(blocking=False):
             raise ValueError("The local run queue is full.")
         try:
@@ -537,7 +542,7 @@ class Worker:
             self.slots.release()
             raise
 
-        def release(done):
+        def release(done: Future) -> None:
             self.slots.release()
             if not done.cancelled() and (error := done.exception()):
                 LOGGER.error(
@@ -549,5 +554,5 @@ class Worker:
         future.add_done_callback(release)
         return status
 
-    def close(self):
+    def close(self) -> None:
         self.executor.shutdown(wait=True, cancel_futures=True)

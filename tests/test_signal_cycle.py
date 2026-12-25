@@ -18,7 +18,7 @@ from motolab.signal_cycle import (
     advance,
     amber_decision,
 )
-from motolab.signal_policy import Signal, SignalPolicy
+from motolab.signal_policy import PolicyGraph, Signal
 from motolab.storage import BUILTIN, Store
 
 
@@ -135,7 +135,7 @@ def test_overlapping_clocks_advance_during_waits_and_budget_downgrades_farther_l
         time_s=np.ones(5),
         fuel_kg=np.zeros(5),
     )
-    signals = [Signal(0, 2, 0.5, 2, 0, 2, False), Signal(1, 4, 0.5, 2, 0, 2, False)]
+    signals = [Signal(0, 2, 0.5, 2), Signal(1, 4, 0.5, 2)]
     timed = [
         TimedSignal(s, Cycle((3, 1, 3), 1, False), 0, 0, float("inf"), 1, 0)
         for s in signals
@@ -143,7 +143,7 @@ def test_overlapping_clocks_advance_during_waits_and_budget_downgrades_farther_l
     bounded = choose_cycles(timed, 32)
     assert bounded[0].cycle is not None and bounded[1].cycle is None
 
-    graph = SignalPolicy(edges, 1, 0, 5, np.array([True]), None, signals)
+    graph = PolicyGraph(edges, 1, 0, 5, np.array([True]))
     policy = CyclePolicy(
         graph, np.arange(5), np.array([0.0]), choose_cycles(timed, 256), 3, 1
     )

@@ -14,19 +14,21 @@ the caller stores locally for provenance and reuse.
 """
 
 import json
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from math import atan2, ceil, cos, degrees, radians, sin
 from re import DOTALL, IGNORECASE, fullmatch, search
 from time import sleep
+from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 import numpy as np
 
-from .domain import Route
+from .domain import Numeric, Route, Track
 
 OSRM_URL = "https://router.project-osrm.org/route/v1/driving/"
 # Public Overpass servers, tried in order with their query timeouts in seconds.
@@ -72,6 +74,21 @@ ATTRIBUTION = (
 )
 
 
+Fetch = Callable[[str, dict[str, Any]], Any]
+
+
+class ImportProgress(Protocol):
+    """Called with an import step, its work done and total, and a note."""
+
+    def __call__(
+        self,
+        step: str,
+        done: int | None = None,
+        total: int | None = None,
+        note: str | None = None,
+    ) -> None: ...
+
+
 class ImportFailed(ValueError):
     """A provider could not supply the route data."""
 
@@ -80,11 +97,16 @@ class RateLimited(ImportFailed):
     """A provider refused the request because too many came in too fast."""
 
 
-def _ignore_progress(step, done=None, total=None, note=None):
+def _ignore_progress(
+    step: str,
+    done: int | None = None,
+    total: int | None = None,
+    note: str | None = None,
+) -> None:
     """Default import progress callback that does nothing."""
 
 
-def fetch_json(url, params):
+def fetch_json(url: str, params: dict[str, Any]) -> Any:
     """GET a JSON document, raising ImportFailed with the provider's reason."""
     request = Request(f"{url}?{urlencode(params)}", headers={"User-Agent": USER_AGENT})
     try:
@@ -103,7 +125,9 @@ def fetch_json(url, params):
         ) from error
 
 
-def fetch_patiently(fetch, url, params, notify):
+def _fetch_patiently(
+    fetch: Fetch, url: str, params: dict[str, Any], notify: Callable[[str], None]
+) -> Any:
     """Fetch, waiting out a provider's rate limit a few times before failing."""
     for attempt in range(RATE_LIMIT_RETRIES + 1):
         try:
@@ -149,7 +173,9 @@ DEGREES = r"(\d{1,3})\s*°\s*(\d{1,2})\s*['′]\s*(\d{1,2}(?:\.\d+)?)\s*[\"″]\
 DEGREES_PAIR = rf"{DEGREES}\s*[,;\s]\s*{DEGREES}"
 
 
-def degrees_to_decimal(degrees, minutes, seconds, hemisphere):
+def _degrees_to_decimal(
+    degrees: str, minutes: str, seconds: str, hemisphere: str
+) -> float | None:
     """Signed decimal degrees, or ``None`` when minutes or seconds reach 60."""
     if int(minutes) >= 60 or float(seconds) >= 60:
         return None
@@ -157,7 +183,7 @@ def degrees_to_decimal(degrees, minutes, seconds, hemisphere):
     return -value if hemisphere.upper() in "SW" else value
 
 
-def pasted_coordinates(query: str):
+def _pasted_coordinates(query: str) -> dict[str, Any] | None:
     """The position in a pasted latitude, longitude pair, or ``None``."""
     text = query.strip()
     pair = fullmatch(COORDINATE_PAIR, text)
@@ -173,7 +199,7 @@ def pasted_coordinates(query: str):
             first, second = second, first
         if first[3].upper() not in "NS" or second[3].upper() not in "EW":
             return None
-        latitude, longitude = degrees_to_decimal(*first), degrees_to_decimal(*second)
+        latitude, longitude = _degrees_to_decimal(*first), _degrees_to_decimal(*second)
         if latitude is None or longitude is None:
             return None
     if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
@@ -186,12 +212,12 @@ def pasted_coordinates(query: str):
 
 
 @lru_cache(maxsize=128)
-def search_places(query: str, near: Place | None):
+def search_places(query: str, near: Place | None) -> list[dict[str, Any]]:
     """Return readable addresses from Photon in MotoLab coordinate order.
 
     A pasted coordinate pair is its own answer and never reaches the geocoder.
     """
-    pasted = pasted_coordinates(query)
+    pasted = _pasted_coordinates(query)
     if pasted is not None:
         return [pasted]
     params = {"q": query, "limit": 5}
@@ -228,7 +254,7 @@ def search_places(query: str, near: Place | None):
         raise ImportFailed("Address search returned an unreadable response.") from error
 
 
-def haversine(lat1, lon1, lat2, lon2):
+def haversine(lat1: Numeric, lon1: Numeric, lat2: Numeric, lon2: Numeric) -> Numeric:
     """Great-circle distance in metres; arrays broadcast."""
     phi1, phi2 = np.radians(lat1), np.radians(lat2)
     a = (
@@ -238,7 +264,7 @@ def haversine(lat1, lon1, lat2, lon2):
     return 2 * EARTH_RADIUS_M * np.arcsin(np.sqrt(a))
 
 
-def bearing(lat1, lon1, lat2, lon2):
+def bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Initial compass bearing in degrees from the first point to the second."""
     phi1, phi2 = radians(lat1), radians(lat2)
     delta = radians(lon2 - lon1)
@@ -247,7 +273,11 @@ def bearing(lat1, lon1, lat2, lon2):
     return degrees(atan2(x, y)) % 360
 
 
-def resample(coordinates, spacing, max_points=None):
+def resample(
+    coordinates: Sequence[tuple[float, float]],
+    spacing: float,
+    max_points: int | None = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Points every ``spacing`` metres along a path of (lat, lon) pairs.
 
     Returns distances along the path, latitudes and longitudes. The last
@@ -269,7 +299,7 @@ def resample(coordinates, spacing, max_points=None):
     )
 
 
-def headings(latitudes, longitudes):
+def _headings(latitudes: np.ndarray, longitudes: np.ndarray) -> np.ndarray:
     """Travel bearing at each sample, from its neighbours."""
     result = []
     for i in range(len(latitudes)):
@@ -278,7 +308,9 @@ def headings(latitudes, longitudes):
     return np.array(result)
 
 
-def smooth_elevation(distances, elevations, window_m=200.0):
+def smooth_elevation(
+    distances: np.ndarray, elevations: np.ndarray, window_m=200.0
+) -> np.ndarray:
     """Remove terrain-model noise, then cap the grade at ``MAX_GRADE``.
 
     A centred moving average over ``window_m`` removes spikes. Grades above
@@ -307,7 +339,9 @@ def smooth_elevation(distances, elevations, window_m=200.0):
     return heights
 
 
-def headwind(speed, direction_from, travel_bearing):
+def headwind(
+    speed: Numeric, direction_from: Numeric, travel_bearing: Numeric
+) -> Numeric:
     """Longitudinal wind at rider height, positive against the rider.
 
     Meteorological direction is where the wind comes from, so wind from the
@@ -317,7 +351,7 @@ def headwind(speed, direction_from, travel_bearing):
     return WIND_HEIGHT_FACTOR * np.asarray(speed) * np.cos(angle)
 
 
-def speed_bands(distances, speeds):
+def speed_bands(distances: np.ndarray, speeds: np.ndarray) -> list[tuple[float, float]]:
     """Piecewise-constant (start distance, average speed) from segment speeds.
 
     The OpenStreetMap routing speed stands in for the average traffic speed.
@@ -343,7 +377,7 @@ def speed_bands(distances, speeds):
     return bands
 
 
-def join_legs(legs):
+def join_legs(legs: list[dict[str, Any]]) -> dict[str, Any]:
     """One annotation for the legs of a route through stops.
 
     OSRM ends a leg at the stop and starts the next one there, repeating the
@@ -387,7 +421,9 @@ def join_legs(legs):
     return joined
 
 
-def osrm_route(start, end, fetch, via=()):
+def _osrm_route(
+    start: Place, end: Place, fetch: Fetch, via: Sequence[Place] = ()
+) -> dict[str, Any]:
     coordinates = ";".join(
         f"{place.longitude},{place.latitude}" for place in (start, *via, end)
     )
@@ -406,7 +442,7 @@ def osrm_route(start, end, fetch, via=()):
     return response
 
 
-def overpass_error_text(body):
+def _overpass_error_text(body: bytes) -> str:
     """The reason in an Overpass error page, or the start of an unexpected body."""
     text = body.decode("utf-8", "replace")
     match = search(r"Error</strong>:(.*?)</p>", text, DOTALL) or search(
@@ -416,20 +452,22 @@ def overpass_error_text(body):
     return reason[:200] or "empty response"
 
 
-def overpass_failure(error):
+def _overpass_failure(error: Exception) -> str:
     """A short reason for one server's failure."""
     if isinstance(error, HTTPError):
         try:
             body = error.read()
         except OSError:
             body = b""
-        return f"HTTP {error.code}, {overpass_error_text(body)}"
+        return f"HTTP {error.code}, {_overpass_error_text(body)}"
     if isinstance(error, URLError):
         return str(error.reason)
     return str(error) or type(error).__name__
 
 
-def fetch_overpass(node_ids, notify=None):
+def fetch_overpass(
+    node_ids: Sequence[int], notify: Callable[[str], None] | None = None
+) -> dict[str, Any]:
     """Fetch control nodes and the road ways touching the selected route.
 
     Each server in ``OVERPASS_SERVERS`` is tried in turn. When all fail, the
@@ -463,7 +501,7 @@ def fetch_overpass(node_ids, notify=None):
             try:
                 result = json.loads(body)
             except ValueError:
-                raise ValueError(overpass_error_text(body)) from None
+                raise ValueError(_overpass_error_text(body)) from None
             if not isinstance(result, dict) or not isinstance(
                 result.get("elements"), list
             ):
@@ -472,7 +510,7 @@ def fetch_overpass(node_ids, notify=None):
                 raise TimeoutError(result["remark"])
             return result
         except (OSError, ValueError) as error:
-            failures.append(f"{host}: {overpass_failure(error)}")
+            failures.append(f"{host}: {_overpass_failure(error)}")
             # A rejected query fails on every server, so stop here.
             if (
                 isinstance(error, HTTPError)
@@ -482,7 +520,9 @@ def fetch_overpass(node_ids, notify=None):
     raise ImportFailed("Overpass could not be reached. " + "; ".join(failures))
 
 
-def route_events(annotation, overpass):
+def route_events(
+    annotation: dict[str, Any], overpass: dict[str, Any]
+) -> list[dict[str, Any]]:
     """Project exact tagged OSRM route nodes and merge intersection signals."""
     node_ids = annotation.get("nodes") or []
     distances = np.r_[0.0, np.cumsum(annotation["distance"])]
@@ -499,7 +539,9 @@ def route_events(annotation, overpass):
     for index, node_id in enumerate(node_ids):
         positions.setdefault(node_id, []).append(index)
 
-    def direction_matches(tags, node_index, way):
+    def direction_matches(
+        tags: dict[str, str], node_index: int, way: dict[str, Any]
+    ) -> bool:
         tags_by_node = {**way.get("tags", {}), **tags}
         direction_tags = [
             tags_by_node.get("direction"),
@@ -605,7 +647,7 @@ def route_events(annotation, overpass):
     return merged
 
 
-def way_limit(tags, direction):
+def _way_limit(tags: dict[str, str], direction: str) -> float | None:
     """Read a numeric limit applicable to the travel direction and vehicle."""
     keys = (
         f"maxspeed:motorcycle:{direction}",
@@ -626,7 +668,9 @@ def way_limit(tags, direction):
     return None
 
 
-def mapped_speed_limits(annotation, overpass):
+def mapped_speed_limits(
+    annotation: dict[str, Any], overpass: dict[str, Any]
+) -> list[dict[str, Any]]:
     """Match consecutive OSRM nodes to oriented edges of OSM ways."""
     nodes, lengths = annotation.get("nodes") or [], annotation["distance"]
     if len(nodes) != len(lengths) + 1:
@@ -644,16 +688,16 @@ def mapped_speed_limits(annotation, overpass):
         )
         directions = []
         if one_way != "-1":
-            directions.append((False, way_limit(tags, "forward")))
+            directions.append((False, _way_limit(tags, "forward")))
         if one_way not in ("yes", "1", "true"):
-            directions.append((True, way_limit(tags, "backward")))
+            directions.append((True, _way_limit(tags, "backward")))
         for a, b in zip(line, line[1:]):
             for reverse, value in directions:
                 pair = (b, a) if reverse else (a, b)
                 if pair in needed:
                     limits.setdefault(pair, set()).add(value)
 
-    def resolved(pair):
+    def resolved(pair: tuple[int, int]) -> float | None:
         values = limits.get(pair)
         return next(iter(values)) if values and len(values) == 1 else None
 
@@ -671,7 +715,9 @@ def mapped_speed_limits(annotation, overpass):
     ]
 
 
-def limit_targets(limits, min_speed_fraction):
+def limit_targets(
+    limits: list[dict[str, Any]], min_speed_fraction: float
+) -> dict[float, dict[str, Any]]:
     """Maximum and minimum speed points from mapped limits.
 
     A known limit becomes a maximum point, and ``min_speed_fraction`` of it a
@@ -703,11 +749,13 @@ def limit_targets(limits, min_speed_fraction):
 
 
 @lru_cache(maxsize=12)
-def requested_path(start, end, via=()):
-    return osrm_route(start, end, fetch_json, via)
+def requested_path(
+    start: Place, end: Place, via: tuple[Place, ...] = ()
+) -> dict[str, Any]:
+    return _osrm_route(start, end, fetch_json, via)
 
 
-def route_track(path, total):
+def route_track(path: Sequence[tuple[float, float]], total: float) -> Track:
     coordinates = np.asarray(path, dtype=float)
     if len(coordinates) < 2:
         raise ImportFailed(
@@ -728,7 +776,7 @@ def route_track(path, total):
     ]
 
 
-def estimate_curvature(track):
+def estimate_curvature(track: Track) -> Iterable[tuple[float, float]]:
     """Fit local circles over a 20 m window, rather than using vertex angles."""
     distance, latitude, longitude = np.asarray(track).T
     step = max(10.0, distance[-1] / 10000)
@@ -754,18 +802,20 @@ def estimate_curvature(track):
     return zip(sample[keep].tolist(), curvature[keep].tolist(), strict=True)
 
 
-def stop_places(stops):
+def stop_places(stops: Sequence[Stop]) -> tuple[Place, ...]:
     """The stops as plain places, which is all the router needs."""
     return tuple(Place(stop.latitude, stop.longitude) for stop in stops)
 
 
-def preview_route(start, end, stops=()):
+def preview_route(start: Place, end: Place, stops: Sequence[Stop] = ()) -> Track:
     route = requested_path(start, end, stop_places(stops))["routes"][0]
     path = [(lat, lon) for lon, lat in route["geometry"]["coordinates"]]
     return route_track(path, round(sum(join_legs(route["legs"])["distance"]), 2))
 
 
-def with_stops(events, boundaries, stops):
+def _with_stops(
+    events: list[dict[str, Any]], boundaries: np.ndarray, stops: Sequence[Stop]
+) -> list[dict[str, Any]]:
     """Replace route events next to a halting stop with the stop itself.
 
     A pass-through stop (zero wait) adds no event and keeps the ones beside it.
@@ -794,7 +844,7 @@ def with_stops(events, boundaries, stops):
     return sorted(kept + halts, key=lambda event: event["distance_m"])
 
 
-def check_stop_spacing(boundaries, total):
+def _check_stop_spacing(boundaries: np.ndarray, total: float) -> None:
     """Refuse stops too close to each other or to an end of the route."""
     marks = [0.0, *map(float, boundaries), total]
     names = ["the start", *(f"stop {n}" for n in range(1, len(boundaries) + 1))]
@@ -809,19 +859,20 @@ def check_stop_spacing(boundaries, total):
 
 
 def import_route(
-    start,
-    end,
+    start: Place,
+    end: Place,
     *,
-    stops=(),
-    departure=None,
-    name=None,
+    stops: Sequence[Stop] = (),
+    departure: datetime | None = None,
+    name: str | None = None,
     min_speed_fraction=0.5,
     spacing_m=50.0,
-    fetch=fetch_json,
-    overpass_provider=None,
-    cached_overpass=None,
-    progress=None,
-):
+    fetch: Fetch = fetch_json,
+    overpass_provider: Callable[[Sequence[int]], dict[str, Any]] | None = None,
+    cached_overpass: Callable[[dict[str, Any]], tuple[str, dict[str, Any]] | None]
+    | None = None,
+    progress: ImportProgress | None = None,
+) -> tuple[Route, dict[str, Any]]:
     """Build route JSON and the raw provider responses for a trip.
 
     ``departure`` is a timezone-aware datetime that selects the forecast hour
@@ -841,7 +892,7 @@ def import_route(
     osrm = (
         requested_path(start, end, via)
         if fetch is fetch_json
-        else osrm_route(start, end, fetch, via)
+        else _osrm_route(start, end, fetch, via)
     )
     raw["osrm"] = osrm
     best = osrm["routes"][0]
@@ -855,14 +906,14 @@ def import_route(
     boundaries = np.cumsum(
         [sum(leg["annotation"]["distance"]) for leg in best["legs"]]
     )[:-1]
-    check_stop_spacing(boundaries, float(segment_ends[-1]))
+    _check_stop_spacing(boundaries, float(segment_ends[-1]))
     events = []
     speed_limits = [{"distance_m": 0.0, "max_speed_mps": None}]
     osm_status = "unavailable"
     node_ids = annotation.get("nodes") or []
     if node_ids and len(node_ids) == len(annotation["distance"]) + 1:
 
-        def notify(text):
+        def notify(text: str) -> None:
             report("map", note=text)
 
         provider = (
@@ -909,7 +960,7 @@ def import_route(
             "OSRM did not provide enough node IDs to import route events or speed limits."
         )
 
-    events = with_stops(events, boundaries, stops)
+    events = _with_stops(events, boundaries, stops)
     track = route_track(path, round(float(segment_ends[-1]), 2))
 
     distances, latitudes, longitudes = resample(path, spacing_m)
@@ -928,7 +979,7 @@ def import_route(
     report("elevation", 0, batches)
     for batch, first in enumerate(range(0, len(sampled), ELEVATION_BATCH)):
         chunk = slice(first, first + ELEVATION_BATCH)
-        reply = fetch_patiently(
+        reply = _fetch_patiently(
             fetch,
             ELEVATION_URL,
             {
@@ -965,9 +1016,9 @@ def import_route(
         previous_condition = None
         weather_points = np.unique(np.r_[np.arange(0, total, WEATHER_SPACING_M), total])
         idx = [int(np.argmin(abs(distances - d))) for d in weather_points]
-        travel = headings(latitudes, longitudes)
+        travel = _headings(latitudes, longitudes)
         days = max(1, (departure.date() - datetime.now(timezone.utc).date()).days + 2)
-        forecast = fetch_patiently(
+        forecast = _fetch_patiently(
             fetch,
             FORECAST_URL,
             {

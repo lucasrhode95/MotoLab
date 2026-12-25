@@ -1,7 +1,8 @@
+import { Copy, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import car from "../../docs/wireframes/car.svg?no-inline";
 import motorcycle from "../../docs/wireframes/motorcycle.svg?no-inline";
-import { Check, Field, Numeric } from "./inputs";
+import { Check, Field, IconButton, Numeric } from "./inputs";
 import { api } from "./model";
 import type { FuelSystem, PowerUnit, Profile, TorqueUnit, Vehicle } from "./model";
 
@@ -35,13 +36,13 @@ const parameterHelp = {
   click_time_s: "Time for one adjacent gear-selection click with the clutch already open.",
   clutch_engage_s: "Fixed time of every clutch re-engagement, before the time the crank needs to match gearbox speed.",
   clutch_capacity_nm: "Maximum torque the clutch can transfer, on the crankshaft side.",
-  rear_share: "Fraction of the static weight on the rear wheel with the rider seated.",
-  cg_height_m: "Height of the motorcycle and rider's combined center of gravity above the road.",
+  rear_share: "Fraction of the static weight on the rear wheel with the driver on board.",
+  cg_height_m: "Height of the combined center of gravity of the vehicle and its driver above the road.",
   wheelbase_m: "Distance between the front and rear tire contact patches.",
-  reference_mass_kg: "Motorcycle mass from a specification or measurement. Choose the matching mass basis and account for any included fuel.",
+  reference_mass_kg: "Vehicle mass from a specification or measurement. Choose the matching mass basis and account for any included fuel.",
   tank_l: "Maximum volume of fuel the tank can hold.",
   reference_fuel_l: "Volume of fuel already included in the reference mass. MotoLab subtracts it before adding the starting fuel for the run.",
-  operating_fluids_kg: "Mass of oil, coolant, and other operating fluids to add to the dry motorcycle mass. Enter starting fuel in Simulation → Trip.",
+  operating_fluids_kg: "Mass of oil, coolant, and other operating fluids to add to the dry vehicle mass. Enter starting fuel in Simulation → Trip.",
   wheel_radius_m: "Effective rolling radius of the driven wheel. It converts wheel rotation to road speed and wheel torque to driving force.",
   drag_area_m2: "Frontal area multiplied by the drag coefficient. Higher values increase aerodynamic resistance at the same speed.",
   rolling_coefficient: "Fraction of the normal load that resists tire rolling. A larger value increases the force needed to maintain speed.",
@@ -120,12 +121,12 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
 
   return <div className="workspace vehicle-workspace">
     <div className="page-heading"><h2>Vehicle profiles</h2>
-      {!snapshot && <div className="actions"><button onClick={() => begin(false)}>New profile</button>
-      <button disabled={!source} onClick={() => begin(true)}>Copy profile</button></div>}
+      {!snapshot && <div className="actions"><button onClick={() => begin(false)}><Plus aria-hidden="true" />New profile</button>
+      <button disabled={!source} onClick={() => begin(true)}><Copy aria-hidden="true" />Copy profile</button></div>}
     </div>
     <div className="vehicle-layout">
       <section className="panel diagram">
-        <Field label="Profile" help="Choose the motorcycle data for this project. Copy a profile to edit it as a separate motorcycle."><select value={creating ? "new" : selected} disabled={!!snapshot} onChange={event => {
+        <Field label="Profile" help="Choose the vehicle for this project. Copy a profile to edit it as a separate vehicle."><select value={creating ? "new" : selected} disabled={!!snapshot} onChange={event => {
           if (dirty && !window.confirm("Discard unsaved vehicle profile changes?")) return;
           edit(false); choose(event.target.value);
           if (event.target.value === selected) { setCreating(false); setForm(null); setRatios(savedGears(source)); }
@@ -146,15 +147,15 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
         <div className="heading"><h3>{sections.find(section => section.key === area)?.label}</h3>
           <span className="muted">{snapshot ? "Saved snapshot" : profile?.builtin && !creating ? "Built-in profile" : "Custom profile"}</span></div>
         {!readOnly && <div className="form-grid">
-          <Field label="Profile name" help="The motorcycle name shown in the profile list and saved with the run."><input value={vehicle.name} maxLength={80} onChange={e => { setForm({ ...vehicle, name: e.target.value }); edit(true); }} /></Field>
-          <Field label="Description" help="Free notes about this motorcycle, such as model year or modifications. The simulation does not use it."><textarea rows={2} maxLength={2000} value={vehicle.description} onChange={e => {
+          <Field label="Profile name" help="The vehicle name shown in the profile list and saved with the run."><input value={vehicle.name} maxLength={80} onChange={e => { setForm({ ...vehicle, name: e.target.value }); edit(true); }} /></Field>
+          <Field label="Description" help="Free notes about this vehicle, such as model year or modifications. The simulation does not use it."><textarea rows={2} maxLength={2000} value={vehicle.description} onChange={e => {
             setForm({ ...vehicle, description: e.target.value }); edit(true);
           }} /></Field>
           <div className="sources-link">{sourcesLink}</div>
         </div>}
         {area === "engine" && <>
           <div className="peak-row">
-            <Numeric label="Peak power" help="Maximum engine power from the motorcycle's specifications. Together with its RPM, it constrains the estimated torque curve."
+            <Numeric label="Peak power" help="Maximum engine power from the vehicle's specifications. Together with its RPM, it constrains the estimated torque curve."
               value={vehicle.engine.peak_power?.value ?? null} min={0.001} disabled={readOnly} change={value => {
               if (value !== null) patch("engine", { peak_power: { unit: "cv", rpm: 8000, ...vehicle.engine.peak_power, value } });
             }} />
@@ -277,7 +278,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
     {vehicle && (vehicle.sources || !readOnly) && <dialog ref={sourcesDialog} className="sources-dialog"
       onClick={event => { if (event.target === event.currentTarget) sourcesDialog.current?.close(); }}>
       <div className="heading"><h2>Sources</h2>
-        <button type="button" className="icon-button" aria-label="Close" onClick={() => sourcesDialog.current?.close()}>×</button></div>
+        <IconButton icon={X} label="Close" onClick={() => sourcesDialog.current?.close()} /></div>
       {readOnly
         ? <p className="free-text">{vehicle.sources.split(/(https?:\/\/[^\s<>"']+)/g).map((part, index) => index % 2
           ? <a key={index} href={part} target="_blank" rel="noreferrer">{part}</a> : part)}</p>

@@ -61,10 +61,12 @@ def busy_route():
 
 
 def model(route, vehicle, **settings):
+    settings = Settings(**settings)
+    route = grid_route(route, settings.step_min_m)
     return RouteModel(
         route,
         vehicle,
-        Settings(**settings),
+        settings,
         estimate_curve(vehicle.engine),
         signals=signal_events(route),
     )
@@ -127,8 +129,8 @@ def test_the_solver_stops_at_the_snapped_events(vehicle):
     for distance in (161.93, 600.41, 400.37, 800.6):
         assert distance not in stations
     assert 801.0 in stations  # the wet stretch starts at 800.6
-    assert built.stop_at[stations.index(162.0) - 1]
-    assert built.stop_at[stations.index(600.0) - 1]
+    assert stations.index(162.0) in built.waits
+    assert stations.index(600.0) in built.waits
     assert stations.index(1000.0) in built.signal_stations
     # The speed limit changes at the snapped checkpoint.
     assert built.interval_road(399.0, 400.0).band[2] == pytest.approx(16.0)

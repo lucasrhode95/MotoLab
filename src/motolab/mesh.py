@@ -1,15 +1,20 @@
 """Distance mesh on one checkpoint grid, with bounded graph workload."""
 
 from bisect import bisect_left, bisect_right
+from collections.abc import Iterable
 from math import ceil, floor, sqrt
+
+from .domain import Route, RouteLookup, Settings
 
 STEP_LENGTHS = (0.5, 1, 1.5, 2, 3, 5, 8, 12, 18, 25, 37, 50, 75, 100, 150, 200, 250)
 CHANGE_RADIUS_M = 120
 MAX_INTERVALS = 20000
 REFERENCE_SPEED_STEP = 0.5  # m/s; the default speed grid the cells were tuned for
+# Launch cells last at least this long, so that each can gain a few speed steps.
+LAUNCH_CELL_S = 0.9
 
 
-def grid_point(distance, step, length):
+def grid_point(distance: float, step: float, length: float) -> float:
     """The grid point nearest to a distance.
 
     The grid is every multiple of the step that leaves at least one step
@@ -25,7 +30,7 @@ def grid_point(distance, step, length):
     return length if length - distance <= distance - last else last
 
 
-def grid_route(route, step):
+def grid_route(route: Route, step: float) -> Route:
     """The route with every event moved to its nearest grid point."""
     snap = [
         grid_point(event.distance_m, step, route.length_m) for event in route.events
@@ -40,10 +45,7 @@ def grid_route(route, step):
             )
         seen[distance] = event.distance_m
     for event, distance in zip(route.events, snap):
-        stopping = event.kind == "stop_sign" or (
-            event.kind == "traffic_light" and (event.mode or "probabilistic") != "open"
-        )
-        if stopping and distance in (0.0, route.length_m):
+        if event.may_stop and distance in (0.0, route.length_m):
             where = "start" if distance == 0.0 else "end"
             raise ValueError(
                 f"The minimum distance step of {step:g} m moves the "
@@ -58,15 +60,15 @@ def grid_route(route, step):
 
 
 def distance_mesh(
-    route,
-    settings,
-    acceleration,
-    braking,
-    transition_limit,
-    layer_work,
-    scale,
-    signal_distances=(),
-):
+    route: RouteLookup,
+    settings: Settings,
+    acceleration: float,
+    braking: float,
+    transition_limit: int,
+    layer_work: int,
+    scale: float,
+    signal_distances: Iterable[float] = (),
+) -> tuple[list[float], int, int]:
     q = low = settings.step_min_m
     high = settings.step_max_m
     signal_stops = set(signal_distances)
@@ -83,13 +85,7 @@ def distance_mesh(
         }
     )
     stops = sorted(
-        {
-            event.distance_m
-            for event in route.events
-            if event.kind == "stop_sign"
-            or event.kind == "traffic_light"
-            and event.mode == "closed"
-        }
+        {event.distance_m for event in route.events if event.always_stops}
         | ({route.length} if settings.finish == "stop" else set())
         | signal_stops
     )
@@ -97,13 +93,7 @@ def distance_mesh(
         0.0,
         route.length,
         *stops,
-        *(
-            event.distance_m
-            for event in route.events
-            if event.kind == "stop_sign"
-            or event.kind == "traffic_light"
-            and (event.mode or "probabilistic") != "open"
-        ),
+        *(event.distance_m for event in route.events if event.may_stop),
         *(
             grid_point(x, q, route.length)
             for x in route.speed_knots | route.condition_knots
@@ -153,7 +143,7 @@ def distance_mesh(
                 changes.add(grid_point(x, q, route.length))
     changes = sorted(changes)
 
-    def stations(tau):
+    def stations(tau: float) -> list[float]:
         result = [0.0]
         for end, road in zip(knots[1:], roads, strict=True):
             target = (
@@ -219,7 +209,7 @@ def distance_mesh(
                             if launch_distance < 50
                             else 12 * resolve
                         )
-                    cap = min(cap, max(low, launch_cap))
+                    cap = min(cap, max(low, launch_cap, LAUNCH_CELL_S * departing))
                 change = bisect_left(changes, x - CHANGE_RADIUS_M)
                 if change < len(changes) and changes[change] <= x + CHANGE_RADIUS_M:
                     cap = min(cap, max(low, 25))

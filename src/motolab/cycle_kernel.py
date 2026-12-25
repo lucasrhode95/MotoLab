@@ -1,15 +1,18 @@
 """Compiled single-clock Bellman update for the common non-overlapping window."""
 
 from functools import lru_cache
+from typing import Any
 
 import numpy as np
 from numba import get_num_threads, njit, prange, set_num_threads
 
-from .signal_cycle import AMBER, AMBER_GO
+from .signal_cycle import AMBER, AMBER_GO, Cycle
+
+ClockKernel = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
 
 @lru_cache(maxsize=16)
-def clock_kernel(cycle, max_ticks):
+def clock_kernel(cycle: Cycle, max_ticks: int) -> ClockKernel:
     states = tuple(cycle.observations())
     lookup = np.full((4, max(cycle.ticks) + 1, 2), -1, dtype=np.int32)
     for index, state in enumerate(states):
@@ -22,7 +25,9 @@ def clock_kernel(cycle, max_ticks):
 
 
 @njit(cache=True)
-def _pack_clock(states, phases, lookup, max_ticks):
+def _pack_clock(
+    states: np.ndarray, phases: np.ndarray, lookup: np.ndarray, max_ticks: int
+) -> ClockKernel:
     stride = max_ticks + 1
     starts = np.empty(len(states) * stride + 1, dtype=np.int32)
     total = 0
@@ -81,25 +86,25 @@ def _pack_clock(states, phases, lookup, max_ticks):
 
 @njit(cache=True, parallel=True)
 def _relax_clock(
-    ids,
-    tails,
-    heads,
-    ticks,
-    fractions,
-    prices,
-    seconds,
-    fuel,
-    onward,
-    best,
-    choices,
-    speeds,
-    length,
-    remaining,
-    amber_s,
-    braking,
-    stride,
-    kernel,
-):
+    ids: np.ndarray,
+    tails: np.ndarray,
+    heads: np.ndarray,
+    ticks: np.ndarray,
+    fractions: np.ndarray,
+    prices: np.ndarray,
+    seconds: np.ndarray,
+    fuel: np.ndarray,
+    onward: np.ndarray,
+    best: np.ndarray,
+    choices: np.ndarray,
+    speeds: np.ndarray,
+    length: float,
+    remaining: float,
+    amber_s: float,
+    braking: float,
+    stride: int,
+    kernel: ClockKernel,
+) -> None:
     start, outcomes, weights, onsets, onset_start = kernel
     for state in prange(len(best)):
         for index in range(len(ids)):
@@ -155,7 +160,7 @@ def _relax_clock(
                 choices[state, tail] = edge
 
 
-def relax_clock(*args):
+def relax_clock(*args: Any) -> None:
     previous = get_num_threads()
     set_num_threads(min(previous, 4))
     try:
@@ -165,7 +170,13 @@ def relax_clock(*args):
 
 
 @njit(cache=True)
-def relax_shortcuts(ids, tails, heads, totals, choices):
+def relax_shortcuts(
+    ids: np.ndarray,
+    tails: np.ndarray,
+    heads: np.ndarray,
+    totals: np.ndarray,
+    choices: np.ndarray,
+) -> None:
     for state in range(len(totals)):
         for index in range(len(ids)):
             tail, head = tails[index], heads[index]

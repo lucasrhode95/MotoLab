@@ -1,3 +1,4 @@
+import { Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { api } from "./model";
@@ -58,8 +59,9 @@ export function AddressSearch({ label, icon, selected, near, pick, disabled, foc
       <input type="search" placeholder="Address, place or coordinates" value={query} maxLength={200} disabled={disabled}
         onChange={event => { reset(); setQuery(event.target.value); }} />
     </label>
-    <button type="submit" aria-label={`Search ${label.toLowerCase()}`}
-      disabled={disabled || searching || query.trim().length < 3}>{searching ? "Searching…" : "Search"}</button>
+    <button type="submit" className="icon-button" aria-label={`Search ${label.toLowerCase()}`} title="Search"
+      disabled={disabled || searching || query.trim().length < 3}>
+      {searching ? <span className="spinner" aria-hidden="true" /> : <Search aria-hidden="true" />}</button>
     {message && <small role="status">{message}</small>}
     {matches.length > 0 && <ul aria-label={`${label} matches`}>{matches.map(match =>
       <li key={`${match.lat},${match.lng},${match.label}`}>
