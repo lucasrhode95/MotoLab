@@ -9,7 +9,7 @@ import { api, isPending, objectiveLabel, projectPath, runPath } from "./model";
 import type { Draft, Profile, Project, ProjectDetail, Result, Run, RunInfo, Settings } from "./model";
 import { Results } from "./results";
 import { RouteEditor } from "./route";
-import { Vehicles } from "./vehicles";
+import { Vehicles } from "./vehicle/page";
 import "./style.css";
 
 const tabs = ["Results", "Route", "Vehicle", "Simulation"] as const;

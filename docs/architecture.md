@@ -68,7 +68,7 @@ browser (src/web)  ──HTTP──▶  api.py ──▶ storage.py ──▶ pl
 | `src/web/main.tsx` | Top bar, projects, autosave |
 | `src/web/route.tsx`, `chart.tsx` | Route editor and its charts |
 | `src/web/mapimport.tsx`, `routemap.tsx`, `addresssearch.tsx` | Map page |
-| `src/web/vehicles.tsx` | Vehicle form and drawing (`docs/wireframes/*.svg`) |
+| `src/web/vehicle/` | Vehicle form and drawing (`docs/wireframes/*.svg`) |
 | `src/web/advanced.tsx` | Simulation settings |
 | `src/web/results.tsx` | Results |
 
