@@ -4,6 +4,8 @@ name: Haojue Chopper Road 150
 description: Brazilian-market Chopper Road 150
 engine:
   displacement_cc: 149
+  cylinders: 1
+  compression_ratio: 9.3
   idle_rpm: 1800
   redline_rpm: 9500
   peak_power: {value: 11.27, unit: cv, rpm: 8000}
@@ -14,7 +16,6 @@ engine:
     idle_equivalence: 1.15
     full_load_equivalence: 1.15
     jetting_air_density_kg_m3: 1.225
-  indicated_efficiency: 0.32
   friction: {constant_bar: 0.6, per_krpm_bar: 0.10, per_krpm2_bar: 0.012}
   closed_pumping_mep_bar: 0.8
   crank_inertia_kg_m2: 0.006
@@ -64,10 +65,13 @@ sources: |-
   Catalog supplies RPM for both peaks. Converted peak power agrees with the manual within its rounding.
   https://haojuemotos.com.br/storage/catalogos/CONHECA-A-CHOPPER-ROAD-150.pdf
 
+  Compression ratio of 9.3:1 and 57.3 × 57.8 mm bore and stroke.
+  https://www.motoragora.com.br/haojue-chopper-road-150-2024/
+
   149 cm³ single-cylinder four-stroke engine.
   https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf
 
-  Willans-type mean-effective-pressure model. Friction follows the quadratic speed form of Patton, Nitschke and Heywood with coefficients chosen for a small air-cooled single. Closed-throttle pumping, indicated efficiency and carburetor equivalence ratios are typical literature values. No Haojue part-load, overrun, idle-fuel or reference-fuel measurements were used.
+  Willans-type mean-effective-pressure model. Friction follows the quadratic speed form of Patton, Nitschke and Heywood with coefficients chosen for a small air-cooled single. Closed-throttle pumping and carburetor equivalence ratios are typical literature values. Indicated efficiency follows from the compression ratio and the cylinder size. No Haojue part-load, overrun, idle-fuel or reference-fuel measurements were used.
   https://doi.org/10.4271/890836
 
   Mechanical power for the alternator with the headlight always on. Small motorcycles usually use shunt regulators, which load the stator near full output whatever the electrical demand. Unmeasured.

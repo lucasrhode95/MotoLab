@@ -1,0 +1,65 @@
+schema_version: 3
+kind: car
+name: Hyundai HB20 1.6 manual 2018
+description: Brazilian Hyundai HB20 hatch, Gamma 1.6 flex on gasoline, 6-speed manual.
+engine:
+  displacement_cc: 1591
+  cylinders: 4
+  compression_ratio: 12
+  idle_rpm: 750
+  redline_rpm: 6500
+  peak_power: {value: 122, unit: cv, rpm: 6000}
+  peak_torque: {value: 16.0, unit: kgf_m, rpm: 4500}
+  fuel_system:
+    kind: injection
+    fuel_cut_rpm: 1400
+  friction: {constant_bar: 0.6, per_krpm_bar: 0.10, per_krpm2_bar: 0.012}
+  closed_pumping_mep_bar: 0.8
+  crank_inertia_kg_m2: 0.12
+  accessory_power_w: 450
+drivetrain:
+  primary_ratio: 1.0
+  final_ratio: 3.833
+  gears: [3.769, 2.045, 1.370, 1.036, 0.839, 0.688]
+  efficiency: 0.96
+  drag_nm: 1.0
+  drag_nm_per_krpm: 0.3
+  shift_time_s: 0.4
+  click_time_s: 0.25
+  clutch_capacity_nm: 240
+  clutch_engage_s: 0.1
+chassis:
+  reference_mass_kg: 1040
+  mass_basis: running_order
+  reference_fuel_l: 45
+  tank_l: 50
+  wheel_inertia_kg_m2: 3.6
+  wheel_radius_m: 0.302
+  wheelbase_m: 2.5
+  rear_share: 0.40
+  cg_height_m: 0.5
+  drag_area_m2: 0.69
+  rolling_coefficient: 0.011
+  grip_coefficient: 0.85
+  brake_limit_mps2: 8
+  drive_axle: front
+fuel:
+  name: Brazilian gasoline C, E30 (assumed)
+  density_kg_l: 0.755
+  lower_heating_value_mj_kg: 38.4
+sources: |-
+  Power, torque, 0 to 100 km/h in 9.7 s and 185 km/h top speed on gasoline: Hyundai HB20 2019 catalog.
+  https://www.hyundai.com.br/content/dam/hmb/cat%C3%A1logos/HB20_2019.pdf
+
+  Gear and final drive ratios: listing of the 2020 HB20 1.6 manual.
+  https://www.autoo.com.br/hyundai/hb20/2020/vision-16-16v-flex-manual-4p/
+
+  Displacement, compression ratio, curb mass, drag coefficient 0.33 and frontal area 2.1 m²: fichacompleta.com.br. Listings disagree on the mass. The reference fuel is an assumed 90% fill of the tank.
+
+  Wheelbase, fuel tank and the 185/60 R15 tyre (rolling radius about 0.302 m): 2019 HB20 owner's manual, pp. 8-3 to 8-7.
+
+  Checked against official tests. The same engine and gearbox type in the Hyundai Solaris used 8.0 L/100 km in the city part of the European NEDC cycle, 4.8 on the road part and 6.0 overall. See docs/simulation.md for the comparison.
+
+  Estimates, not measured on this car: rolling coefficient, inertias, friction, pumping, gearbox losses, alternator load, clutch, shift times, weight distribution, center of gravity and grip.
+
+  The fuel assumes Brazilian gasoline C with 30% ethanol by volume, by a mass-weighted mixing rule.

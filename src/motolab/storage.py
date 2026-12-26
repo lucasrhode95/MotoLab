@@ -30,7 +30,12 @@ from .progress import ProgressCallback
 from .route_import import join_legs
 
 BUILTIN = "haojue-chopper-road-150"
-BUILTIN_VEHICLES = (BUILTIN, "hyundai-hb20-1-6-at-2018")
+BUILTIN_VEHICLES = (
+    BUILTIN,
+    "hyundai-hb20-1-6-at-2018",
+    "hyundai-hb20-1-6-mt-2018",
+    "volkswagen-fusca-1600-1975",
+)
 DATA = files("motolab").joinpath("data")
 PENDING = {"queued", "running"}
 PROGRESS_INTERVAL_S = 0.25

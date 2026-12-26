@@ -16,7 +16,9 @@ const parameterHelp = {
   idle_rpm: "Engine speed in revolutions per minute at warm idle, such as when stopped with the clutch disengaged.",
   redline_rpm: "Upper engine speed used by the simulation. Gearing determines the road speed that corresponds to this RPM.",
   displacement_cc: "Swept volume of all cylinders. It converts mean effective pressures to torque for the friction, pumping and fuel model.",
-  indicated_efficiency: "Share of the fuel's energy turned into work on the pistons before friction and pumping losses. Small air-cooled engines are typically 0.30–0.35.",
+  cylinders: "Number of cylinders. Small cylinders lose more heat to their walls, so they turn less of the fuel into work.",
+  compression_ratio: "How far the engine squeezes the mixture, from the specification sheet. Enter 9.3 for 9.3:1. More compression turns more of the fuel into work.",
+  indicated_efficiency: "Share of the fuel's energy that reaches the pistons, before friction and pumping losses. Leave it empty to estimate it from the compression ratio and the cylinder size.",
   closed_pumping_mep_bar: "Pumping loss with the throttle closed, as a mean effective pressure. It falls toward zero at full load and sets much of the light-load fuel penalty and engine braking.",
   accessory_power_w: "Mechanical power the crankshaft supplies to the alternator, ignition and lights whenever it turns. Small motorcycles with always-on headlights and shunt regulators draw roughly 80–150 W.",
   crank_inertia_kg_m2: "Rotating inertia of the crankshaft, flywheel and clutch referred to the crankshaft. It adds to acceleration effort in gear and to clutch re-engagement work.",
@@ -31,7 +33,9 @@ const parameterHelp = {
   wheel_inertia_kg_m2: "Combined spin inertia of both wheels and tires. It adds to the effective mass during acceleration and braking.",
   primary_ratio: "Reduction from the crankshaft to the gearbox input. A higher ratio reduces shaft speed and multiplies torque.",
   final_ratio: "Reduction from the gearbox output to the rear wheel. For a chain drive, divide the rear sprocket's tooth count by the front sprocket's.",
-  efficiency: "Fraction of mechanical power delivered through the drivetrain under acceleration. For example, 0.91 means 91% reaches the wheel.",
+  efficiency: "Share of the torque that gets past the gears, chain and joints. For example, 0.91 means 91% reaches the wheel.",
+  drag_nm: "Torque that oil and bearings take at the gearbox input at any load. About 1 N·m in a manual car. Leave 0 when the drive efficiency already covers it.",
+  drag_nm_per_krpm: "Extra gearbox drag for every 1,000 RPM.",
   shift_time_s: "Time spent changing gears from the coupled state before clutch synchronization.",
   click_time_s: "Time for one adjacent gear-selection click with the clutch already open.",
   clutch_engage_s: "Fixed time of every clutch re-engagement, before the time the crank needs to match gearbox speed.",
@@ -61,10 +65,10 @@ const chassisLimits = {
 } as const;
 const blank: Vehicle = {
   schema_version: 3, kind: "motorcycle", name: "", description: "",
-  engine: { displacement_cc: 150, idle_rpm: 1800, redline_rpm: 9500, peak_power: null, peak_torque: null, samples: [],
-    fuel_system: carburetor, indicated_efficiency: 0.32, closed_pumping_mep_bar: 0.8, crank_inertia_kg_m2: 0.006, accessory_power_w: 100,
+  engine: { displacement_cc: 150, cylinders: 1, compression_ratio: 9.5, idle_rpm: 1800, redline_rpm: 9500, peak_power: null, peak_torque: null, samples: [],
+    fuel_system: carburetor, indicated_efficiency: null, closed_pumping_mep_bar: 0.8, crank_inertia_kg_m2: 0.006, accessory_power_w: 100,
     friction: { constant_bar: 0.6, per_krpm_bar: 0.1, per_krpm2_bar: 0.012 } },
-  drivetrain: { primary_ratio: 3.3, final_ratio: 3, gears: [3, 1.9, 1.45, 1.17, 0.96], efficiency: 0.91, shift_time_s: 0.35, click_time_s: 0.25, clutch_capacity_nm: 16, clutch_engage_s: 0.28 },
+  drivetrain: { primary_ratio: 3.3, final_ratio: 3, gears: [3, 1.9, 1.45, 1.17, 0.96], efficiency: 0.91, drag_nm: 0, drag_nm_per_krpm: 0, shift_time_s: 0.35, click_time_s: 0.25, clutch_capacity_nm: 16, clutch_engage_s: 0.28 },
   chassis: { reference_mass_kg: 125, mass_basis: "running_order", reference_fuel_l: 0, operating_fluids_kg: 0,
     tank_l: 9, wheel_inertia_kg_m2: 0.7, wheel_radius_m: 0.28, rear_share: 0.55, cg_height_m: 0.59, wheelbase_m: 1.285, drag_area_m2: 0.65, rolling_coefficient: 0.015, grip_coefficient: 0.75, brake_limit_mps2: 6 },
   fuel: { name: "Reference gasoline blend (assumed)", density_kg_l: 0.755, lower_heating_value_mj_kg: 38.4 }, sources: "",
@@ -191,11 +195,14 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
           </div>
           <div className="form-grid">
             {([
-              ["displacement_cc", "Displacement (cm³)", 20, 3000], ["idle_rpm", "Warm idle (RPM)", 400, 4000],
-              ["redline_rpm", "Maximum RPM", 401, 24000], ["indicated_efficiency", "Indicated efficiency", 0.15, 0.5],
+              ["displacement_cc", "Displacement (cm³)", 20, 8500], ["cylinders", "Cylinders", 1, 16], ["compression_ratio", "Compression ratio (x:1)", 4, 18],
+              ["idle_rpm", "Warm idle (RPM)", 400, 4000],
+              ["redline_rpm", "Maximum RPM", 401, 24000],
               ["closed_pumping_mep_bar", "Closed-throttle pumping (bar)", 0, 1], ["crank_inertia_kg_m2", "Crank inertia (kg·m²)", 0.0001, 1], ["accessory_power_w", "Alternator and lights (W)", 0, 5000],
             ] as const).map(([key, label, min, max]) => <Numeric key={key} label={label} help={parameterHelp[key]} value={vehicle.engine[key]} min={min} max={max} disabled={readOnly}
               change={value => { if (value !== null) patch("engine", { [key]: value }); }} />)}
+            <Numeric label="Indicated efficiency" help={parameterHelp.indicated_efficiency} value={vehicle.engine.indicated_efficiency} min={0.15} max={0.5} dismiss disabled={readOnly}
+              change={value => patch("engine", { indicated_efficiency: value })} />
             {([
               ["constant_bar", "Friction constant (bar)", "friction_constant", 0, 5], ["per_krpm_bar", "Friction per 1,000 RPM (bar)", "friction_linear", 0, 1],
               ["per_krpm2_bar", "Friction per (1,000 RPM)² (bar)", "friction_quadratic", 0, 0.2],
@@ -205,7 +212,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
           <Field label="Fuel system" help="A carburetor meters fuel by air volume: it richens in thin air and keeps burning the idle mixture with a closed throttle. Fuel injection holds the mixture under closed-loop control and can cut fuel on a closed throttle."><select value={vehicle.engine.fuel_system.kind} disabled={readOnly} onChange={e => patch("engine", { fuel_system: e.target.value === "injection" ? injection : carburetor })}>
             <option value="carburetor">Carburetor</option><option value="injection">Electronic fuel injection</option>
           </select></Field>
-          <Check label="Automatic engine stop at long waits" help="Turns the engine off during a qualifying stop, then adds an estimated restart fuel cost. The Haojue Chopper Road 150 has no factory start-stop system, so this is off by default." checked={vehicle.start_stop.enabled} disabled={readOnly}
+          <Check label="Automatic engine stop at long waits" help="Turns the engine off during a qualifying stop, then adds an estimated restart fuel cost. Leave it off for a vehicle without a factory start-stop system." checked={vehicle.start_stop.enabled} disabled={readOnly}
             change={enabled => { setForm({ ...vehicle, start_stop: { ...vehicle.start_stop, enabled } }); edit(true); }} />
           {vehicle.start_stop.enabled && <div className="form-grid">
             <Numeric label="Minimum stop before shutdown (s)" help="The engine turns off only at stops at least this long. Shorter stops keep it idling." value={vehicle.start_stop.minimum_stop_s} min={0} max={60} disabled={readOnly}
@@ -240,7 +247,8 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
           <Field label="Gear ratios (first to highest)" help="Reduction ratios inside the gearbox, separated by commas. Enter them in order from first gear to the highest gear."><input value={ratios} disabled={readOnly} onChange={e => { setRatios(e.target.value); edit(true); }} /></Field>
           <div className="form-grid">{([
             ["primary_ratio", "Primary reduction", 0.1, 20], ["final_ratio", "Final drive ratio", 0.1, 20],
-            ["efficiency", "Drive efficiency", 0.5, 1], ["shift_time_s", "Shift time (s)", 0.1, 2],
+            ["efficiency", "Drive efficiency", 0.5, 1], ["drag_nm", "Gearbox drag (N·m)", 0, 50], ["drag_nm_per_krpm", "Drag per 1,000 RPM (N·m)", 0, 10],
+            ["shift_time_s", "Shift time (s)", 0.1, 2],
             ["click_time_s", "Open-clutch gear click (s)", 0.05, 2], ["clutch_capacity_nm", "Clutch capacity (Nm)", 0.1, 3000], ["clutch_engage_s", "Clutch engagement (s)", 0, 1],
           ] as const).map(([key, label, min, max]) => <Numeric key={key} label={label} help={parameterHelp[key]} value={vehicle.drivetrain[key]} min={min} max={max} disabled={readOnly}
             change={value => { if (value !== null) patch("drivetrain", { [key]: value }); }} />)}</div>

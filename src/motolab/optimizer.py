@@ -33,6 +33,7 @@ from .physics import (
     clamp,
     drive_limits,
     estimate_curve,
+    gearbox_drag,
     overall_ratios,
     road_loads,
     rpm_per_mps,
@@ -42,7 +43,7 @@ from .signal_cycle import Cycle, amber_seconds
 from .signal_policy import PolicyGraph, Signal, price_policy
 from .solver_adapter import PathProblem, PathSolution, solve_path
 
-MODEL_VERSION = "spatial-physics-v8"
+MODEL_VERSION = "spatial-physics-v9"
 OPTIMIZER_VERSION = "spatial-path-v20"
 SHIFT_COST_S = 0.25
 MIN_ENGAGED_S = 0.35  # drive left in an interval that holds a whole gear shift
@@ -368,7 +369,11 @@ class RouteModel:
         if settings.corner_threshold is not None:
             self.corner_threshold = settings.corner_threshold
         system = vehicle.engine.fuel_system
-        rated_rpm = max(curve.points, key=lambda p: p.torque_nm * p.rpm).rpm
+        rated_rpm = (
+            vehicle.engine.peak_power.rpm
+            if vehicle.engine.peak_power
+            else max(curve.points, key=lambda p: p.torque_nm * p.rpm).rpm
+        )
         fraction = settings.lug_ceiling_fraction
         if fraction is None:
             fraction = system.lug_ceiling_fraction
@@ -812,6 +817,9 @@ class RouteModel:
         index = np.asarray(index)
         return {key: values[index] for key, values in self.road.items()}
 
+    def _drag(self, rpm: Numeric) -> Numeric:
+        return gearbox_drag(self.vehicle.drivetrain, rpm)
+
     def _held(
         self,
         index: int | np.ndarray,
@@ -850,7 +858,7 @@ class RouteModel:
         efficiency = vehicle.drivetrain.efficiency
         ratio = self.mode_ratio[mode]
         rpm = mean * self.mode_factor[mode]
-        crank = self.crank_inertia * ratio * acceleration
+        crank = self.crank_inertia * ratio * acceleration + self._drag(rpm)
         demand = (
             np.full(np.broadcast(force, rpm).shape, -1e9)
             if closed
@@ -1006,7 +1014,7 @@ class RouteModel:
             acceleration = (v1**2 - v0**2) / (2 * length)
             rpm, air = mean * factor, mean + road["headwind"]
             torque = self.engine.torque(1.0, rpm, road["density"])
-            torque = torque * np.clip((redline - rpm) / 150, 0, 1)
+            torque = torque * np.clip((redline - rpm) / 150, 0, 1) - self._drag(rpm)
             share = np.maximum(0, 1 - gap * mean / length)
             return (
                 (torque - crank * acceleration) * lever * share
@@ -1676,10 +1684,12 @@ class RouteModel:
         efficiency = self.vehicle.drivetrain.efficiency
         engine = self.vehicle.engine
         demand = force / (ratio * efficiency)
+        # The gearbox still turns slowly here: its drag takes the low-speed value.
+        demand = demand + self._drag(0.0)
         locked_demand = demand + self.crank_inertia * ratio * acceleration
         # Uphill launches may need to hold a moving speed through a short
         # interval before the next discrete speed becomes reachable.
-        moving = (v1 >= v0) & (demand >= 0)
+        moving = (v1 >= v0) & (force >= 0)
         base = (
             allowed
             & moving
@@ -1879,7 +1889,7 @@ class RouteModel:
             rpm = mean_speed * factor
             # Damp high-RPM drive near the governor.
             governor = np.clip((engine.redline_rpm - rpm) / 150, 0, 1)
-            crank_torque = self.crank_inertia * ratio * acceleration
+            crank_torque = self.crank_inertia * ratio * acceleration + self._drag(rpm)
             usable_rpm = (
                 (v0 * factor <= engine.redline_rpm)
                 & (v1 * factor <= engine.redline_rpm)
@@ -2369,7 +2379,7 @@ def _plan_result(
             launch_slip = max(0, min(duration, lock_time) - delay)
             launch_torque = drive / (
                 model.wheel_torque_ratios[0] * vehicle.drivetrain.efficiency
-            )
+            ) + model._drag(0.0)
             slip_start = v0 * factor
             slip_end = min(launch_rpm, v1 * factor)
             heat += (

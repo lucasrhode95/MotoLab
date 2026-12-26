@@ -4,7 +4,7 @@ MotoLab simulates motorcycle riding plans on routes selected on a map or set up 
 and an economy, performance, or balanced objective. The simulator estimates the
 speed, gear changes, fuel use, and travel time for a solver-selected riding plan.
 The bundled reference motorcycle is the Brazilian Haojue Chopper Road 150.
-The bundled reference car is the Brazilian Hyundai HB20 1.6 AT 2018, modeled with a manual gearbox.
+The bundled cars are the Hyundai HB20 1.6 (manual and automatic) and the Volkswagen Fusca 1600.
 
 The application runs offline and saves drafts and immutable run snapshots
 locally. Static routes and results use JSON. Vehicle profiles use YAML. Python

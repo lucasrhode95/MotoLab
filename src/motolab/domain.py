@@ -123,13 +123,16 @@ class FrictionMep(Input):
 
 class Engine(Input):
     displacement_cc: Annotated[float, Field(ge=20, le=8500)]
+    cylinders: Annotated[int, Field(ge=1, le=16)]
+    compression_ratio: Annotated[float, Field(ge=4, le=18)]
     idle_rpm: Annotated[float, Field(ge=400, le=4000)]
     redline_rpm: Annotated[float, Field(gt=400, le=24000)]
     peak_power: CatalogPower | None = None
     peak_torque: CatalogTorque | None = None
     samples: list[TorqueSample] = Field(default_factory=list, max_length=200)
     fuel_system: FuelSystem = Field(default_factory=Carburetor)
-    indicated_efficiency: Annotated[float, Field(ge=0.15, le=0.5)] = 0.32
+    # A measured value. Blank estimates it from the compression and cylinder size.
+    indicated_efficiency: Annotated[float, Field(ge=0.15, le=0.5)] | None = None
     friction: FrictionMep = Field(default_factory=FrictionMep)
     closed_pumping_mep_bar: Annotated[float, Field(ge=0, le=1.0)] = 0.8
     crank_inertia_kg_m2: Annotated[float, Field(gt=0, le=1)] = 0.006
@@ -143,7 +146,11 @@ class Drivetrain(Input):
     gears: list[Annotated[float, Field(ge=0.25, le=10)]] = Field(
         min_length=1, max_length=10
     )
+    # Share of the torque that survives the loaded gears, chain and joints.
     efficiency: Annotated[float, Field(ge=0.5, le=1)] = 0.91
+    # Oil churning and bearings: torque lost at the gearbox input at any load.
+    drag_nm: Annotated[float, Field(ge=0, le=50)] = 0
+    drag_nm_per_krpm: Annotated[float, Field(ge=0, le=10)] = 0
     shift_time_s: Annotated[float, Field(ge=0.1, le=2)] = 0.35
     click_time_s: Annotated[float, Field(ge=0.05, le=2)] = 0.25
     clutch_capacity_nm: Annotated[float, Field(gt=0, le=3000)] = 16

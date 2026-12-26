@@ -23,11 +23,13 @@ injection. The optimizer talks to the engine only through
   measurements are unverified.
   [Haojue owner's manual](https://haojuemotos.com.br/storage/manual-proprietario/MANUAL-DO-PROPRIETARIO-HAOJUE-CHOPPER-ROAD-150.pdf)
   · [Haojue catalog](https://haojuemotos.com.br/storage/catalogos/CONHECA-A-CHOPPER-ROAD-150.pdf).
-- The bounded linear torque estimator keeps the two catalog anchors and
-  compatible extra crankshaft measurements. It interpolates net torque and
-  caps inferred values by the supplied torque and power envelope. The idle
-  and redline anchors are estimated when measurements are unavailable. A
-  sample-only profile requires measurements at both modeled RPM endpoints.
+- The full-throttle torque curve comes from the two catalog peaks. Between
+  idle and peak power it is a parabola with its top at peak torque, and never
+  below a line from 60% of that torque at idle. An engine that EPA measured
+  follows this shape within 10%. Crankshaft measurements replace the estimate
+  over the range they cover. A profile without catalog peaks needs measurements
+  at idle and at maximum RPM.
+  [EPA engine and gearbox tests](https://doi.org/10.4271/2015-01-1140).
 - The model uses dry air and barometric pressure with a standard lapse rate
   between −500 m and 5,000 m. A supplied pressure series overrides the
   barometric approximation. The road load uses signed wind-relative drag,
@@ -62,9 +64,14 @@ fuel              = x · imep_full · V_d · rpm / 120 / (η_i · LHV) · φ(x)
   idle charge at idle RPM. That charge sets the lowest fired torque at every
   speed. Idle fuel follows from friction, pumping and efficiency with no
   separate constant (about 0.16 L/h for the Haojue).
-- Fuel burns at a constant gross indicated efficiency `η_i` (0.32) with the
-  fuel's lower heating value (38.4 MJ/kg for Brazilian E30 gasoline by a mass
-  mixing rule). The equivalence ratio `φ` is supplied by the fuel system.
+- Fuel burns at a constant gross indicated efficiency `η_i` with the fuel's
+  lower heating value (38.4 MJ/kg for Brazilian E30 gasoline by a mass mixing
+  rule). The efficiency follows from two catalog values, the compression ratio
+  `r` and the volume of one cylinder `V`:
+  `η_i = (1 − r^−0.27) · (1 − 0.17 · (0.5 L / V)^⅓)`. The first factor is the
+  ideal cycle. The second is heat lost to the walls, which weighs more in a
+  small cylinder. It gives 0.34 for the Haojue, 0.40 for the HB20 and 0.34 for
+  the Fusca. A measured value can replace it. The equivalence ratio `φ` is supplied by the fuel system.
   Fuel beyond stoichiometric adds no torque.
 - Light load is inefficient for the physical reason it is in a throttled
   engine: friction and pumping take a larger share. The Haojue carburetor
@@ -118,17 +125,12 @@ cold that narrowed when warm.
   (rear) or the whole normal load (all). Acceleration therefore reduces the
   traction of a front-drive car. The wheelie guard on the front normal force
   applies to both kinds.
-- The bundled Hyundai HB20 1.6 AT 2018 is a manual-shift approximation. The
-  automatic gearbox is not modeled: the driver picks gears freely, shifts take
-  0.4 s and the clutch-slip launch stands in for the torque converter. Its
-  gear ratios, drag area, rolling coefficient, inertias and weight distribution
-  are assumptions listed in the profile's sources. A coupled shift costs the
-  drivetrain's fixed clutch engagement (0.28 s on the bike, 0.05 s on the HB20),
-  the crank's synchronization time and the shift time. A hard 0–100 km/h run
-  takes 10.7 s with the high-RPM threshold at 100%, and 11.7 s with the default
-  85%, where the plan shifts earlier. The same physics stepped in time instead
-  of distance takes 10.9 s, and the catalog says 11.0 s on gasoline. Steady cruise on a flat road burns about 20 km/L at 80 km/h and
-  14.5 km/L at 110 km/h, on the optimistic side of real-world figures.
+- The gearbox loses torque in two ways. A share goes to the loaded gears, chain
+  and joints (`efficiency`). A fixed part goes to oil and bearings at any load
+  (`drag_nm` plus `drag_nm_per_krpm`). The fixed part matters most in light
+  driving. The Haojue keeps both in one efficiency of 0.91, because its
+  telemetry could not separate them.
+- The bundled HB20 automatic is still driven like a manual gearbox.
 - A standing start can select 1,800, 2,250, 3,000, 4,500 or 6,000 RPM on the
   bundled bike. The graph charges time and fuel for the initial spin-up.
   It holds the chosen RPM while the clutch slips until the gearbox catches up.
@@ -581,6 +583,32 @@ fuel, a standing start, and a rolling finish. These are model predictions.
 | Hills, 4.5 km | On | Economy | 365.4 | 93.7 | 32.4 |
 | Hills, 4.5 km | Off | Economy | 638.9 | 65.5 | 19.8 |
 | Downhill, 1 km | Off | Economy | 70.3 | 3.2 | 77.4 |
+
+## Cars against official figures
+
+The bundled cars use catalog data and general estimates. Nothing was tuned to
+make these numbers match, except the wall-heat constant, which was fitted to a
+different engine. `tests/test_official_figures.py` repeats the comparison.
+
+| Car | Figure | Official | Model |
+| --- | --- | ---: | ---: |
+| HB20 1.6 manual | 0 to 100 km/h | 9.7 s | 10.3 s |
+| HB20 1.6 manual | Top speed | 185 km/h | 204 km/h |
+| Solaris 1.6 manual | European test, city | 8.0 L/100 km | 7.4 L/100 km |
+| Solaris 1.6 manual | European test, road | 4.8 L/100 km | 5.4 L/100 km |
+| Solaris 1.6 manual | European test, overall | 6.0 L/100 km | 6.1 L/100 km |
+| Fusca 1600 | 0 to 100 km/h | 18.3 s | 18.6 s |
+| Fusca 1600 | Top speed | 138 km/h | 135 km/h |
+
+- The Solaris has the HB20's engine and gearbox type. It stands in because the
+  European test (NEDC) can be rebuilt exactly from straight lines, and the
+  Brazilian one cannot.
+- The official test starts with a cold engine. The model is always warm, which
+  explains the lower city figure.
+- The model overestimates the HB20's top speed by 10%.
+- The Fusca's fuel use is not confirmed. The model gives about 11 km/L at a
+  steady 100 km/h. Magazine tests from the 1970s report 9.8 km/L on the road and
+  6 to 7 km/L in the city.
 
 ## Riding strategy study
 

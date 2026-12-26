@@ -11,6 +11,7 @@ from .domain import (
     RPM_TO_RAD_S,
     TORQUE_UNITS,
     CarChassis,
+    Drivetrain,
     Engine,
     Fuel,
     FuelInjection,
@@ -22,7 +23,8 @@ from .domain import (
 
 G = 9.80665
 AIR_REFERENCE = 101325 / (287.05 * 288.15)
-CURVE_METHOD = "bounded-linear-v1"
+CURVE_METHOD = "catalog-parabola-v1"
+CURVE_POINTS = 24
 
 
 def clamp(value: float, lower: float, upper: float) -> float:
@@ -51,6 +53,29 @@ class TorqueCurve:
             np.minimum(np.interp(rpm, rpms, torques), self.max_torque_nm),
             self.max_power_w / (rpm * RPM_TO_RAD_S),
         )
+
+
+def _below_peak_power(
+    rpm: float, engine: Engine, peak_rpm: float, peak_torque: float, torque: float
+) -> float:
+    """Full-load torque between idle and peak power, from the catalog peaks.
+
+    A parabola with its top at peak torque passes through the torque at peak
+    power. Far below its peak a tuned engine holds up better than that, so the
+    curve stays above a line from 60% of the peak torque at idle. A 2.5 L engine
+    that EPA measured (SAE 2015-01-1140, Fig. 4 and 15) follows the higher of
+    the two within 10%.
+    """
+    parabola = peak_torque
+    if engine.peak_power.rpm > peak_rpm:
+        away = (rpm - peak_rpm) / (engine.peak_power.rpm - peak_rpm)
+        parabola -= (peak_torque - torque) * away**2
+    if rpm >= peak_rpm:
+        return parabola
+    line = peak_torque * (
+        1 - 0.4 * (peak_rpm - rpm) / max(peak_rpm - engine.idle_rpm, 1)
+    )
+    return max(parabola, line)
 
 
 def estimate_curve(engine: Engine) -> TorqueCurve:
@@ -90,18 +115,30 @@ def estimate_curve(engine: Engine) -> TorqueCurve:
                 raise ValueError(
                     f"Crankshaft data at {point.rpm:g} RPM exceeds a catalog peak"
                 )
-        add_if_missing = (
-            (engine.idle_rpm, 0.55 * catalog_torque),
-            (
+        points.setdefault(
+            engine.redline_rpm,
+            CurvePoint(
                 engine.redline_rpm,
                 min(
                     0.68 * catalog_torque,
                     0.86 * catalog_power / (engine.redline_rpm * RPM_TO_RAD_S),
                 ),
+                "inferred",
             ),
         )
-        for rpm, torque in add_if_missing:
-            points.setdefault(rpm, CurvePoint(rpm, torque, "inferred"))
+        # Samples replace the estimate over the range they cover.
+        measured = [sample.rpm for sample in engine.samples]
+        for rpm in np.linspace(engine.idle_rpm, power.rpm, CURVE_POINTS):
+            if not measured or not min(measured) <= rpm <= max(measured):
+                torque = min(
+                    _below_peak_power(
+                        float(rpm), engine, peak.rpm, catalog_torque, at_peak_power
+                    ),
+                    catalog_power / (rpm * RPM_TO_RAD_S),
+                )
+                points.setdefault(
+                    float(rpm), CurvePoint(float(rpm), torque, "inferred")
+                )
     elif engine.idle_rpm not in points or engine.redline_rpm not in points:
         raise ValueError(
             "A sample-only curve needs measurements at idle RPM and maximum RPM"
@@ -163,6 +200,27 @@ def road_loads(road: LocalRoad, vehicle: Vehicle, speed: float, mass: float) -> 
     )
 
 
+def indicated_efficiency(engine: Engine) -> float:
+    """Share of the fuel's energy that reaches the pistons, before friction.
+
+    The first factor is the ideal fuel-air cycle at this compression. The
+    second is the heat lost to the walls, which weighs more in a small cylinder
+    because it has more wall for its volume. The 0.17 fits EPA's measured fuel
+    map of a 2.5 L engine (SAE 2015-01-1140, Fig. 10), which the model then
+    follows within 4% on average.
+    """
+    if engine.indicated_efficiency is not None:
+        return engine.indicated_efficiency
+    litres = engine.displacement_cc / engine.cylinders / 1000
+    walls = 0.17 * (0.5 / litres) ** (1 / 3)
+    return (1 - engine.compression_ratio**-0.27) * (1 - walls)
+
+
+def gearbox_drag(drivetrain: Drivetrain, rpm: Numeric) -> Numeric:
+    """Torque lost at the gearbox input whatever the load, in newton metres."""
+    return drivetrain.drag_nm + drivetrain.drag_nm_per_krpm * rpm / 1000
+
+
 class EngineModel:
     """Warm four-stroke engine shared by every fuel system.
 
@@ -185,7 +243,9 @@ class EngineModel:
         self.fuel_cut_rpm = self.system.fuel_cut_rpm if self.injected else None
         self.mep_to_torque = engine.displacement_cc * 1e-6 / (4 * pi)
         self.pumping = engine.closed_pumping_mep_bar * 1e5
-        self.energy = engine.indicated_efficiency * fuel.lower_heating_value_mj_kg * 1e6
+        self.energy = (
+            indicated_efficiency(engine) * fuel.lower_heating_value_mj_kg * 1e6
+        )
         self.idle_losses = self.fmep(engine.idle_rpm) + self.pumping
         self.idle_imep = self._full_imep(
             engine.idle_rpm, AIR_REFERENCE, self.fmep(engine.idle_rpm)

@@ -4,6 +4,8 @@ name: Hyundai HB20 1.6 AT 2018 (manual-shift model)
 description: Brazilian Hyundai HB20 hatch, Gamma 1.6 flex, 6-speed automatic. Modeled as a manual gearbox with a short shift time and clutch-slip launches that stand in for the torque converter. Gasoline figures.
 engine:
   displacement_cc: 1591
+  cylinders: 4
+  compression_ratio: 12
   idle_rpm: 750
   redline_rpm: 6500
   peak_power: {value: 122, unit: cv, rpm: 6000}
@@ -11,16 +13,17 @@ engine:
   fuel_system:
     kind: injection
     fuel_cut_rpm: 1400
-  indicated_efficiency: 0.34
   friction: {constant_bar: 0.6, per_krpm_bar: 0.10, per_krpm2_bar: 0.012}
   closed_pumping_mep_bar: 0.8
   crank_inertia_kg_m2: 0.12
-  accessory_power_w: 400
+  accessory_power_w: 450
 drivetrain:
   primary_ratio: 1.0
-  final_ratio: 2.937
+  final_ratio: 3.27
   gears: [4.400, 2.726, 1.834, 1.392, 1.000, 0.772]
-  efficiency: 0.90
+  efficiency: 0.95
+  drag_nm: 4.0
+  drag_nm_per_krpm: 0.5
   shift_time_s: 0.4
   click_time_s: 0.2
   clutch_capacity_nm: 240
@@ -35,8 +38,8 @@ chassis:
   wheelbase_m: 2.5
   rear_share: 0.40
   cg_height_m: 0.5
-  drag_area_m2: 0.66
-  rolling_coefficient: 0.013
+  drag_area_m2: 0.69
+  rolling_coefficient: 0.011
   grip_coefficient: 0.85
   brake_limit_mps2: 8
   drive_axle: front
@@ -53,7 +56,10 @@ sources: |-
 
   Curb mass of 1,071 kg is from third-party listings, which disagree (1,071 / 1,115 / 1,120 kg). Hyundai does not publish it in these documents. The reference fuel is an assumed 90% fill of the tank.
 
-  Assumed, not sourced: the gear ratios (4.400 / 2.726 / 1.834 / 1.392 / 1.000 / 0.772) and final drive 2.937 are the Hyundai Accent A6GF1 listing, the same gearbox family. Drag area (Cd about 0.32, frontal area about 2.05 m²), rolling coefficient, wheel inertia, crank inertia, friction, indicated efficiency, accessory power, clutch capacity, clutch engagement time (0.05 s), shift time, weight distribution, CG height and grip are estimates for a small front-drive hatch.
+  Gear ratios and final drive 3.27: listing of the 2020 HB20 1.6 automatic.
+  https://www.autoo.com.br/hyundai/hb20/2020/launch-edition-16-16v-flex-automatico-4p/
+
+  Drag area from a drag coefficient of 0.33 and a frontal area of 2.1 m² (fichacompleta.com.br). Assumed, not sourced: rolling coefficient, wheel inertia, crank inertia, friction, gearbox losses, accessory power, clutch capacity, clutch engagement time (0.05 s), shift time, weight distribution, CG height and grip are estimates for a small front-drive hatch.
 
   The fuel is Brazilian gasoline C (about 27% ethanol); density and heating value are computed from a gasoline/ethanol blend.
 
