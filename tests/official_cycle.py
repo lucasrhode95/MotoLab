@@ -14,6 +14,7 @@ from motolab.physics import (
     AIR_REFERENCE,
     EngineModel,
     G,
+    cold_engine_excess,
     drive_limits,
     estimate_curve,
     gearbox_drag,
@@ -75,18 +76,37 @@ def manual_flow(vehicle: Vehicle, mass: float) -> Callable[[float, float], float
 
 
 def litres_per_100_km(
-    vehicle: Vehicle, flow: Callable[[float, float], float]
+    vehicle: Vehicle, flow: Callable[[float, float], float], *, cold=False
 ) -> tuple[float, float, float]:
     """City, road and combined consumption on the NEDC."""
-    totals = []
+    idle = flow(0.0, 0.0)
+
+    def burned(trace: np.ndarray) -> list[float]:
+        middle, change = (trace[1:] + trace[:-1]) / 2, np.diff(trace)
+        return [flow(v, rate) if v else idle for v, rate in zip(middle, change)]
+
+    return _consumption(vehicle, burned, cold)
+
+
+def _consumption(
+    vehicle: Vehicle, burned: Callable[[np.ndarray], list[float]], cold: bool
+) -> tuple[float, float, float]:
+    """Litres per 100 km from the fuel of each second of a cycle, in kg.
+
+    The city cycle runs four times and then the road cycle once. A cold test
+    starts at 23 °C, within the 20 to 30 °C the regulation allows.
+    """
+    totals, driven = [], 0.0
     for cycle, repeats in ((CITY, 4), (ROAD, 1)):
         trace = speeds(cycle)
-        middle, change = (trace[1:] + trace[:-1]) / 2, np.diff(trace)
-        idle = flow(0.0, 0.0)
-        fuel = sum(
-            flow(speed, rate) if speed else idle for speed, rate in zip(middle, change)
-        )
-        totals.append((repeats * fuel, repeats * middle.sum()))
+        warm = np.array(burned(trace))
+        steps = np.cumsum((trace[1:] + trace[:-1]) / 2)
+        fuel = 0.0
+        for _ in range(repeats):
+            extra = [cold_engine_excess(driven + d, 296.15) for d in steps]
+            fuel += float(warm @ (1 + cold * np.array(extra)))
+            driven += steps[-1]
+        totals.append((fuel, repeats * steps[-1]))
     totals.append(tuple(np.sum(totals, axis=0)))
     return tuple(
         fuel / vehicle.fuel.density_kg_l / metres * 1e5 for fuel, metres in totals
@@ -142,29 +162,26 @@ def top_speed_kph(vehicle: Vehicle, mass: float) -> float:
 
 
 def automatic_litres_per_100_km(
-    vehicle: Vehicle, mass: float
+    vehicle: Vehicle, mass: float, *, cold=False
 ) -> tuple[float, float, float]:
     """The same test with the gearbox's own shift map, second by second."""
     model = automatic_model(vehicle, mass)
-    totals = []
-    for cycle, repeats in ((CITY, 4), (ROAD, 1)):
-        trace = speeds(cycle)
-        gear, fuel = np.array([1]), 0.0
+
+    def burned(trace: np.ndarray) -> list[float]:
+        gear, fuel = np.array([1]), []
         for start, end in zip(trace, trace[1:]):
             if start == end == 0:
-                fuel += float(model._idle_flow(AIR_REFERENCE))
+                fuel.append(float(model._idle_flow(AIR_REFERENCE)))
                 gear = np.array([1])
                 continue
             v0, v1 = np.array([start]), np.array([end])
             road = {**model._road_arrays(0), "length": (v0 + v1) / 2}
             mean, _, force = model._force(road, v0, v1)
             gear = model._settle(gear, v0, model._pedal(force, mean))
-            fuel += float(model._ride(road, v0, v1, gear).fuel[0])
-        totals.append((repeats * fuel, repeats * (trace[1:] + trace[:-1]).sum() / 2))
-    totals.append(tuple(np.sum(totals, axis=0)))
-    return tuple(
-        fuel / vehicle.fuel.density_kg_l / metres * 1e5 for fuel, metres in totals
-    )
+            fuel.append(float(model._ride(road, v0, v1, gear).fuel[0]))
+        return fuel
+
+    return _consumption(vehicle, burned, cold)
 
 
 def automatic_model(vehicle: Vehicle, mass: float) -> AutomaticModel:
