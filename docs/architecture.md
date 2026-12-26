@@ -189,6 +189,7 @@ The server listens only on this computer.
 | `POST /api/routes/validate`, `/search`, `/preview` | Check a route, find an address, draw a path |
 | `POST /api/routes/imports`, `GET /api/routes/imports/{id}` | Build a route and follow it |
 | `GET`, `POST /api/vehicles`, `PUT /api/vehicles/{id}` | List and save vehicles |
+| `GET /api/vehicles/starters` | Vehicles and parts a new profile starts from |
 | `GET /api/settings/defaults` | Default settings |
 
 ## Progress of a run

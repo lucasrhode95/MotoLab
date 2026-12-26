@@ -187,6 +187,18 @@ The plan follows the average speed of each road. On a route from the map, that i
   20 to 35 minutes for the city trips above, against 15 to 29.
 - **Roads without a mapped limit** keep an estimate by type of road, whatever you choose.
 
+## The vehicle
+
+Every figure below belongs to the vehicle, and you can change it in **Vehicle**.
+
+- **What makers publish** you type in: displacement, power, ratios, mass.
+- **What they rarely publish** has a starting value under **Figures makers rarely
+  publish**. It comes from tests of another engine or gearbox. The help of each field
+  says which. The [list of sources](research.md) says how far to trust it.
+- **Sizes** have no default, such as the wheelbase or the weight of the flywheel. A
+  figure from another vehicle would be wrong without anyone noticing. A new profile
+  starts from a small motorcycle or car to edit.
+
 ## The engine
 
 One model serves every four-stroke engine. It needs only what a catalogue lists.
@@ -195,7 +207,8 @@ One model serves every four-stroke engine. It needs only what a catalogue lists.
 full-throttle curve. Between idle and peak power it is a parabola with its top at
 peak torque, and never below a line from 60% of that torque at idle. An engine
 [measured by the EPA](https://doi.org/10.4271/2015-01-1140) follows this shape
-within 10%. Real measurements replace the estimate where they exist.
+within 10%. You can change the 60%, and how far torque and power fall at the maximum
+RPM. Real measurements replace the estimate where they exist.
 
 **Fuel.** Burning fuel pushes the pistons. Friction, pumping air past the
 throttle and the alternator take their share first. The rest reaches the gearbox:
@@ -208,7 +221,7 @@ fuel burned × efficiency = work at the crankshaft + friction + pumping + altern
   the useful work shrinks. This one fact explains most eco-driving advice.
 - **Efficiency** follows from the compression ratio `r` and the volume of one
   cylinder `V`. Small cylinders lose more heat to their walls:
-  `(1 − r^−0.27) · (1 − 0.17 · (0.5 L / V)^⅓)`. It gives 34% for the motorcycle,
+  `(1 − r^−0.27) · (1 − w · (0.5 L / V)^⅓)`. The wall loss `w` starts at 17%. It gives 34% for the motorcycle,
   40% for the HB20 and 34% for the Fusca.
 - **Friction** grows with engine speed, as measured by
   [Patton, Nitschke and Heywood](https://doi.org/10.4271/890836).
@@ -232,7 +245,9 @@ burns while it warms up. It is off by default.
 - **Colder air costs more:** 17% on a 5 km trip at 10 °C, and 24% at 0 °C.
 - **The numbers are averages of European petrol cars,** from the
   [EMEP/EEA guidebook](https://unfccc.int/sites/default/files/resource/Manuel%20Copert%205.pdf),
-  tables 3-38 and 3-39. For a motorcycle they are a guess.
+  tables 3-38 and 3-39. For a motorcycle they are a guess. Three figures of the engine
+  set them: the extra fuel at 0 °C, the temperature that needs no extra, and the
+  distance to warm up.
 - **Only fuel changes.** A cold engine keeps its power, and a cold gearbox its losses.
 
 ### Carburettor or injection
@@ -287,17 +302,18 @@ The driver has only the accelerator and the brake. The car picks the gear.
 - **Torque converter.** It replaces the clutch. The engine spins faster than the
   gearbox and gains torque in exchange, up to 1.9 times when moving off. The rest
   becomes heat.
-- **Lock-up.** From second gear and 1,200 RPM up, the converter locks and wastes
+- **Lock-up.** From second gear and 1,200 RPM up on the HB20, the converter locks and wastes
   nothing. A closed throttle can then cut the fuel.
-- **Shift map.** A light foot shifts up near 1,650 RPM. A heavy foot holds each
+- **Shift map.** A light foot shifts the HB20 up near 1,650 RPM. A heavy foot holds each
   gear longer.
 - **Kickdown.** If the gear is too weak, the gearbox drops to a stronger one.
 - **Waiting in Drive** burns more than waiting in neutral, because the engine
   pushes against the stopped car.
 
-The converter curves and shift map come from a
-[GM six-speed measured by the EPA](https://doi.org/10.4271/2015-01-1140), scaled
-to each car. Shifts take no time in the model, which flatters full-throttle starts.
+Each car has its own converter curve, shift map and lock-up gear. Makers rarely publish
+them, so they start from a
+[GM six-speed measured by the EPA](https://doi.org/10.4271/2015-01-1140), scaled to
+the car. You can edit both tables in **Vehicle → Drivetrain**. Shifts take no time in the model, which flatters full-throttle starts.
 
 ## What "best" means
 
