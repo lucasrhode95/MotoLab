@@ -11,6 +11,7 @@ from typing import NamedTuple
 import numpy as np
 from numba import njit, prange
 
+from ...compiled import compiled, formula
 from .cycle import AMBER, GREEN, RED
 
 
@@ -38,7 +39,7 @@ NO_HANDOVER = Handover(
 )
 
 
-@njit(cache=True, error_model="numpy")
+@formula
 def _after_change(
     clocks: Clocks,
     axis: int,
@@ -80,7 +81,7 @@ def _after_change(
     return base * (1 + layout[axis, 5]) + end - ticks - 1
 
 
-@njit(cache=True, error_model="numpy")
+@formula
 def _advance(
     source: np.ndarray,
     target: np.ndarray,
@@ -155,7 +156,7 @@ def _advance(
             base += span * inner
 
 
-@njit(cache=True, error_model="numpy")
+@formula
 def _hand_over(
     source: np.ndarray,
     target: np.ndarray,
@@ -185,7 +186,7 @@ def _hand_over(
     return blocks * states * inner
 
 
-@njit(cache=True, error_model="numpy")
+@formula
 def _expect(
     source: np.ndarray,
     buffers: np.ndarray,
@@ -246,93 +247,75 @@ def _expect(
         first = False
 
 
-@njit(cache=True, error_model="numpy")
-def _relax_node(
-    tail: int,
+class Moves(NamedTuple):
+    """The edges from one station to another, sorted so that work can be shared.
+
+    What the lights may do during an edge depends on both speeds and the time,
+    not on the gears. A run holds the edges that agree on those: they leave at
+    one speed, reach one node and take equally long.
+    """
+
+    ids: np.ndarray
+    tails: np.ndarray
+    heads: np.ndarray
+    runs: np.ndarray  # where each run starts, and the end
+    speeds: np.ndarray  # the runs where each starting speed starts, and the end
+    ticks: np.ndarray  # whole ticks by run, and the rest
+    fractions: np.ndarray
+
+
+def share_moves(
     ids: np.ndarray,
+    tails: np.ndarray,
     heads: np.ndarray,
-    ticks: np.ndarray,
-    fractions: np.ndarray,
-    prices: np.ndarray,
-    seconds: np.ndarray,
-    fuel: np.ndarray,
-    onward: np.ndarray,
-    best: np.ndarray,
-    choices: np.ndarray,
     speeds: np.ndarray,
-    length: float,
-    braking: float,
-    clocks: Clocks,
-    handover: Handover,
+    ticks: np.ndarray,
+) -> Moves:
+    """Sort edges into runs. ``speeds`` go by node and ``ticks`` by edge."""
+    start = speeds[tails]
+    order = np.lexsort((ticks, heads, start))
+    ids, tails, heads, start, ticks = (
+        values[order] for values in (ids, tails, heads, start, ticks)
+    )
+    faster = np.diff(start) > 0
+    new = faster | (np.diff(heads) != 0) | (np.diff(ticks) != 0)
+    runs = np.r_[0, np.flatnonzero(new) + 1, len(ids)]
+    first_runs = np.searchsorted(runs, np.flatnonzero(faster) + 1)
+    ticks = ticks[runs[:-1]]
+    whole = np.floor(ticks + 1e-10).astype(np.int32)
+    return Moves(
+        ids,
+        tails,
+        heads,
+        runs,
+        np.r_[0, first_runs, len(runs) - 1],
+        whole,
+        np.maximum(0.0, ticks - whole),
+    )
+
+
+@formula
+def _keep_cheaper(
+    price: float, onward: np.ndarray, costs: np.ndarray, choices: np.ndarray, edge: int
 ) -> None:
-    """Keep the cheapest of one node's edges for every light state."""
-    states = best.shape[2]
-    buffers = np.empty((3, max(states, onward.shape[2])))
-    expected = np.empty(states)
-    costs = best[tail, 0]
-    improved = np.full(states, -1)
-    for index in range(len(ids)):
-        head, price = heads[index], prices[ids[index]]
-        _expect(
-            onward[head, 0],
-            buffers,
-            expected,
-            clocks,
-            handover,
-            ticks[index],
-            fractions[index],
-            speeds[tail],
-            speeds[head],
-            length,
-            braking,
-            False,
-            np.inf,
-        )
-        for state in range(states):
-            value = price + expected[state]
-            if value < costs[state]:
-                costs[state] = value
-                improved[state] = index
-    # Time and fuel are only needed for the edges that were kept.
-    for state in range(states):
-        index = improved[state]
-        if index < 0:
-            continue
-        head, edge = heads[index], ids[index]
-        for total in range(1, 4):
-            _expect(
-                onward[head, total],
-                buffers,
-                expected,
-                clocks,
-                handover,
-                ticks[index],
-                fractions[index],
-                speeds[tail],
-                speeds[head],
-                length,
-                braking,
-                total == 3,
-                0.0,
-            )
-            added = seconds[edge] if total == 1 else fuel[edge]
-            for other in range(state, states):
-                if improved[other] == index:
-                    best[tail, total, other] = added + expected[other]
-        for other in range(state, states):
-            if improved[other] == index:
-                choices[tail, other] = edge
-                improved[other] = -1
+    for state in range(len(costs)):
+        value = price + onward[state]
+        if value < costs[state]:
+            costs[state] = value
+            choices[state] = edge
+
+
+@formula
+def _holds(choices: np.ndarray, edge: int) -> bool:
+    for state in range(len(choices)):
+        if choices[state] == edge:
+            return True
+    return False
 
 
 @njit(cache=True, error_model="numpy", parallel=True)
 def relax(
-    ids: np.ndarray,
-    heads: np.ndarray,
-    tails: np.ndarray,
-    starts: np.ndarray,
-    ticks: np.ndarray,
-    fractions: np.ndarray,
+    moves: Moves,
     prices: np.ndarray,
     seconds: np.ndarray,
     fuel: np.ndarray,
@@ -347,32 +330,76 @@ def relax(
 ) -> None:
     """Keep the cheapest edge to one station for every node and light state.
 
-    ``starts`` splits the edges between their ``tails``. ``onward`` and ``best``
-    hold score, time, fuel and worst fuel by node and state.
+    ``onward`` and ``best`` hold score, time, fuel and worst fuel by node and
+    state.
     """
-    for group in prange(len(tails)):
-        first, last = starts[group], starts[group + 1]
-        _relax_node(
-            tails[group],
-            ids[first:last],
-            heads[first:last],
-            ticks[first:last],
-            fractions[first:last],
-            prices,
-            seconds,
-            fuel,
-            onward,
-            best,
-            choices,
-            speeds,
-            length,
-            braking,
-            clocks,
-            handover,
-        )
+    ids, tails, heads, runs = moves.ids, moves.tails, moves.heads, moves.runs
+    states = best.shape[2]
+    # Edges that leave at different speeds never share a node.
+    for group in prange(len(moves.speeds) - 1):
+        buffers = np.empty((3, max(states, onward.shape[2])))
+        expected = np.empty(states)
+        for keeping in (True, False):
+            for run in range(moves.speeds[group], moves.speeds[group + 1]):
+                first, last = runs[run], runs[run + 1]
+                head, v0 = heads[first], speeds[tails[first]]
+                if keeping:
+                    _expect(
+                        onward[head, 0],
+                        buffers,
+                        expected,
+                        clocks,
+                        handover,
+                        moves.ticks[run],
+                        moves.fractions[run],
+                        v0,
+                        speeds[head],
+                        length,
+                        braking,
+                        False,
+                        np.inf,
+                    )
+                    for at in range(first, last):
+                        edge = ids[at]
+                        _keep_cheaper(
+                            prices[edge],
+                            expected,
+                            best[tails[at], 0],
+                            choices[tails[at]],
+                            edge,
+                        )
+                    continue
+                # Time and fuel are only needed for the edges that were kept.
+                kept = False
+                for at in range(first, last):
+                    kept = kept or _holds(choices[tails[at]], ids[at])
+                if not kept:
+                    continue
+                for part in range(1, 4):
+                    _expect(
+                        onward[head, part],
+                        buffers,
+                        expected,
+                        clocks,
+                        handover,
+                        moves.ticks[run],
+                        moves.fractions[run],
+                        v0,
+                        speeds[head],
+                        length,
+                        braking,
+                        part == 3,
+                        0.0,
+                    )
+                    for at in range(first, last):
+                        edge, tail = ids[at], tails[at]
+                        added = seconds[edge] if part == 1 else fuel[edge]
+                        for state in range(states):
+                            if choices[tail, state] == edge:
+                                best[tail, part, state] = added + expected[state]
 
 
-@njit(cache=True, error_model="numpy")
+@compiled
 def relax_shortcuts(
     ids: np.ndarray,
     tails: np.ndarray,
@@ -392,7 +419,7 @@ def relax_shortcuts(
                 choices[tail, state] = ids[index]
 
 
-@njit(cache=True, error_model="numpy")
+@compiled
 def advance_waiting(rows: np.ndarray, clocks: Clocks, ticks: int) -> np.ndarray:
     """Expected totals of nodes that stand still for ``ticks``."""
     result = np.empty_like(rows)

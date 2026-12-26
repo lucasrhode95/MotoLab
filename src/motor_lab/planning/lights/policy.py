@@ -26,6 +26,7 @@ from .kernel import (
     advance_waiting,
     relax,
     relax_shortcuts,
+    share_moves,
 )
 from .pricing import PolicyGraph, Signal
 
@@ -201,7 +202,7 @@ class CyclePolicy:
             dest - stage for stage, layer in enumerate(graph.layers) for dest in layer
         )
         self.dead_reveal = signals[0].base.reveal
-        self.edge_ticks = {}
+        self.moves = {}
         self.edge_clocks = {}
         self.initial_variants = {}
         self.replay_kernels = {}
@@ -387,7 +388,7 @@ class CyclePolicy:
         totals = np.zeros((graph.size, 4, prod(shape)))
         totals[:, 0] = np.inf
         chosen = np.full((graph.size, prod(shape)), -1, dtype=np.int32)
-        for dest, (ids, tail, head, unique, start) in graph.layers[stage].items():
+        for dest, (ids, tail, head) in graph.layers[stage].items():
             if dest == stage:
                 continue
             clocks, handover, axes = self._edge_context(stage, dest)
@@ -398,18 +399,13 @@ class CyclePolicy:
                 onward = onward.transpose(0, 1, *(axis + 2 for axis in axes))
                 onward = np.ascontiguousarray(onward).reshape(graph.size, 4, -1)
             key = stage, dest
-            if key not in self.edge_ticks:
-                duration = edges.time_s[ids] / self.bucket_s
+            if key not in self.moves:
+                ticks = edges.time_s[ids] / self.bucket_s
                 if not len(clocks.layout):
-                    duration = np.zeros(len(ids))
-                ticks = np.floor(duration + 1e-10).astype(np.int32)
-                self.edge_ticks[key] = ticks, np.maximum(0.0, duration - ticks)
+                    ticks = np.zeros(len(ids))
+                self.moves[key] = share_moves(ids, tail, head, self.speeds, ticks)
             relax(
-                ids,
-                head,
-                unique,
-                start,
-                *self.edge_ticks[key],
+                self.moves[key],
                 price,
                 edges.time_s,
                 edges.fuel_kg,
@@ -425,14 +421,14 @@ class CyclePolicy:
         shortcuts = graph.layers[stage].get(stage)
         if stop is None:
             if shortcuts:
-                relax_shortcuts(*shortcuts[:3], price, totals, chosen)
+                relax_shortcuts(*shortcuts, price, totals, chosen)
             return totals, chosen
         # A light that shows green allows only some of the launches.
         variants = []
         for stopped in (False, True):
             values, taken = totals.copy(), chosen.copy()
             if shortcuts:
-                ids, tail, head = shortcuts[:3]
+                ids, tail, head = shortcuts
                 if not stopped and graph.open_launch is not None:
                     keep = graph.open_launch(tail, head)
                     ids, tail, head = ids[keep], tail[keep], head[keep]
