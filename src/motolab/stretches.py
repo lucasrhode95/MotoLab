@@ -189,6 +189,8 @@ def _stretch_settings(settings: Settings, stretch: Stretch) -> Settings:
         changes["start_speed_mps"] = begin.speed_mps
     if end:
         changes["finish"] = "rolling"
+    if settings.cold_start_m is not None:
+        changes["cold_start_m"] = settings.cold_start_m + stretch.start_m
     return settings.model_copy(update=changes)
 
 

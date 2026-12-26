@@ -27,6 +27,7 @@ from .physics import (
     G,
     Loads,
     TorqueCurve,
+    cold_engine_excess,
     drive_limits,
     gearbox_drag,
     overall_ratios,
@@ -519,9 +520,15 @@ class RouteModel:
             arrival, departure = events_at.get(right), events_at.get(left)
             stops = arrival is not None and arrival.always_stops
             loads = road_loads(road, self.vehicle, 0, self.mass)
+            burn = 1.0
+            if settings.cold_start_m is not None:
+                driven = settings.cold_start_m + midpoint
+                burn += cold_engine_excess(driven, road.temperature_k)
             wait = None
             if departure is not None and departure.always_stops:
-                wait = self._stop_fuel(_fixed_wait(departure, settings), loads.density)
+                wait = self._stop_fuel(
+                    _fixed_wait(departure, settings), loads.density, burn
+                )
                 self.waits[index] = wait
             self.segments.append(
                 (
@@ -534,6 +541,7 @@ class RouteModel:
                     wait,
                     road.curvature_per_m,
                     grip_scale,
+                    burn,
                 )
             )
         chassis = self.vehicle.chassis
@@ -563,6 +571,8 @@ class RouteModel:
             "normal": np.array([seg[1].normal_n for seg in self.segments]),
             "curvature": np.array([seg[7] for seg in self.segments]),
             "grip_scale": np.array([seg[8] for seg in self.segments]),
+            # Fuel burned for each unit a warm engine would burn.
+            "burn": np.array([seg[9] for seg in self.segments]),
             "grip": np.array(
                 [
                     chassis.grip_coefficient * seg[1].normal_n * seg[8]
@@ -583,7 +593,8 @@ class RouteModel:
                 ],
                 dtype=float,
             )
-        self.road["idle_flow"] = self._idle_flow(self.road["density"])
+        idle_flow = self._idle_flow(self.road["density"])
+        self.road["idle_flow"] = idle_flow * self.road["burn"]
         wave_heads = {}
         for event in route.events:
             if event.wave:
@@ -692,11 +703,12 @@ class RouteModel:
         slopes = 10 * ratios / self.goal
         return slopes, -5 * ratios**2 - slopes * self.goal
 
-    def _stop_fuel(self, seconds: float, density: float) -> Wait:
+    def _stop_fuel(self, seconds: float, density: float, burn: float) -> Wait:
         start_stop = self.vehicle.start_stop
         off = start_stop.enabled and seconds >= start_stop.minimum_stop_s
         burning = start_stop.restart_fuel_idle_s if off else seconds
-        return Wait(seconds, float(self._idle_flow(density)) * burning, off)
+        flow = float(self._idle_flow(density)) * burn
+        return Wait(seconds, flow * burning, off)
 
     def brake_cost(
         self, force: Numeric, capacity: Numeric, duration: Numeric
@@ -882,6 +894,7 @@ class RouteModel:
         if brake_only:
             return brake
         _, load, flow = operation
+        flow = flow * road["burn"]
         coupled = np.where(engaged, share, 0.0) * duration
         fuel = flow * coupled + road["idle_flow"] * (duration - coupled)
         load = np.where(engaged, load, 0.0)
@@ -1792,6 +1805,7 @@ class RouteModel:
         traction: np.ndarray,
         front: np.ndarray,
         density: float,
+        burn: float,
         band: Band | None,
         starting: bool,
     ) -> Iterator[Edges]:
@@ -1846,6 +1860,7 @@ class RouteModel:
             _, _, locked_flow = self.engine.operate(
                 locked_rpm[k], locked_demand[k], density
             )
+            flow, locked_flow = flow * burn, locked_flow * burn
             elapsed, fuel = travel.copy(), flow * slip + locked_flow * (travel - slip)
             # The throttle opens once, as the launch leaves rest.
             opening = np.where(starting | (start <= STOP_SPEED + 1e-9), load, 0.0)
@@ -1855,7 +1870,7 @@ class RouteModel:
             if starting:
                 rev_time, rev_fuel = self.spin_up(rpm, density)
                 elapsed += rev_time
-                fuel += rev_fuel
+                fuel += rev_fuel * burn
                 tracking += self.tracking_cost(start, start, rev_time, band)
             costs = (
                 (tracking + self.time_weight * elapsed) / self.time_scale
@@ -1990,6 +2005,7 @@ class RouteModel:
         wait: Wait | None,
         curvature: float,
         grip_scale: float,
+        burn: float,
         pairs: SpeedPairs,
         *,
         starting: bool,
@@ -2017,7 +2033,7 @@ class RouteModel:
         engine = vehicle.engine
         density = loads.density
         efficiency = vehicle.drivetrain.efficiency
-        idle_flow = float(self._idle_flow(density))
+        idle_flow = float(self._idle_flow(density)) * burn
         blocks = []
         valid_open = allowed & (force <= 0)
         coasting = np.flatnonzero(valid_open)
@@ -2109,6 +2125,7 @@ class RouteModel:
                     continue
                 demand, rpm_k = demand[k], rpm[k]
                 shaft, load, flow = self.engine.operate(rpm_k, demand, density)
+                flow = flow * burn
                 wheel = shaft - crank_torque[k]
                 drive = wheel * ratio * np.where(wheel >= 0, efficiency, 1 / efficiency)
                 work_k = work[k] if np.ndim(work) else work
@@ -2176,6 +2193,7 @@ class RouteModel:
                 traction,
                 front,
                 density,
+                burn,
                 band,
                 starting,
             )

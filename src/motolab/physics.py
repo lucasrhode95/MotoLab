@@ -216,6 +216,24 @@ def indicated_efficiency(engine: Engine) -> float:
     return (1 - engine.compression_ratio**-0.27) * (1 - walls)
 
 
+def cold_engine_excess(distance_m: float, temperature_k: float) -> float:
+    """Extra share of fuel burned at a distance from a cold start.
+
+    The EMEP/EEA guidebook (COPERT, 1.A.3.b) says how much more a cold petrol
+    car burns, and which share of a trip of ``km`` counts as cold:
+
+        ratio = 1.47 - 0.009 t
+        share = 0.6474 - 0.02545 km - (0.00974 - 0.000385 km) t
+
+    with ``t`` the air temperature from -10 to 30 °C. The slope of ``km · share``
+    is the coldness at one point of the road. It reaches zero near 12.7 km.
+    """
+    celsius = clamp(temperature_k - 273.15, -10, 30)
+    km = distance_m / 1000
+    coldness = 0.6474 - 0.0509 * km - (0.00974 - 0.00077 * km) * celsius
+    return (0.47 - 0.009 * celsius) * max(0.0, coldness)
+
+
 def gearbox_drag(drivetrain: Gearing, rpm: Numeric) -> Numeric:
     """Torque lost at the gearbox input whatever the load, in newton metres."""
     return drivetrain.drag_nm + drivetrain.drag_nm_per_krpm * rpm / 1000

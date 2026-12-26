@@ -728,6 +728,9 @@ class Settings(Input):
     drying_time_hours: Annotated[float, Field(gt=0, le=48)] = 2
     payload_kg: Annotated[float, Field(ge=0, le=600)] = 80
     initial_fuel_l: Annotated[float, Field(gt=0, le=200)] | None = 10
+    # Distance driven since a cold start when the route begins. 0 starts with a
+    # cold engine, None with a warm one.
+    cold_start_m: Annotated[float, Field(ge=0)] | None = None
     use_speed_targets: bool = True
     # Off: the run ignores the route's traffic lights, stop signs and give-way signs.
     use_events: bool = True

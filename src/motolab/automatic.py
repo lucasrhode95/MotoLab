@@ -255,7 +255,7 @@ class AutomaticModel(RouteModel):
         slip = load_torque * middle - torque * speeds[0]
         return Ride(
             duration,
-            flow * duration,
+            flow * road["burn"] * duration,
             load,
             drive - force,
             drive,
@@ -298,6 +298,7 @@ class AutomaticModel(RouteModel):
         wait: Wait | None,
         curvature: float,
         grip_scale: float,
+        burn: float,
         pairs: SpeedPairs,
         *,
         starting: bool,
@@ -329,6 +330,7 @@ class AutomaticModel(RouteModel):
             "length": length,
             "headwind": headwind,
             "density": loads.density,
+            "burn": burn,
             "resist": loads.grade_n + loads.rolling_n,
             "drag": 0.5 * loads.density * self.vehicle.chassis.drag_area_m2,
         }

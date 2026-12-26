@@ -280,6 +280,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
     objectiveLabel[savedSettings.objective],
     `driver: ${customized(savedSettings, defaults, simulationGroups.Driver) ? "custom" : "default"}`,
     roadCondition,
+    `${savedSettings.cold_start_m === null ? "warm" : "cold"} engine`,
     `solver: ${customized(savedSettings, defaults, simulationGroups.Solver) ? "custom" : "defaults"}`,
   ].join(" · ");
   const speedSeries: Series[] = [{ key: "v", label: "Speed", color: chartColors[0],

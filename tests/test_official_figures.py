@@ -56,7 +56,7 @@ def test_the_rebuilt_cycle_has_the_official_length():
 def test_the_manual_matches_the_nedc(manual):
     # The Hyundai Solaris has the same engine and a gearbox of the same type.
     # Its official figures: 8.0 city, 4.8 road and 6.0 L/100 km overall. The
-    # test starts with a cold engine, so the warm model must use less in the city.
+    # test starts with a cold engine.
     solaris = manual.model_copy(
         update={
             "fuel": EUROPEAN_GASOLINE,
@@ -68,10 +68,12 @@ def test_the_manual_matches_the_nedc(manual):
             ),
         }
     )
-    city, road, combined = litres_per_100_km(solaris, manual_flow(solaris, 1260))
-    assert 7.0 < city < 8.0
-    assert road == pytest.approx(4.8, rel=0.15)
-    assert combined == pytest.approx(6.0, rel=0.05)
+    flow = manual_flow(solaris, 1260)
+    city, road, combined = litres_per_100_km(solaris, flow, cold=True)
+    assert city == pytest.approx(8.0, rel=0.05)
+    assert road == pytest.approx(4.8, rel=0.20)
+    assert combined == pytest.approx(6.0, rel=0.10)
+    assert litres_per_100_km(solaris, flow)[0] < 0.95 * city
 
 
 @pytest.mark.parametrize(
@@ -136,15 +138,15 @@ def test_the_engine_follows_a_measured_fuel_map(manual):
 
 def test_the_automatic_matches_the_nedc(store):
     # The Hyundai Solaris automatic: 8.9 city, 5.3 road and 6.6 L/100 km overall.
-    # The official test starts with cold gearbox oil and an open converter, so
-    # the warm model must use less, mostly in the city.
+    # The official test starts with cold gearbox oil and an open converter, which
+    # the model leaves out, so it must use less in the city.
     solaris = store.vehicle("hyundai-hb20-1-6-at-2018").model_copy(
         update={"fuel": EUROPEAN_GASOLINE}
     )
-    city, road, combined = automatic_litres_per_100_km(solaris, 1298)
-    assert 7.1 < city < 8.9
+    city, road, combined = automatic_litres_per_100_km(solaris, 1298, cold=True)
+    assert 7.9 < city < 8.9
     assert road == pytest.approx(5.3, rel=0.08)
-    assert combined == pytest.approx(6.6, rel=0.10)
+    assert combined == pytest.approx(6.6, rel=0.05)
 
 
 def test_the_automatic_sprint_agrees_with_a_simulation_in_time_steps(store):

@@ -81,6 +81,7 @@ export type Settings = {
   stop_sign_wait_s: number;
   payload_kg: number;
   initial_fuel_l: number | null;
+  cold_start_m: number | null;
   use_speed_targets: boolean;
   use_events: boolean;
   fuel_weight: number;

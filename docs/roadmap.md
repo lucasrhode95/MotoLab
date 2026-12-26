@@ -4,8 +4,6 @@ Ordered by how much each item would improve the answers.
 
 ## Closer to reality
 
-- **Cold start.** The model is always warm. That is the main reason city
-  consumption comes out low, 8% to 16% in the European test.
 - **Measured fuel use for the bundled vehicles.** Fill-to-fill averages, or fuel flow
   at two or three steady speeds, would settle engine efficiency and friction. Those
   are the largest unknowns.
@@ -13,6 +11,8 @@ Ordered by how much each item would improve the answers.
   and while shifting. Without them, 0 to 100 km/h is 16% too quick.
 - **Traffic by time of day.** One share of the limit serves the whole route. City streets
   at rush hour are slower than highways at night.
+- **Cold start of motorcycles.** The extra fuel comes from cars. A small air-cooled engine
+  may warm up sooner.
 - **Give-way signs.** They are imported and have no effect yet.
 - **Banked curves and leaning,** if a trip ever needs them.
 

@@ -1,12 +1,12 @@
 import { RotateCcw } from "lucide-react";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Field, IconButton, Numeric } from "./inputs";
+import { Check, Field, IconButton, Numeric } from "./inputs";
 import { objectiveLabel } from "./model";
 import type { Objective, Settings } from "./model";
 
 export const simulationGroups = {
-  Trip: ["objective", "fuel_weight", "start_speed_mps", "finish", "payload_kg", "initial_fuel_l"],
+  Trip: ["objective", "fuel_weight", "start_speed_mps", "finish", "payload_kg", "initial_fuel_l", "cold_start_m"],
   Driver: ["launch_release_time_s", "launch_max_accel_mps2", "clutch_penalty_ml", "brake_threshold", "corner_threshold", "high_rpm_threshold", "lug_ceiling_fraction", "lug_load_threshold", "below_weight", "above_weight", "reference_weight", "reference_deadband"],
   "Road & weather": ["wet_grip_multiplier", "drying_time_hours"],
   "Traffic signals": ["event_visibility_m", "stop_deceleration_mps2", "traffic_light_cycle_s", "traffic_light_green_share", "traffic_light_wait_s", "stop_sign_wait_s"],
@@ -69,6 +69,9 @@ export function Advanced({ settings, defaults, tankCapacity, automatic, update }
           {numeric("payload_kg", "People and cargo (kg)", 0, 600, { help: "Everyone and everything on board besides the vehicle and its fuel, the driver included." })}
           {numeric("initial_fuel_l", "Starting fuel (L)", 0.001, 200, { optional: true, help: "Fuel in the tank at the start. It adds mass, and the plan cannot burn more than this. Blank ignores fuel mass and the fuel limit. Values above the tank capacity use the capacity." })}
         </div>
+        {field("cold_start_m", "Cold engine", <Check label="Cold engine at the start"
+          help="Adds the extra fuel a cold engine burns: about 13% when you set off at 20 °C, falling to nothing after 13 km. Colder air adds more. The numbers are averages of petrol cars. Leave it off to compare plans with a warm engine."
+          checked={settings.cold_start_m !== null} change={cold => set("cold_start_m", cold ? 0 : null)} />)}
         {tankCapacity !== undefined && (settings.initial_fuel_l ?? 0) > tankCapacity && <small>The simulation uses the {tankCapacity} L tank capacity.</small>}
       </>}
       {section === "Driver" && <>
