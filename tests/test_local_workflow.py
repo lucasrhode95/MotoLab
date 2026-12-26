@@ -3,10 +3,10 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from motolab.api import create_app
-from motolab.domain import Draft, Settings
-from motolab.optimizer import MODEL_VERSION
-from motolab.storage import Store, atomic_json, default_draft, read_json
+from motor_lab.api import create_app
+from motor_lab.domain import Draft, Settings
+from motor_lab.optimizer import MODEL_VERSION
+from motor_lab.storage import Store, atomic_json, default_draft, read_json
 
 
 def test_simulation_defaults_use_the_settings_schema(tmp_path):
@@ -27,7 +27,7 @@ def wait_for_result(api, path):
 
 
 def test_atomic_write_retries_when_windows_reader_holds_file(tmp_path, monkeypatch):
-    from motolab import storage
+    from motor_lab import storage
 
     path = tmp_path / "status.json"
     atomic_json(path, {"status": "queued"})
@@ -179,8 +179,8 @@ def test_deleting_a_project_archives_its_data(tmp_path):
 
 
 def test_switched_off_events_are_left_out_of_the_run(tmp_path):
-    from motolab.domain import RouteEvent
-    from motolab.storage import BUILTIN, make_request, simulated_route
+    from motor_lab.domain import RouteEvent
+    from motor_lab.storage import BUILTIN, make_request, simulated_route
 
     draft = default_draft()
     light = RouteEvent(

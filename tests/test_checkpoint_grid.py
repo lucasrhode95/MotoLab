@@ -8,13 +8,13 @@ one checkpoint off the grid.
 
 import pytest
 
-import motolab.domain as domain
-from motolab.domain import Draft, Route, RouteLookup, Settings
-from motolab.mesh import grid_route
-from motolab.optimizer import signal_events, solve
-from motolab.physics import estimate_curve
-from motolab.route_model import RouteModel
-from motolab.storage import BUILTIN, Store, simulated_route
+import motor_lab.domain as domain
+from motor_lab.domain import Draft, Route, RouteLookup, Settings
+from motor_lab.mesh import grid_route
+from motor_lab.optimizer import signal_events, solve
+from motor_lab.physics import estimate_curve
+from motor_lab.route_model import RouteModel
+from motor_lab.storage import BUILTIN, Store, simulated_route
 
 LENGTH = 1234.56
 

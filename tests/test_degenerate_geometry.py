@@ -11,9 +11,9 @@ import re
 
 import pytest
 
-from motolab.domain import Route, Settings
-from motolab.optimizer import solve
-from motolab.storage import BUILTIN, Store
+from motor_lab.domain import Route, Settings
+from motor_lab.optimizer import solve
+from motor_lab.storage import BUILTIN, Store
 
 OFFSETS = (0.0, 1e-6, 1e-3, 1e-2, 1.0)
 LENGTH = 300.0

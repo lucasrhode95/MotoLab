@@ -1,4 +1,4 @@
-"""Build a MotoLab route from a start and a destination on the map.
+"""Build a Motor Lab route from a start and a destination on the map.
 
 Providers fill in what the route model needs, and nothing downstream knows
 where the data came from:
@@ -44,7 +44,7 @@ OVERPASS_RETRY_STATUSES = (408, 429, 500, 502, 503, 504)
 ELEVATION_URL = "https://api.open-meteo.com/v1/elevation"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODER_URL = "https://photon.komoot.io/api/"
-USER_AGENT = "MotoLab route import"
+USER_AGENT = "Motor Lab route import"
 # Stops and route events this close are one place, and a stop this close to an
 # end of the route or to another stop leaves no road to drive between them.
 MIN_STOP_SPACING_M = 20.0
@@ -216,7 +216,7 @@ def _pasted_coordinates(query: str) -> dict[str, Any] | None:
 
 @lru_cache(maxsize=128)
 def search_places(query: str, near: Place | None) -> list[dict[str, Any]]:
-    """Return readable addresses from Photon in MotoLab coordinate order.
+    """Return readable addresses from Photon in Motor Lab coordinate order.
 
     A pasted coordinate pair is its own answer and never reaches the geocoder.
     """

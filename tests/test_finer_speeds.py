@@ -3,13 +3,13 @@
 import numpy as np
 import pytest
 
-import motolab.optimizer as optimizer
-import motolab.route_model as route_model
-from motolab.domain import Route, Settings, Vehicle
-from motolab.optimizer import solve
-from motolab.physics import estimate_curve
-from motolab.route_model import Corridor, Edges, RouteModel
-from motolab.storage import Store
+import motor_lab.optimizer as optimizer
+import motor_lab.route_model as route_model
+from motor_lab.domain import Route, Settings, Vehicle
+from motor_lab.optimizer import solve
+from motor_lab.physics import estimate_curve
+from motor_lab.route_model import Corridor, Edges, RouteModel
+from motor_lab.storage import Store
 
 
 @pytest.fixture(scope="module")

@@ -12,11 +12,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from motolab.cycle_policy import CyclePolicy, TimedSignal
-from motolab.domain import Route, Settings
-from motolab.optimizer import solve
-from motolab.signal_policy import PolicyGraph, Signal
-from motolab.storage import BUILTIN, Store
+from motor_lab.cycle_policy import CyclePolicy, TimedSignal
+from motor_lab.domain import Route, Settings
+from motor_lab.optimizer import solve
+from motor_lab.signal_policy import PolicyGraph, Signal
+from motor_lab.storage import BUILTIN, Store
 
 STATION = re.compile(r"at the ([0-9.]+) m visibility station")
 

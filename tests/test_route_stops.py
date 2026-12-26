@@ -6,12 +6,12 @@ from fastapi.testclient import TestClient
 from test_route_import import END, START, fake_provider
 from test_speed_band import finished
 
-from motolab import api as api_module
-from motolab import route_import
-from motolab.api import create_app
-from motolab.domain import Settings
-from motolab.optimizer import solve
-from motolab.route_import import (
+from motor_lab import api as api_module
+from motor_lab import route_import
+from motor_lab.api import create_app
+from motor_lab.domain import Settings
+from motor_lab.optimizer import solve
+from motor_lab.route_import import (
     ImportFailed,
     Stop,
     haversine,
@@ -19,7 +19,7 @@ from motolab.route_import import (
     join_legs,
     preview_route,
 )
-from motolab.storage import BUILTIN, Store
+from motor_lab.storage import BUILTIN, Store
 
 # The fake road has 41 points 0.0005° apart. Stops sit on road points.
 LONGITUDES = np.linspace(START.longitude, END.longitude, 41)

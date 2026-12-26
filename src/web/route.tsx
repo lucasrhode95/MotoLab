@@ -1118,7 +1118,7 @@ export function RouteEditor({ draft, change, openMap }: {
           : <button type="button" className="map-cta" onClick={openMap}>
             <RouteIcon aria-hidden="true" />
             <strong>Route from map</strong>
-            <span>Pick a start, a destination and any stops. MotoLab adds the roads, elevation, weather and traffic controls.</span>
+            <span>Pick a start, a destination and any stops. Motor Lab adds the roads, elevation, weather and traffic controls.</span>
             <small>Or skip this and enter the route by hand with the charts.</small>
           </button>}
       </section>

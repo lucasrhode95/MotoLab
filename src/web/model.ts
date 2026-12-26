@@ -289,7 +289,7 @@ export function downloadRoute(route: Route) {
   const url = URL.createObjectURL(file);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "motolab-route.json";
+  link.download = "motor-lab-route.json";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 500);
 }

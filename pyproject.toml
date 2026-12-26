@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "motolab"
+name = "lrh-motor-lab"
 version = "0.1.0"
 description = "Motorcycle physics, energy analysis, and riding strategy simulation"
 readme = "README.md"
@@ -24,7 +24,7 @@ dependencies = [
 ]
 
 [tool.setuptools.package-data]
-motolab = ["data/*.yaml", "data/*.json"]
+motor_lab = ["data/*.yaml", "data/*.json"]
 
 [dependency-groups]
 dev = [
@@ -35,7 +35,7 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["motolab", "motolab.*"]
+include = ["motor_lab", "motor_lab.*"]
 namespaces = false
 
 [tool.pytest.ini_options]

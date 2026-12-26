@@ -37,7 +37,7 @@ BUILTIN_VEHICLES = (
     "hyundai-hb20-1-6-mt-2018",
     "volkswagen-fusca-1600-1975",
 )
-DATA = files("motolab").joinpath("data")
+DATA = files("motor_lab").joinpath("data")
 PENDING = {"queued", "running"}
 PROGRESS_INTERVAL_S = 0.25
 LOGGER = logging.getLogger(__name__)
@@ -175,7 +175,7 @@ def _require_current_model(request: dict[str, Any]) -> None:
         or request["curve"]["method"] != CURVE_METHOD
     ):
         raise ValueError(
-            "This run was saved by an older version of MotoLab and can't be opened. "
+            "This run was saved by an older version of Motor Lab and can't be opened. "
             "Run the simulation again."
         )
 

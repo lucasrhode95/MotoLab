@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from motolab.domain import Route, Settings
-from motolab.optimizer import solve
-from motolab.storage import BUILTIN, Store
+from motor_lab.domain import Route, Settings
+from motor_lab.optimizer import solve
+from motor_lab.storage import BUILTIN, Store
 
 DATA = Path(__file__).parent / "data" / "light_on_limit_change.json"
 MILLIMETRE = 1e-3

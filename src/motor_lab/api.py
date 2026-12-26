@@ -205,7 +205,7 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
                 app.state.imports.close()
                 app.state.worker.close()
 
-    app = FastAPI(title="MotoLab local API", lifespan=lifespan)
+    app = FastAPI(title="Motor Lab local API", lifespan=lifespan)
 
     @app.middleware("http")
     async def local_origin(
@@ -224,7 +224,7 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
             and origin not in {f"http://{host}", f"https://{host}"}
         ):
             return JSONResponse(
-                {"detail": "MotoLab accepts requests from its own local origin."},
+                {"detail": "Motor Lab accepts requests from its own local origin."},
                 status_code=403,
             )
         return await call_next(request)
@@ -298,7 +298,7 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     def route(project: str, run: str) -> FileResponse:
         return FileResponse(
             store.run_folder(project, run) / "route.json",
-            filename="motolab-route.json",
+            filename="motor-lab-route.json",
             media_type="application/json",
         )
 

@@ -3,7 +3,7 @@ from math import pi
 import numpy as np
 import pytest
 
-from motolab.domain import (
+from motor_lab.domain import (
     RPM_TO_RAD_S,
     FuelInjection,
     LocalRoad,
@@ -12,8 +12,8 @@ from motolab.domain import (
     RouteLookup,
     Settings,
 )
-from motolab.optimizer import Tracking, solve
-from motolab.physics import (
+from motor_lab.optimizer import Tracking, solve
+from motor_lab.physics import (
     AIR_REFERENCE,
     EngineModel,
     G,
@@ -22,9 +22,9 @@ from motolab.physics import (
     road_loads,
     rpm_per_mps,
 )
-from motolab.route_model import CORNER_GRIP_LIMIT, SHIFT_COST_S, RouteModel
-from motolab.solver_adapter import PathProblem, solve_path
-from motolab.storage import BUILTIN, Store, read_route, read_vehicle
+from motor_lab.route_model import CORNER_GRIP_LIMIT, SHIFT_COST_S, RouteModel
+from motor_lab.solver_adapter import PathProblem, solve_path
+from motor_lab.storage import BUILTIN, Store, read_route, read_vehicle
 
 # The flat route carries no speed targets; these tests use the 30/50/70 km/h band.
 FLAT_BAND = {
@@ -369,7 +369,7 @@ def test_glides_split_by_start_station_match_one_pass(vehicle):
 
 
 def test_oversized_grid_fails_before_the_full_glide_pass(vehicle, monkeypatch):
-    from motolab import route_model
+    from motor_lab import route_model
 
     model = RouteModel(
         flat_route(), vehicle, Settings(), estimate_curve(vehicle.engine)
@@ -1339,7 +1339,7 @@ def test_clutch_cycle_penalty_trades_fuel_for_fewer_cycles(vehicle):
 
 
 def test_long_routes_coarsen_the_grid(vehicle, monkeypatch):
-    import motolab.route_model as route_model
+    import motor_lab.route_model as route_model
 
     monkeypatch.setattr(route_model, "MAX_TRANSITIONS", 150_000)
     route = Route.model_validate(

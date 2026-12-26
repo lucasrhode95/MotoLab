@@ -6,11 +6,11 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from motolab import storage
-from motolab.api import create_app
-from motolab.domain import Route, Settings
-from motolab.optimizer import solve
-from motolab.storage import BUILTIN, Store
+from motor_lab import storage
+from motor_lab.api import create_app
+from motor_lab.domain import Route, Settings
+from motor_lab.optimizer import solve
+from motor_lab.storage import BUILTIN, Store
 
 MAX_CALLS_PER_STAGE = 250
 

@@ -1,6 +1,6 @@
 # How the code is organised
 
-MotoLab is a local web app: a Python server that does the maths and a React page
+Motor Lab is a local web app: a Python server that does the maths and a React page
 that edits inputs and draws results. Everything runs on your computer. Only
 building a route from the map needs the internet.
 

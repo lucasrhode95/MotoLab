@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from motolab.api import create_app
-from motolab.domain import RouteLookup, Settings
-from motolab.optimizer import solve
-from motolab.route_import import (
+from motor_lab.api import create_app
+from motor_lab.domain import RouteLookup, Settings
+from motor_lab.optimizer import solve
+from motor_lab.route_import import (
     ELEVATION_SPACING_M,
     MAX_GRADE,
     RATE_LIMIT_RETRIES,
@@ -27,7 +27,7 @@ from motolab.route_import import (
     route_track,
     smooth_elevation,
 )
-from motolab.storage import BUILTIN, Store
+from motor_lab.storage import BUILTIN, Store
 
 START, END = Place(-23.5000, -46.6000), Place(-23.5000, -46.5800)  # ~2 km east
 
@@ -62,7 +62,7 @@ def test_address_search_maps_full_label_and_coordinates(tmp_path, monkeypatch):
             ]
         }
 
-    monkeypatch.setattr("motolab.route_import.fetch_json", fetch)
+    monkeypatch.setattr("motor_lab.route_import.fetch_json", fetch)
     with TestClient(create_app(tmp_path)) as client:
         response = client.post(
             "/api/routes/search",
@@ -177,7 +177,7 @@ def test_elevation_smoothing_removes_spikes_and_caps_grade():
 
 
 def test_route_events_use_osm_node_order_merge_signals_and_filter_direction():
-    from motolab.route_import import route_events
+    from motor_lab.route_import import route_events
 
     annotation = {
         "distance": [50.0, 20.0, 100.0, 100.0, 200.0],
@@ -205,7 +205,7 @@ def test_route_events_use_osm_node_order_merge_signals_and_filter_direction():
 
 
 def test_signalized_crossing_uses_short_cycle_estimate():
-    from motolab.route_import import route_events
+    from motor_lab.route_import import route_events
 
     events = route_events(
         {"distance": [100.0, 100.0], "nodes": [1, 2, 3]},
@@ -227,7 +227,7 @@ def test_signalized_crossing_uses_short_cycle_estimate():
 
 
 def test_route_events_are_stored_to_the_centimetre_like_points():
-    from motolab.route_import import route_events
+    from motor_lab.route_import import route_events
 
     def imported(tags):
         return route_events(
@@ -241,7 +241,7 @@ def test_route_events_are_stored_to_the_centimetre_like_points():
 
 
 def test_mapped_limits_keep_boundaries_and_travel_direction():
-    from motolab.route_import import mapped_speed_limits, speed_bands, usual_pace
+    from motor_lab.route_import import mapped_speed_limits, speed_bands, usual_pace
 
     annotation = {"nodes": [1, 2, 3, 4, 5], "distance": [120.25, 90, 40, 31]}
     overpass = {
@@ -307,7 +307,7 @@ def test_mapped_limits_keep_boundaries_and_travel_direction():
 
 
 def test_mapped_limits_become_minimum_and_maximum_points():
-    from motolab.route_import import limit_targets
+    from motor_lab.route_import import limit_targets
 
     assert limit_targets(
         [
@@ -335,8 +335,8 @@ def test_mapped_limits_become_minimum_and_maximum_points():
 
 
 def test_imported_pace_outside_band_does_not_move_limit():
-    from motolab.domain import Route
-    from motolab.storage import route_data
+    from motor_lab.domain import Route
+    from motor_lab.storage import route_data
 
     route = Route.model_validate(
         {
@@ -394,7 +394,7 @@ def test_overpass_failure_keeps_route_and_reports_warning():
 
 
 def test_overpass_retries_node_query_on_mirror(monkeypatch):
-    from motolab import route_import
+    from motor_lab import route_import
 
     attempts = []
 
@@ -426,7 +426,7 @@ file or directory /opt/osm/db//osm3s_osm_base Unix_Socket::7 </p>
 def test_overpass_names_every_failed_server(monkeypatch):
     from urllib.error import HTTPError, URLError
 
-    from motolab import route_import
+    from motor_lab import route_import
 
     servers = [url for url, _ in route_import.OVERPASS_SERVERS]
     notes = []
@@ -461,7 +461,7 @@ def test_overpass_names_every_failed_server(monkeypatch):
 def test_overpass_stops_when_the_query_is_rejected(monkeypatch):
     from urllib.error import HTTPError
 
-    from motolab import route_import
+    from motor_lab import route_import
 
     attempts = []
 
@@ -598,7 +598,7 @@ def test_elevation_is_sampled_at_dem_resolution_and_interpolated():
 
 def test_long_route_elevation_is_capped_and_spread_evenly(monkeypatch):
     # A 2 km route with a 5-point cap stands in for a route over 54 km.
-    monkeypatch.setattr("motolab.route_import.ELEVATION_MAX_POINTS", 5)
+    monkeypatch.setattr("motor_lab.route_import.ELEVATION_MAX_POINTS", 5)
     route, asked, gaps = elevation_requests()
     assert len(asked) == 5
     assert gaps == pytest.approx(route.length_m / 4, rel=0.03)
@@ -616,7 +616,7 @@ def test_import_without_departure_skips_weather():
 
 
 def test_map_preview_reuses_road_path_for_import(monkeypatch):
-    from motolab import route_import
+    from motor_lab import route_import
 
     fake = fake_provider()
     monkeypatch.setattr(route_import, "fetch_json", fake)
@@ -648,7 +648,7 @@ MINUTELY = (
 
 def test_rate_limited_elevation_waits_a_minute_and_retries(monkeypatch):
     waits, notes = [], []
-    monkeypatch.setattr("motolab.route_import.sleep", waits.append)
+    monkeypatch.setattr("motor_lab.route_import.sleep", waits.append)
     provider, refused = fake_provider(), []
 
     def throttled(url, params):
@@ -673,7 +673,7 @@ def test_rate_limited_elevation_waits_a_minute_and_retries(monkeypatch):
 
 def test_rate_limit_that_persists_fails_the_import(monkeypatch):
     waits = []
-    monkeypatch.setattr("motolab.route_import.sleep", waits.append)
+    monkeypatch.setattr("motor_lab.route_import.sleep", waits.append)
     provider = fake_provider()
 
     def throttled(url, params):
@@ -689,7 +689,7 @@ def test_rate_limit_that_persists_fails_the_import(monkeypatch):
 @pytest.mark.parametrize("quota", ["Hourly", "Daily"])
 def test_a_spent_quota_fails_at_once(monkeypatch, quota):
     waits = []
-    monkeypatch.setattr("motolab.route_import.sleep", waits.append)
+    monkeypatch.setattr("motor_lab.route_import.sleep", waits.append)
     provider = fake_provider()
 
     def spent(url, params):
@@ -705,7 +705,7 @@ def test_a_spent_quota_fails_at_once(monkeypatch, quota):
 def test_http_429_is_reported_as_a_rate_limit(monkeypatch):
     from urllib.error import HTTPError
 
-    from motolab.route_import import ELEVATION_URL, fetch_json
+    from motor_lab.route_import import ELEVATION_URL, fetch_json
 
     def refuse(request, timeout):
         raise HTTPError(
@@ -718,7 +718,7 @@ def test_http_429_is_reported_as_a_rate_limit(monkeypatch):
             ),
         )
 
-    monkeypatch.setattr("motolab.route_import.urlopen", refuse)
+    monkeypatch.setattr("motor_lab.route_import.urlopen", refuse)
     with pytest.raises(RateLimited, match=MINUTELY):
         fetch_json(ELEVATION_URL, {"latitude": "0", "longitude": "0"})
 
@@ -739,7 +739,7 @@ def test_address_search_accepts_pasted_coordinates_without_a_lookup(
     def fetch(url, params):
         raise AssertionError("A coordinate pair needs no geocoder")
 
-    monkeypatch.setattr("motolab.route_import.fetch_json", fetch)
+    monkeypatch.setattr("motor_lab.route_import.fetch_json", fetch)
     with TestClient(create_app(tmp_path)) as client:
         response = client.post("/api/routes/search", json={"query": pasted})
     assert response.status_code == 200
@@ -767,7 +767,7 @@ def test_address_search_still_looks_up_text_that_is_not_a_coordinate_pair(
         asked.append(params["q"])
         return {"features": []}
 
-    monkeypatch.setattr("motolab.route_import.fetch_json", fetch)
+    monkeypatch.setattr("motor_lab.route_import.fetch_json", fetch)
     with TestClient(create_app(tmp_path)) as client:
         response = client.post("/api/routes/search", json={"query": text})
     assert response.json()["matches"] == []
@@ -790,7 +790,7 @@ def test_address_search_accepts_pasted_degrees_minutes_seconds(
     def fetch(url, params):
         raise AssertionError("A coordinate pair needs no geocoder")
 
-    monkeypatch.setattr("motolab.route_import.fetch_json", fetch)
+    monkeypatch.setattr("motor_lab.route_import.fetch_json", fetch)
     with TestClient(create_app(tmp_path)) as client:
         response = client.post("/api/routes/search", json={"query": pasted})
     (match,) = response.json()["matches"]
@@ -818,7 +818,7 @@ def test_address_search_still_looks_up_unusable_degrees_text(
         asked.append(params["q"])
         return {"features": []}
 
-    monkeypatch.setattr("motolab.route_import.fetch_json", fetch)
+    monkeypatch.setattr("motor_lab.route_import.fetch_json", fetch)
     with TestClient(create_app(tmp_path)) as client:
         response = client.post("/api/routes/search", json={"query": text})
     assert response.json()["matches"] == []

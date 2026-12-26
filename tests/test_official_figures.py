@@ -14,7 +14,7 @@ from official_cycle import (
     top_speed_kph,
 )
 
-from motolab.domain import (
+from motor_lab.domain import (
     CatalogPower,
     CatalogTorque,
     Fuel,
@@ -22,14 +22,14 @@ from motolab.domain import (
     Settings,
     Vehicle,
 )
-from motolab.optimizer import solve
-from motolab.physics import (
+from motor_lab.optimizer import solve
+from motor_lab.physics import (
     AIR_REFERENCE,
     EngineModel,
     estimate_curve,
     indicated_efficiency,
 )
-from motolab.storage import Store
+from motor_lab.storage import Store
 
 EUROPEAN_GASOLINE = Fuel(
     name="Test gasoline", density_kg_l=0.745, lower_heating_value_mj_kg=42.9

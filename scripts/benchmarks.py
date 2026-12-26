@@ -13,10 +13,10 @@ from typing import Any
 
 import numpy as np
 
-from motolab import stretches
-from motolab.domain import Route, Settings, Vehicle
-from motolab.optimizer import solve
-from motolab.physics import (
+from motor_lab import stretches
+from motor_lab.domain import Route, Settings, Vehicle
+from motor_lab.optimizer import solve
+from motor_lab.physics import (
     AIR_REFERENCE,
     EngineModel,
     G,
@@ -26,7 +26,7 @@ from motolab.physics import (
     overall_ratios,
     rpm_per_mps,
 )
-from motolab.storage import Store
+from motor_lab.storage import Store
 
 BIKE = "haojue-chopper-road-150"
 CAR = "hyundai-hb20-1-6-mt-2018"
