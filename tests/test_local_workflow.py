@@ -1,4 +1,5 @@
 import time
+from threading import Event, Thread
 
 import pytest
 from fastapi.testclient import TestClient
@@ -200,3 +201,29 @@ def test_switched_off_events_are_left_out_of_the_run(tmp_path):
     assert [event["distance_m"] for event in request["draft"]["route"]["events"]] == [
         500
     ]
+
+
+def test_status_reads_survive_concurrent_replacement(tmp_path):
+    path, done, errors = tmp_path / "status.json", Event(), []
+    atomic_json(path, {"n": 0})
+
+    def poll():
+        while not done.is_set():
+            try:
+                read_json(path)
+            except PermissionError as error:
+                errors.append(error)
+            done.wait(0.001)
+
+    readers = [Thread(target=poll, daemon=True) for _ in range(3)]
+    for reader in readers:
+        reader.start()
+    try:
+        for n in range(150):
+            atomic_json(path, {"n": n})
+    finally:
+        done.set()
+    for reader in readers:
+        reader.join()
+    assert not errors
+    assert read_json(path) == {"n": 149}

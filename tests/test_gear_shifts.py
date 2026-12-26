@@ -4,6 +4,7 @@ from itertools import pairwise
 
 import numpy as np
 import pytest
+from routes import make_route
 
 from motor_lab.physics.forces import drive_limits
 from motor_lab.physics.torque_curve import estimate_curve
@@ -13,20 +14,14 @@ from motor_lab.planning.solve import solve
 from motor_lab.planning.trace import path_rows
 from motor_lab.route import Route
 from motor_lab.settings import Settings
-from motor_lab.storage import Store
 from motor_lab.vehicles import Vehicle
 
 CAR, BIKE = "hyundai-hb20-1-6-mt-2018", "haojue-chopper-road-150"
 SPRINT = Settings(objective="performance", finish="rolling", high_rpm_threshold=1.0)
 
 
-@pytest.fixture(scope="module")
-def store(tmp_path_factory):
-    return Store(tmp_path_factory.mktemp("moto"))
-
-
 def flat(length: float) -> Route:
-    return Route.model_validate({"schema_version": 1, "length_m": length})
+    return make_route(length)
 
 
 def sprint_seconds(

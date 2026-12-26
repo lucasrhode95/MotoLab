@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from routes import light, make_route, stop_sign
 
 from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.planning import refine, route_model
@@ -10,13 +11,6 @@ from motor_lab.planning.manual import ManualModel
 from motor_lab.planning.solve import solve
 from motor_lab.route import Route
 from motor_lab.settings import Settings
-from motor_lab.storage import Store
-from motor_lab.vehicles import Vehicle
-
-
-@pytest.fixture(scope="module")
-def vehicle(tmp_path_factory) -> Vehicle:
-    return Store(tmp_path_factory.mktemp("store")).vehicle("haojue-chopper-road-150")
 
 
 def hilly(events: list[dict], waves: list[dict] | None = None, length=700) -> Route:
@@ -25,15 +19,7 @@ def hilly(events: list[dict], waves: list[dict] | None = None, length=700) -> Ro
         for x in range(0, length + 1, 100)
     ]
     points[0]["max_speed_mps"] = 50 / 3.6
-    return Route.model_validate(
-        {
-            "schema_version": 1,
-            "length_m": length,
-            "points": points,
-            "events": events,
-            "waves": waves or [],
-        }
-    )
+    return make_route(length, points=points, events=events, waves=waves or [])
 
 
 def test_a_corridor_follows_its_plans():
@@ -49,21 +35,21 @@ def test_a_corridor_follows_its_plans():
     ]
 
 
-def test_the_starting_grid_barely_changes_the_plan(vehicle):
-    route = hilly([{"distance_m": 400, "kind": "stop_sign"}])
+def test_the_starting_grid_barely_changes_the_plan(bike):
+    route = hilly([stop_sign(400)])
     scores = []
     for step in (0.5, 2.0):
         settings = Settings(speed_step_mps=step)
-        solver = solve(route, vehicle, settings)["solver"]
+        solver = solve(route, bike, settings)["solver"]
         assert solver["finest_speed_step_mps"] == refine.FINEST_SPEED_STEP
         assert solver["objective"] < solver["grid_objective"]
         scores.append(solver["objective"])
     assert scores[0] == pytest.approx(scores[1], rel=0.005)
 
 
-def test_a_corridor_that_does_not_fit_gets_narrower(vehicle, monkeypatch):
+def test_a_corridor_that_does_not_fit_gets_narrower(bike, monkeypatch):
     route, settings = hilly([]), Settings(speed_step_mps=1)
-    model = ManualModel(route, vehicle, settings, estimate_curve(vehicle.engine))
+    model = ManualModel(route, bike, settings, estimate_curve(bike.engine))
     plan = np.array([0.0, 100.0, 600.0, 700.0]), np.array([0.0, 12.0, 12.0, 0.35])
 
     def build() -> tuple[ManualModel, Edges]:
@@ -77,23 +63,17 @@ def test_a_corridor_that_does_not_fit_gets_narrower(vehicle, monkeypatch):
     assert len(fewer.tails) < len(edges.tails) / 2
 
 
-def test_lights_in_a_wave_replay_on_the_finer_grid(vehicle):
+def test_lights_in_a_wave_replay_on_the_finer_grid(bike):
     """Leaving a red light, the trip follows the plan for the green that began."""
     route = hilly(
         [
-            {
-                "distance_m": 250,
-                "kind": "traffic_light",
-                "wave": "A",
-                "cycle_s": 40,
-                "green_share": 0.4,
-            },
-            {"distance_m": 500, "kind": "traffic_light", "wave": "A"},
+            light(250, wave="A", cycle_s=40, green_share=0.4),
+            light(500, wave="A"),
         ],
         [{"name": "A", "speed_mps": 12}],
     )
     settings = Settings(speed_step_mps=1, signal_draws=1000, event_visibility_m=60)
-    result = solve(route, vehicle, settings)
+    result = solve(route, bike, settings)
     assert result["feasible"], result.get("reason")
     solver = result["solver"]
     assert solver["finest_speed_step_mps"] == refine.FINEST_LIGHT_STEP

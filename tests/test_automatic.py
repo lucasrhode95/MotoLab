@@ -5,6 +5,7 @@ from itertools import pairwise
 import numpy as np
 import pytest
 from pydantic import ValidationError
+from routes import light, stop_sign
 
 from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.planning.automatic import AutomaticModel, Converter
@@ -17,14 +18,10 @@ from motor_lab.vehicles import Vehicle, parse_vehicle
 
 
 @pytest.fixture(scope="module")
-def car(tmp_path_factory) -> Vehicle:
-    store = Store(tmp_path_factory.mktemp("automatic"))
-    return store.vehicle("hyundai-hb20-1-6-at-2018")
-
-
-@pytest.fixture(scope="module")
-def model(car: Vehicle) -> AutomaticModel:
-    return AutomaticModel(route(500), car, Settings(), estimate_curve(car.engine))
+def model(automatic: Vehicle) -> AutomaticModel:
+    return AutomaticModel(
+        route(500), automatic, Settings(), estimate_curve(automatic.engine)
+    )
 
 
 def route(length: float, speed: float = 60 / 3.6, **fields) -> Route:
@@ -42,17 +39,17 @@ def settle(model: AutomaticModel, gear: int, rpm: float, pedal: float) -> int:
     return int(model._settle(np.array([gear]), np.array([speed]), pedal)[0])
 
 
-def test_the_converter_stalls_where_the_vehicle_says(car):
-    curve = estimate_curve(car.engine)
-    converter = Converter(car.drivetrain, curve)
-    full = float(curve.at(car.drivetrain.stall_rpm))
-    speed, torque = converter.drive(0.0, full * car.drivetrain.stall_torque_ratio)
-    assert speed / RPM_TO_RAD_S == pytest.approx(car.drivetrain.stall_rpm)
+def test_the_converter_stalls_where_the_vehicle_says(automatic):
+    curve = estimate_curve(automatic.engine)
+    converter = Converter(automatic.drivetrain, curve)
+    full = float(curve.at(automatic.drivetrain.stall_rpm))
+    speed, torque = converter.drive(0.0, full * automatic.drivetrain.stall_torque_ratio)
+    assert speed / RPM_TO_RAD_S == pytest.approx(automatic.drivetrain.stall_rpm)
     assert torque == pytest.approx(full)
 
 
-def test_the_converter_never_makes_power(car):
-    converter = Converter(car.drivetrain, estimate_curve(car.engine))
+def test_the_converter_never_makes_power(automatic):
+    converter = Converter(automatic.drivetrain, estimate_curve(automatic.engine))
     speed, torque = np.meshgrid(np.linspace(0, 600, 60), np.linspace(0.1, 280, 60))
     engine_speed, engine_torque = converter.drive(speed, torque)
     assert np.all(engine_speed >= speed)
@@ -94,7 +91,7 @@ def test_waiting_in_drive_burns_more_than_neutral(model):
 @pytest.mark.parametrize(
     ("trip", "settings"),
     [
-        (route(1500, events=[{"kind": "stop_sign", "distance_m": 700}]), Settings()),
+        (route(1500, events=[stop_sign(700)]), Settings()),
         (
             route(
                 2000,
@@ -111,47 +108,47 @@ def test_waiting_in_drive_burns_more_than_neutral(model):
     ],
     ids=["stop", "hill", "half-metre steps", "rolling"],
 )
-def test_plans_follow_the_shift_map(car, trip, settings):
-    result = solve(trip, car, settings)
+def test_plans_follow_the_shift_map(automatic, trip, settings):
+    result = solve(trip, automatic, settings)
     assert result["feasible"], result.get("reason")
     # The gearbox decides: on the plan too, the map picks every gear.
-    model = AutomaticModel(trip, car, settings, estimate_curve(car.engine))
+    model = AutomaticModel(trip, automatic, settings, estimate_curve(automatic.engine))
     gears = [step["gear"] for step in result["plan"]]
     speeds = [step["start_speed_mps"] for step in result["plan"]]
     for (_, gear), speed in zip(pairwise([model.initial_gear, *gears]), speeds):
         rpm = speed * model.rpm_factors[gear - 1]
-        assert rpm <= car.engine.redline_rpm
+        assert rpm <= automatic.engine.redline_rpm
         assert gear == 1 or rpm >= 0.17 * model.rated_rpm
     factors = np.array(model.rpm_factors)
     for sample in result["rpm_trace"]:
-        assert sample["rpm"] >= car.engine.idle_rpm - 1e-6
+        assert sample["rpm"] >= automatic.engine.idle_rpm - 1e-6
         if sample["clutch"]:
             turning = sample["speed_mps"] * factors
             assert min(abs(turning - sample["rpm"])) < 1
 
 
-def test_an_automatic_uses_more_fuel_than_a_manual_in_traffic(car, tmp_path):
+def test_an_automatic_uses_more_fuel_than_a_manual_in_traffic(automatic, tmp_path):
     manual = Store(tmp_path).vehicle("hyundai-hb20-1-6-mt-2018")
-    events = [{"kind": "stop_sign", "distance_m": d} for d in (400, 900)]
+    events = [stop_sign(d) for d in (400, 900)]
     trip = route(1300, events=events)
     litres = [
         solve(trip, vehicle, Settings())["summary"]["fuel_l"]
-        for vehicle in (car, manual)
+        for vehicle in (automatic, manual)
     ]
     assert 1.05 < litres[0] / litres[1] < 1.6
 
 
-def test_lights_plan_with_an_automatic(car):
-    lights = [{"kind": "traffic_light", "distance_m": d} for d in (400, 800)]
-    result = solve(route(1200, events=lights), car, Settings(signal_draws=100))
+def test_lights_plan_with_an_automatic(automatic):
+    lights = [light(d) for d in (400, 800)]
+    result = solve(route(1200, events=lights), automatic, Settings(signal_draws=100))
     assert result["feasible"], result.get("reason")
     assert result["expected"]["fuel_l"] > 0
 
 
-def test_a_vehicle_must_say_which_gearbox_it_has(car, tmp_path):
+def test_a_vehicle_must_say_which_gearbox_it_has(automatic, tmp_path):
     bike = Store(tmp_path).vehicle("haojue-chopper-road-150").model_dump(mode="json")
-    data = car.model_dump(mode="json")
-    assert parse_vehicle(data) == car
+    data = automatic.model_dump(mode="json")
+    assert parse_vehicle(data) == automatic
     with pytest.raises(ValidationError):
         parse_vehicle({**bike, "drivetrain": data["drivetrain"]})
     with pytest.raises(ValidationError):

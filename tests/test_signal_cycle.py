@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from routes import light, make_route
 
 from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.planning.lights.cycle import (
@@ -21,7 +22,6 @@ from motor_lab.planning.lights.policy import CyclePolicy, TimedSignal, choose_cy
 from motor_lab.planning.lights.pricing import PolicyGraph, Signal
 from motor_lab.planning.replay import replay_draw
 from motor_lab.planning.solve import solve
-from motor_lab.route import Route
 from motor_lab.settings import Settings
 from motor_lab.storage import BUILTIN, Store
 
@@ -151,20 +151,11 @@ def test_compiled_clocks_match_an_enumeration_of_every_outcome(countdown):
 
 def test_cycle_replay_calibration_and_red_to_green(tmp_path):
     vehicle = Store(tmp_path).vehicle(BUILTIN)
-    route = Route.model_validate(
-        {
-            "schema_version": 1,
-            "length_m": 200,
-            "events": [
-                {
-                    "distance_m": 100,
-                    "kind": "traffic_light",
-                    "cycle_s": 30,
-                    "green_share": 0.5,
-                    "amber_s": 3,
-                },
-            ],
-        }
+    route = make_route(
+        200,
+        events=[
+            light(100, cycle_s=30, green_share=0.5, amber_s=3),
+        ],
     )
     settings = Settings(speed_step_mps=1, signal_draws=2000, event_visibility_m=60)
     result = solve(route, vehicle, settings)

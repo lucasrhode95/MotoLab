@@ -6,6 +6,7 @@ from json import dumps
 
 import numpy as np
 import pytest
+from routes import stop_sign
 
 from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.planning import stretches
@@ -21,15 +22,8 @@ from motor_lab.road import RouteLookup
 from motor_lab.route import Route
 from motor_lab.settings import Settings
 from motor_lab.storage import Store
-from motor_lab.vehicles import Vehicle
 
 QUICK = Settings(speed_step_mps=1, signal_draws=200, initial_fuel_l=5)
-
-
-@pytest.fixture(scope="module")
-def vehicle(tmp_path_factory) -> Vehicle:
-    store = Store(tmp_path_factory.mktemp("stretches"))
-    return store.vehicle("haojue-chopper-road-150")
 
 
 @pytest.fixture(autouse=True)
@@ -98,7 +92,7 @@ def test_a_stretch_keeps_the_road_it_covers():
         {"distance_m": 2600, "max_speed_mps": 15, "min_speed_mps": 5},
         {"distance_m": 4000, "elevation_m": 10, "road_condition": "dry"},
     ]
-    events = [light(2500), {"distance_m": 3500, "kind": "stop_sign"}]
+    events = [light(2500), stop_sign(3500)]
     route = hilly(5000, events, points=points)
     whole = RouteLookup(route)
     part = RouteLookup(cut_route(route, Stretch(2000, 3000)))
@@ -129,13 +123,11 @@ def check_joined(trip: dict, route: Route) -> None:
     assert summary["distance_m"] == pytest.approx(route.length_m)
 
 
-def test_a_cut_plan_is_as_good_as_a_whole_one(vehicle):
-    route = hilly(6000, [{"distance_m": 2900, "kind": "stop_sign"}])
-    whole = solve(route, vehicle, QUICK)
+def test_a_cut_plan_is_as_good_as_a_whole_one(bike):
+    route = hilly(6000, [stop_sign(2900)])
+    whole = solve(route, bike, QUICK)
     stages = []
-    cut = solve_trip(
-        route, vehicle, QUICK, progress=lambda *report: stages.append(report)
-    )
+    cut = solve_trip(route, bike, QUICK, progress=lambda *report: stages.append(report))
     check_joined(cut, route)
     assert "stretches joined" in cut["solver"]["name"]
     assert cut["solver"]["objective"] == pytest.approx(
@@ -146,11 +138,11 @@ def test_a_cut_plan_is_as_good_as_a_whole_one(vehicle):
     assert stages[-1][0] == "stretches" and stages[-1][1] == stages[-1][2]
 
 
-def test_lights_in_separate_stretches_keep_their_statistics(vehicle):
+def test_lights_in_separate_stretches_keep_their_statistics(bike):
     route = hilly(6000, [light(1000), light(4900)])
-    curve = estimate_curve(vehicle.engine)
-    trip = solve_trip(route, vehicle, QUICK, curve=curve)
-    whole = solve(route, vehicle, QUICK, curve=curve)
+    curve = estimate_curve(bike.engine)
+    trip = solve_trip(route, bike, QUICK, curve=curve)
+    whole = solve(route, bike, QUICK, curve=curve)
     assert trip["stretches"]
     for name in ("travel_time_s", "fuel_l"):
         assert trip["expected"][name] == pytest.approx(
@@ -162,14 +154,14 @@ def test_lights_in_separate_stretches_keep_their_statistics(vehicle):
     for scenario in trip["scenarios"].values():
         check_joined(scenario, route)
         assert [s["distance_m"] for s in scenario["signal_timeline"]] == [1000, 4900]
-    replay = replay_trip(trip, 7, route, vehicle, QUICK, curve, draws=20)
+    replay = replay_trip(trip, 7, route, bike, QUICK, curve, draws=20)
     check_joined(replay, route)
     assert replay["signal_spread"]["draws"] == 20
-    first = replay_trip(trip, 0, route, vehicle, QUICK, curve)
+    first = replay_trip(trip, 0, route, bike, QUICK, curve)
     assert first["summary"] == trip["scenarios"]["sampled"]["summary"]
 
 
-def test_a_stretch_that_misses_its_end_is_planned_with_the_next(vehicle, monkeypatch):
+def test_a_stretch_that_misses_its_end_is_planned_with_the_next(bike, monkeypatch):
     route = hilly(6000)
     first = stretches._Planner._meetings
 
@@ -179,12 +171,12 @@ def test_a_stretch_that_misses_its_end_is_planned_with_the_next(vehicle, monkeyp
         return [(distance, stretches.State(39.0, 1)), *others]
 
     monkeypatch.setattr(stretches._Planner, "_meetings", out_of_reach)
-    trip = solve_trip(route, vehicle, QUICK)
+    trip = solve_trip(route, bike, QUICK)
     assert trip["feasible"]
     check_joined(trip, route)
 
 
-def test_a_cut_after_a_sharp_curve_is_still_found(vehicle):
+def test_a_cut_after_a_sharp_curve_is_still_found(bike):
     route = hilly(6000)
     cut = find_cuts(route, 1)[0]
     curve = [
@@ -195,8 +187,8 @@ def test_a_cut_after_a_sharp_curve_is_still_found(vehicle):
     ]
     route = route.model_copy(update={"points": curve})
     road = cut_route(route, Stretch(cut.start_m, cut.end_m))
-    curve = estimate_curve(vehicle.engine)
-    trip = stretches._solve_window(road, vehicle, QUICK, curve, stretches.WHOLE_ROUTE)
+    curve = estimate_curve(bike.engine)
+    trip = stretches._solve_window(road, bike, QUICK, curve, stretches.WHOLE_ROUTE)
     assert trip["feasible"]
     assert trip["plan"][0]["start_speed_mps"] < 16
 
@@ -211,11 +203,11 @@ def test_an_automatic_joins_its_stretches(tmp_path):
     assert len(trip["shifts"]) == changes
 
 
-def test_an_arrival_target_works_as_on_a_whole_route(vehicle):
+def test_an_arrival_target_works_as_on_a_whole_route(bike):
     route = hilly(6000)
-    usual = solve(route, vehicle, QUICK)["summary"]["travel_time_s"]
+    usual = solve(route, bike, QUICK)["summary"]["travel_time_s"]
     route = route.model_copy(update={"time_goal_s": 0.93 * usual})
-    whole, cut = solve(route, vehicle, QUICK), solve_trip(route, vehicle, QUICK)
+    whole, cut = solve(route, bike, QUICK), solve_trip(route, bike, QUICK)
     assert cut["summary"]["travel_time_s"] < 0.97 * usual
     assert cut["summary"]["travel_time_s"] == pytest.approx(
         whole["summary"]["travel_time_s"], rel=0.01
@@ -223,25 +215,25 @@ def test_an_arrival_target_works_as_on_a_whole_route(vehicle):
     assert cut["goal"]["target_s"] == 0.93 * usual
 
 
-def test_a_trip_beyond_the_tank_asks_for_a_fuel_stop(vehicle):
+def test_a_trip_beyond_the_tank_asks_for_a_fuel_stop(bike):
     settings = QUICK.model_copy(update={"initial_fuel_l": 0.1})
-    trip = solve_trip(hilly(6000), vehicle, settings)
+    trip = solve_trip(hilly(6000), bike, settings)
     assert trip["fuel_stop"]["start_l"] == 0.1
     assert trip["fuel_stop"]["needed_l"] > 0.1
 
 
-def test_an_edit_only_replans_the_stretch_it_touches(vehicle, monkeypatch):
+def test_an_edit_only_replans_the_stretch_it_touches(bike, monkeypatch):
     route = hilly(6000, [light(5000)])
     planned = []
     keep = stretches._keep
     monkeypatch.setattr(
         stretches, "_keep", lambda key, trip: (planned.append(key), keep(key, trip))
     )
-    first = dumps(solve_trip(route, vehicle, QUICK))
+    first = dumps(solve_trip(route, bike, QUICK))
     assert len(planned) >= 3
 
     planned.clear()
-    assert dumps(solve_trip(route, vehicle, QUICK)) == first
+    assert dumps(solve_trip(route, bike, QUICK)) == first
     assert not planned
 
     points = [
@@ -251,22 +243,22 @@ def test_an_edit_only_replans_the_stretch_it_touches(vehicle, monkeypatch):
         for point in route.points
     ]
     edited = route.model_copy(update={"points": points})
-    reused = dumps(solve_trip(edited, vehicle, QUICK))
+    reused = dumps(solve_trip(edited, bike, QUICK))
     assert len(planned) == 1
 
     stretches._kept.clear()
-    assert dumps(solve_trip(edited, vehicle, QUICK)) == reused != first
+    assert dumps(solve_trip(edited, bike, QUICK)) == reused != first
 
 
-def test_a_plan_is_reused_only_for_the_same_job(vehicle):
-    road, curve = hilly(2000), estimate_curve(vehicle.engine)
-    job = (stretches._solve_stretch, road, vehicle, QUICK, curve, (None, None))
+def test_a_plan_is_reused_only_for_the_same_job(bike):
+    road, curve = hilly(2000), estimate_curve(bike.engine)
+    job = (stretches._solve_stretch, road, bike, QUICK, curve, (None, None))
     key = stretches._job_key(*job)
     assert key == stretches._job_key(*job)
     others = [
         stretches._solve_window,
         hilly(2200),
-        vehicle.model_copy(update={"name": "Other"}),
+        bike.model_copy(update={"name": "Other"}),
         QUICK.model_copy(update={"signal_seed": 1}),
         replace(curve, max_torque_nm=curve.max_torque_nm + 1),
         (stretches.State(15.0, 4), None),

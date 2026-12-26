@@ -5,6 +5,7 @@ from urllib.parse import parse_qs
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from routes import light, make_route
 
 from motor_lab.api import create_app
 from motor_lab.map_import.geometry import (
@@ -217,15 +218,7 @@ def test_signalized_crossing_uses_short_cycle_estimate():
             ]
         },
     )
-    assert events == [
-        {
-            "distance_m": 100.0,
-            "source": "osm-node:2",
-            "cycle_s": 75.0,
-            "green_share": 0.6,
-            "kind": "traffic_light",
-        }
-    ]
+    assert events == [light(100.0, source="osm-node:2", cycle_s=75.0, green_share=0.6)]
 
 
 def test_route_events_are_stored_to_the_centimetre_like_points():
@@ -341,26 +334,23 @@ def test_imported_pace_outside_band_does_not_move_limit():
     from motor_lab.route import Route
     from motor_lab.storage import route_data
 
-    route = Route.model_validate(
-        {
-            "schema_version": 1,
-            "length_m": 1000,
-            "points": [
-                {
-                    "distance_m": 0,
-                    "min_speed_mps": 8,
-                    "reference_speed_mps": 20.37,
-                    "max_speed_mps": 16,
-                },
-                {
-                    "distance_m": 125.13,
-                    "min_speed_mps": 8,
-                    "min_speed_off": "after",
-                    "max_speed_mps": 16,
-                    "max_speed_off": "after",
-                },
-            ],
-        }
+    route = make_route(
+        1000,
+        points=[
+            {
+                "distance_m": 0,
+                "min_speed_mps": 8,
+                "reference_speed_mps": 20.37,
+                "max_speed_mps": 16,
+            },
+            {
+                "distance_m": 125.13,
+                "min_speed_mps": 8,
+                "min_speed_off": "after",
+                "max_speed_mps": 16,
+                "max_speed_off": "after",
+            },
+        ],
     )
     lookup = RouteLookup(Route.model_validate(route_data(route)))
     assert lookup.authored_band_at(120) == (8, 20.37, 16)
@@ -736,6 +726,11 @@ def test_http_429_is_reported_as_a_rate_limit(monkeypatch):
         " -25.59629   -49.40125 ",
         "(-25.59629, -49.40125)",
         "-25.59629; -49.40125",
+        "25°35'46.644\"S 49°24'4.5\"W",
+        "25°35'46.644\"S, 49°24'4.5\"W",
+        "25° 35′ 46.644″ S, 49° 24′ 4.5″ W",
+        "25°35'46.644\"s 49°24'4.5\"w",
+        "49°24'4.5\"W 25°35'46.644\"S",
     ],
 )
 def test_address_search_accepts_pasted_coordinates_without_a_lookup(
@@ -748,9 +743,9 @@ def test_address_search_accepts_pasted_coordinates_without_a_lookup(
     with TestClient(create_app(tmp_path)) as client:
         response = client.post("/api/routes/search", json={"query": pasted})
     assert response.status_code == 200
-    assert response.json()["matches"] == [
-        {"label": "-25.59629, -49.40125", "lat": -25.59629, "lng": -49.40125}
-    ]
+    (match,) = response.json()["matches"]
+    assert match["label"] == "-25.59629, -49.40125"
+    assert (match["lat"], match["lng"]) == pytest.approx((-25.59629, -49.40125))
 
 
 @pytest.mark.parametrize(
@@ -761,52 +756,6 @@ def test_address_search_accepts_pasted_coordinates_without_a_lookup(
         "95.1, 20.2",  # latitude beyond the poles
         "10.5, 190.5",  # longitude beyond the date line
         "Rua Alfredo Mattioli, 100.5",
-    ],
-)
-def test_address_search_still_looks_up_text_that_is_not_a_coordinate_pair(
-    tmp_path, monkeypatch, text
-):
-    asked = []
-
-    def fetch(url, params):
-        asked.append(params["q"])
-        return {"features": []}
-
-    monkeypatch.setattr("motor_lab.map_import.places.fetch_json", fetch)
-    with TestClient(create_app(tmp_path)) as client:
-        response = client.post("/api/routes/search", json={"query": text})
-    assert response.json()["matches"] == []
-    assert asked == [text]
-
-
-@pytest.mark.parametrize(
-    "pasted",
-    [
-        "25°34'39.3\"S 49°23'43.4\"W",
-        "25°34'39.3\"S, 49°23'43.4\"W",
-        "25° 34′ 39.3″ S, 49° 23′ 43.4″ W",
-        "25°34'39.3\"s 49°23'43.4\"w",
-        "49°23'43.4\"W 25°34'39.3\"S",
-    ],
-)
-def test_address_search_accepts_pasted_degrees_minutes_seconds(
-    tmp_path, monkeypatch, pasted
-):
-    def fetch(url, params):
-        raise AssertionError("A coordinate pair needs no geocoder")
-
-    monkeypatch.setattr("motor_lab.map_import.places.fetch_json", fetch)
-    with TestClient(create_app(tmp_path)) as client:
-        response = client.post("/api/routes/search", json={"query": pasted})
-    (match,) = response.json()["matches"]
-    assert match["label"] == "-25.57758, -49.39539"
-    assert match["lat"] == pytest.approx(-(25 + 34 / 60 + 39.3 / 3600))
-    assert match["lng"] == pytest.approx(-(49 + 23 / 60 + 43.4 / 3600))
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
         "25°34'39.3\"S",  # one half of a pair
         "25°34'39.3\"S 49°23'43.4\"N",  # two latitudes
         "25°75'39.3\"S 49°23'43.4\"W",  # minutes beyond 59
@@ -814,7 +763,7 @@ def test_address_search_accepts_pasted_degrees_minutes_seconds(
         "25°34'39.3\" 49°23'43.4\"",  # no hemisphere
     ],
 )
-def test_address_search_still_looks_up_unusable_degrees_text(
+def test_address_search_still_looks_up_text_that_is_not_a_coordinate_pair(
     tmp_path, monkeypatch, text
 ):
     asked = []

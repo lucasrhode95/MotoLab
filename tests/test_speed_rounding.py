@@ -1,6 +1,7 @@
 """Rounding to the speed grid must not slow a plan down or make it infeasible."""
 
 import pytest
+from routes import make_route, stop_sign
 
 from motor_lab.planning.solve import solve
 from motor_lab.route import Route
@@ -17,9 +18,7 @@ def car(tmp_path_factory):
 
 
 def flat(length_m: float) -> Route:
-    return Route.model_validate(
-        {"schema_version": 1, "length_m": length_m, "points": []}
-    )
+    return make_route(length_m)
 
 
 def seconds_to(vehicle: Vehicle, speed_mps: float, length_m: float) -> float:
@@ -46,7 +45,7 @@ def test_a_mild_stop_works_on_the_coarsest_grid(car):
     heights = {0: 0, 156.28: 1.95, 263.11: 0.49}
     route = flat(408.62).model_dump() | {
         "points": [{"distance_m": x, "elevation_m": z} for x, z in heights.items()],
-        "events": [{"distance_m": 164, "kind": "stop_sign"}],
+        "events": [stop_sign(164)],
     }
     settings = Settings(speed_step_mps=2, step_min_m=0.5)
     result = solve(Route.model_validate(route), car, settings)

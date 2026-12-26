@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from pydantic import ValidationError
+from routes import stop_sign
 
 from motor_lab.planning.lights.cycle import Cycle
 from motor_lab.planning.lights.policy import CyclePolicy, TimedSignal, choose_cycles
@@ -102,7 +103,7 @@ def test_a_wave_holds_only_its_name_and_speed():
         ),
         (
             [
-                {"distance_m": 200, "kind": "stop_sign", "wave": "A"},
+                stop_sign(200, wave="A"),
                 light(450, wave="A"),
             ],
             [wave("A")],

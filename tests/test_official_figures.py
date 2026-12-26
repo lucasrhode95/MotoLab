@@ -19,23 +19,12 @@ from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.planning.solve import solve
 from motor_lab.route import Route
 from motor_lab.settings import Settings
-from motor_lab.storage import Store
-from motor_lab.vehicles import Fuel, Vehicle
+from motor_lab.vehicles import Fuel
 from motor_lab.vehicles.engine import CatalogPower, CatalogTorque
 
 EUROPEAN_GASOLINE = Fuel(
     name="Test gasoline", density_kg_l=0.745, lower_heating_value_mj_kg=42.9
 )
-
-
-@pytest.fixture(scope="module")
-def store(tmp_path_factory) -> Store:
-    return Store(tmp_path_factory.mktemp("official"))
-
-
-@pytest.fixture(scope="module")
-def manual(store: Store) -> Vehicle:
-    return store.vehicle("hyundai-hb20-1-6-mt-2018")
 
 
 def test_the_rebuilt_cycle_has_the_official_length():

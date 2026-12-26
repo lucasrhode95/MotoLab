@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from routes import stop_sign
 
 from motor_lab.physics.engine import cold_engine_excess
 from motor_lab.planning import stretches
@@ -57,7 +58,7 @@ def test_the_engine_is_warm_after_thirteen_kilometres():
 
 
 def test_a_cold_start_burns_more_and_fades_with_distance(vehicle):
-    stop = {"kind": "stop_sign", "distance_m": 700, "wait_s": 20}
+    stop = stop_sign(700, wait_s=20)
     route = road(1500, (stop,), temperature_k=20 + CELSIUS)
     warm, cold, later = (
         solve(route, vehicle, Settings(speed_step_mps=1, cold_start_m=driven))

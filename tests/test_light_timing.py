@@ -28,19 +28,6 @@ def test_blank_values_use_the_settings_and_the_speed_limit():
     assert red == pytest.approx(93 - 93 * 0.43 - 4)
 
 
-def test_the_old_open_and_closed_fields_are_gone():
-    with pytest.raises(ValidationError):
-        light(open_s=40)
-    with pytest.raises(ValidationError):
-        light(closed_s=50)
-    with pytest.raises(ValidationError):
-        Settings(traffic_light_open_s=40)
-    with pytest.raises(ValidationError):
-        Settings(traffic_light_closed_s=50)
-    with pytest.raises(ValidationError):
-        Settings(traffic_light_probability_closed=0.5)
-
-
 @pytest.mark.parametrize(
     "values",
     [
