@@ -49,14 +49,14 @@ runs and start again from any of them.
 
 | Route | Building it | Planning it |
 | --- | --- | --- |
-| Across a city, 10 km | Seconds | 1 to 3 minutes |
-| 300 km | About 6 minutes | About 7 minutes |
-| 640 km | About 8 minutes | About 13 minutes |
+| Across a city, 10 km | Seconds | 10 to 35 seconds |
+| 300 km | About 6 minutes | About 2 minutes |
+| 640 km | About 8 minutes | About 2.5 minutes |
 
 - **After an edit,** a trip over 25 km only plans the stretches you changed, as long as
   the app stays open. With an **Arrival target** that asks for a faster trip, most of it
   is planned again.
-- **After an update,** the first run takes about 12 seconds longer.
+- **After an update,** the first run takes about 40 seconds longer.
 
 ## Using the map
 

@@ -1,7 +1,7 @@
 # Making the planner faster
 
 **What worked:** the same search, with its formulas compiled to machine code. Plans
-keep their scores and take a third to a half of the time.
+keep their scores and are ready two to five times sooner.
 
 **What did not:** searching less. Every shortcut tried either lost quality or was no
 faster.
@@ -30,6 +30,11 @@ Seconds to plan, on a laptop with four cores:
 | Curitiba, 11 km, 23 lights | HB20 automatic | 35.7 | 10.8 | 2.7540 |
 | Curitiba, 8 km, 13 lights | HB20 manual | 30 to 33 | 13.5 | 2.1939 |
 | Road to Foz do Iguaçu, 6 km | HB20 manual | 12.5 | 4.9 | 1.1050 |
+| Curitiba to Foz do Iguaçu, 636 km | HB20 automatic | 656 | 140 | 1.3004 |
+| Curitiba to Florianópolis, 302 km | Chopper | 327 | 121 | 1.0015 |
+
+Each old and new trip ran alone. A trip across a city takes 10 to 35 seconds. The first
+run after an update takes about 40 seconds longer, to compile.
 
 **One lesson about Numba:** the first compiled version was slower than the old code. It
 counted who still used each array at every call. Switching that off for formulas that
