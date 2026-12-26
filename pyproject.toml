@@ -7,7 +7,7 @@ name = "lrh-motor-lab"
 version = "0.1.0"
 description = "Motorcycle physics, energy analysis, and riding strategy simulation"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
@@ -42,7 +42,7 @@ namespaces = false
 testpaths = ["tests"]
 
 [tool.ruff]
-target-version = "py312"
+target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]

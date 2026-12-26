@@ -64,7 +64,7 @@ class PolicyGraph:
 
 
 def price_policy(
-    policy: "CyclePolicy",
+    policy: CyclePolicy,
     limit: float,
     fuel_budget: float,
     goal: float | None,
