@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
 from re import fullmatch
@@ -55,7 +55,7 @@ ASSUMPTIONS = [
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _retry_locked[T](action: Callable[[], T]) -> T:
@@ -226,7 +226,7 @@ class Store:
         self.lock = RLock()
 
     @contextmanager
-    def writer(self) -> Iterator["Store"]:
+    def writer(self) -> Iterator[Store]:
         self.root.mkdir(parents=True, exist_ok=True)
         with FileLock(self.root / ".writer.lock", timeout=0):
             self._recover()
@@ -274,7 +274,7 @@ class Store:
         metadata = read_json(path / "project.json")
         try:
             vehicle_name = self.vehicle(self.draft(metadata["id"]).vehicle_id).name
-        except (FileNotFoundError, ValueError):
+        except FileNotFoundError, ValueError:
             vehicle_name = None
         return {**metadata, "vehicle_name": vehicle_name}
 
@@ -371,7 +371,7 @@ class Store:
 
     def save_import(self, route: Route, raw: dict[str, Any]) -> str:
         """Keep an imported route and its raw provider responses locally."""
-        key = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid4().hex[:8]}"
+        key = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid4().hex[:8]}"
         folder = self.imports_root / key
         atomic_json(folder / "route.json", route_data(route))
         atomic_json(folder / "providers.json", raw)
@@ -400,7 +400,7 @@ class Store:
                 ):
                     continue
                 return raw.get("overpass_cached_from") or path.parent.name, overpass
-            except (OSError, ValueError, KeyError, IndexError, TypeError):
+            except OSError, ValueError, KeyError, IndexError, TypeError:
                 # Interrupted imports and unreadable snapshots do not block recovery.
                 continue
         return None

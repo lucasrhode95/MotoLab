@@ -14,7 +14,7 @@ the caller stores locally for provenance and reuse.
 """
 
 from collections.abc import Callable, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from math import ceil
 from typing import Any
 
@@ -140,7 +140,7 @@ def import_route(
     report = progress or ignore_progress
     raw = {
         "providers": ATTRIBUTION,
-        "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "fetched_at": datetime.now(UTC).isoformat(),
     }
     report("route")
     via = stop_places(stops)
@@ -273,7 +273,7 @@ def import_route(
         weather_points = np.unique(np.r_[np.arange(0, total, WEATHER_SPACING_M), total])
         idx = [int(np.argmin(abs(distances - d))) for d in weather_points]
         travel = _headings(latitudes, longitudes)
-        days = max(1, (departure.date() - datetime.now(timezone.utc).date()).days + 2)
+        days = max(1, (departure.date() - datetime.now(UTC).date()).days + 2)
         forecast = fetch_patiently(
             fetch,
             FORECAST_URL,
@@ -298,7 +298,7 @@ def import_route(
                 seconds=float(np.interp(distances[i], segment_ends, segment_times))
             )
             hours = [
-                datetime.fromisoformat(t).replace(tzinfo=timezone.utc)
+                datetime.fromisoformat(t).replace(tzinfo=UTC)
                 for t in item["hourly"]["time"]
             ]
             offsets = np.array([(h - eta).total_seconds() for h in hours])

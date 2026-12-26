@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from urllib.parse import parse_qs
 
@@ -123,7 +123,7 @@ def fake_provider(
             return {
                 "elevation": [elevation(a, b) for a, b in zip(latitudes, longitudes)]
             }
-        base = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        base = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
         hours = [
             (base + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M") for h in range(48)
         ]
@@ -145,7 +145,7 @@ def fake_provider(
 
 
 def test_recent_rain_at_arrival_makes_a_wet_point():
-    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     route, raw = import_route(
         START,
         END,
@@ -523,7 +523,7 @@ def test_import_builds_a_route_the_simulator_accepts(tmp_path):
         wind_from=90.0, elevation=lambda lat, lon: 700 + (lon - START.longitude) * 2000
     )
     route, raw = import_route(
-        START, END, departure=datetime.now(timezone.utc), name="Test trip", fetch=fetch
+        START, END, departure=datetime.now(UTC), name="Test trip", fetch=fetch
     )
     assert route.length_m == pytest.approx(2040, rel=0.02)
     geometry = raw["osrm"]["routes"][0]["geometry"]["coordinates"]

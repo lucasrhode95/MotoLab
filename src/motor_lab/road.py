@@ -84,7 +84,7 @@ class SpeedTarget:
 
 
 class RouteLookup:
-    def __init__(self, route: "Route"):
+    def __init__(self, route: Route):
         self.length = route.length_m
         self.series = {}
         self.speed = {}

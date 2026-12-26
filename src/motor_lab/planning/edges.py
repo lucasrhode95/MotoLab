@@ -28,7 +28,7 @@ class Edges(NamedTuple):
     drive_n: np.ndarray
     span: np.ndarray
 
-    def take(self, selection: np.ndarray | slice) -> "Edges":
+    def take(self, selection: np.ndarray | slice) -> Edges:
         return Edges(*(values[selection] for values in self))
 
 

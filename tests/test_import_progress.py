@@ -2,7 +2,7 @@
 
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
 
 from fastapi.testclient import TestClient
@@ -39,7 +39,7 @@ def test_import_reports_each_step_in_order_with_exact_batches(monkeypatch):
     import_route(
         START,
         END,
-        departure=datetime.now(timezone.utc),
+        departure=datetime.now(UTC),
         spacing_m=10,
         fetch=fetch,
         overpass_provider=lambda ids: {"elements": []},

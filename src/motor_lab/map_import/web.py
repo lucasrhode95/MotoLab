@@ -54,7 +54,7 @@ def fetch_json(url: str, params: dict[str, Any]) -> Any:
     except HTTPError as error:
         try:
             reason = json.load(error).get("reason") or error.reason
-        except (ValueError, AttributeError):
+        except ValueError, AttributeError:
             reason = error.reason
         failure = RateLimited if error.code == 429 else ImportFailed
         raise failure(f"{url.split('/')[2]} refused the request: {reason}") from error
