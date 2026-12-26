@@ -246,7 +246,7 @@ button.delete-project:hover { color: var(--danger); }
 .key-numbers .key-note { color: var(--muted); font-size: .82rem; font-weight: 400; line-height: 1.5; }
 .workspace-sidebar { display: flex; flex-direction: column; gap: .65rem; min-width: 0; }
 .workspace-sidebar > .controls { align-self: stretch; }
-.map-panel { flex: 1; min-height: 13rem; display: flex; flex-direction: column; gap: .55rem; }
+.map-panel { isolation: isolate; flex: 1; min-height: 13rem; display: flex; flex-direction: column; gap: .55rem; }
 .map-panel .map-holder { flex: 1; min-height: 12rem; height: auto; }
 .results-sidebar .map-panel { flex: none; }
 button.map-cta { flex: 1; min-height: 12rem; flex-direction: column; gap: .5rem; padding: 1.2rem 1rem; text-align: center; border: 2px dashed var(--accent); background: var(--field); }
