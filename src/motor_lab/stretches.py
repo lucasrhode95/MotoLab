@@ -4,18 +4,23 @@ One graph of a whole long route would not fit in memory. A plan only looks a
 kilometre or two ahead, though, so the route is cut far from lights and stops.
 A short solve around each cut finds the speed and gear that suit the road there.
 Each stretch then starts and ends in those states, and the plans join up.
+
+Plans of stretches are kept in memory. After an edit, only the stretches that
+changed are planned again.
 """
 
 import os
 from base64 import b64decode, b64encode
+from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
-from gzip import compress, decompress
+from hashlib import sha256
 from itertools import pairwise
 from json import dumps, loads
 from math import sqrt
 from typing import Any
+from zlib import compress, decompress
 
 import numpy as np
 
@@ -41,8 +46,12 @@ CLEAR_M = 500  # Road without lights or stops needed on both sides of a cut.
 WINDOW_M = 2000  # Road looked at on each side of a cut to find its speed.
 EDGE_M = 50  # Smallest distance from there to a light or stop.
 MAX_WORKERS = 4  # Each one may need 2 GB of memory.
+KEPT_PLANS = 500  # A trip of 1,000 km takes about 150.
 
 Trip = dict[str, Any]
+
+# Packed plans of stretches by what they depend on, the last used at the end.
+_kept: OrderedDict[bytes, str] = OrderedDict()
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +184,8 @@ def cut_route(route: Route, stretch: Stretch) -> Route:
             ],
             "events": events,
             "waves": [wave for wave in route.waves if wave.name in used],
+            "name": None,
+            "source": "",
             "track": [],
             "waypoints": [],
             "time_goal_s": stretch.goal_s,
@@ -195,36 +206,22 @@ def _stretch_settings(settings: Settings, stretch: Stretch) -> Settings:
 
 
 def _solve_stretch(
-    route: Route,
-    vehicle: Vehicle,
-    settings: Settings,
-    curve: TorqueCurve,
-    stretch: Stretch,
+    road: Route, vehicle: Vehicle, settings: Settings, curve: TorqueCurve, ends: Ends
 ) -> Trip:
     """Plan one stretch. Runs in its own process."""
-    return solve(
-        cut_route(route, stretch),
-        vehicle,
-        _stretch_settings(settings, stretch),
-        curve=curve,
-        ends=stretch.ends,
-    )
+    return solve(road, vehicle, settings, curve=curve, ends=ends)
 
 
 def _solve_window(
-    route: Route,
-    vehicle: Vehicle,
-    settings: Settings,
-    curve: TorqueCurve,
-    window: Stretch,
+    road: Route, vehicle: Vehicle, settings: Settings, curve: TorqueCurve, ends: Ends
 ) -> Trip:
     """Plan the road around a cut, coming at a plausible speed."""
-    usual = _cruising_speed(route, window.start_m)
+    usual = _cruising_speed(road)
     # In a sharp curve or up a steep hill, the usual speed can be impossible.
     for share in (1, 0.75, 0.5):
         changes = {"start_speed_mps": share * usual, "finish": "rolling"}
         trip = _solve_stretch(
-            route, vehicle, settings.model_copy(update=changes), curve, window
+            road, vehicle, settings.model_copy(update=changes), curve, ends
         )
         if trip["feasible"]:
             break
@@ -271,8 +268,7 @@ class _Planner:
                 for (start, begin), (end, finish) in pairwise(bounds)
             ]
             new = [stretch for stretch in stretches if stretch not in solved]
-            jobs = [(self.settings, stretch) for stretch in new]
-            solved.update(zip(new, self._solve(jobs, _solve_stretch)))
+            solved.update(zip(new, self._solve(new, _solve_stretch)))
             failed = [s for s in stretches if not solved[s]["feasible"]]
             if not failed:
                 break
@@ -301,13 +297,12 @@ class _Planner:
         self, cuts: Sequence[Cut], hurry: float | None
     ) -> list[tuple[float, State]]:
         """Where the stretches meet, with the speed and gear that suit the road."""
-        jobs = []
-        for cut in cuts:
-            window = self._with_goal(Stretch(cut.start_m, cut.end_m), hurry)
-            jobs.append((self.settings, window))
+        windows = [
+            self._with_goal(Stretch(cut.start_m, cut.end_m), hurry) for cut in cuts
+        ]
         meetings = [
             self._meeting(trip, cut)
-            for cut, trip in zip(cuts, self._solve(jobs, _solve_window))
+            for cut, trip in zip(cuts, self._solve(windows, _solve_window))
         ]
         return [meeting for meeting in meetings if meeting]
 
@@ -338,18 +333,27 @@ class _Planner:
         return replace(stretch, goal_s=seconds)
 
     def _solve(
-        self, jobs: Sequence[tuple[Settings, Stretch]], task: Callable[..., Trip]
+        self, stretches: Sequence[Stretch], task: Callable[..., Trip]
     ) -> list[Trip]:
-        futures = [
-            self.pool.submit(
-                task, self.route, self.vehicle, settings, self.curve, stretch
-            )
-            for settings, stretch in jobs
-        ]
+        keys, futures = [], {}
+        for stretch in stretches:
+            road = cut_route(self.route, stretch)
+            settings = _stretch_settings(self.settings, stretch)
+            job = (road, self.vehicle, settings, self.curve, stretch.ends)
+            key = _job_key(task, *job)
+            keys.append(key)
+            if key in _kept:
+                _kept.move_to_end(key)
+            else:
+                futures[key] = self.pool.submit(task, *job)
         trips = []
         try:
-            for future, (_, stretch) in zip(futures, jobs):
-                trips.append(future.result())
+            for key, stretch in zip(keys, stretches):
+                if key in futures:
+                    trips.append(futures[key].result())
+                    _keep(key, trips[-1])
+                else:
+                    trips.append(_unpack(_kept[key]))
                 self.done += 1
                 self.stage.advance(self.done)
                 if trips[-1]["feasible"] and stretch.goal_s is None:
@@ -357,14 +361,35 @@ class _Planner:
                     seconds = _expected(trips[-1])["travel_time_s"]
                     self.pace[middle] = seconds / (stretch.end_m - stretch.start_m)
         finally:
-            for future in futures:
+            for future in futures.values():
                 future.cancel()
         return trips
 
 
-def _cruising_speed(route: Route, distance: float) -> float:
-    """A plausible speed at a point of open road."""
-    band = RouteLookup(route).band_at(distance)
+def _job_key(
+    task: Callable[..., Trip],
+    road: Route,
+    vehicle: Vehicle,
+    settings: Settings,
+    curve: TorqueCurve,
+    ends: Ends,
+) -> bytes:
+    """Equal for jobs that give the same plan."""
+    key = sha256(repr((task.__name__, curve, ends)).encode())
+    for model in (road, vehicle, settings):
+        key.update(model.model_dump_json().encode())
+    return key.digest()
+
+
+def _keep(key: bytes, trip: Trip) -> None:
+    _kept[key] = _pack(trip)
+    while len(_kept) > KEPT_PLANS:
+        _kept.popitem(last=False)
+
+
+def _cruising_speed(road: Route) -> float:
+    """A plausible speed at the start of a piece of open road."""
+    band = RouteLookup(road).band_at(0.0)
     if band is None:
         return 60 / 3.6
     minimum, average, maximum = band
@@ -442,7 +467,7 @@ def _join_plans(
 
 def _pack(trip: Trip) -> str:
     data = dumps(trip, separators=(",", ":"), allow_nan=False).encode()
-    return b64encode(compress(data, compresslevel=3)).decode("ascii")
+    return b64encode(compress(data, level=3)).decode("ascii")
 
 
 def _unpack(packed: str) -> Trip:
