@@ -1,6 +1,8 @@
 """Long trips, planned in stretches that meet on open road."""
 
+from dataclasses import replace
 from itertools import pairwise
+from json import dumps
 
 import numpy as np
 import pytest
@@ -28,6 +30,7 @@ def short_stretches(monkeypatch) -> None:
     monkeypatch.setattr(stretches, "SHORTEST_M", 1500)
     monkeypatch.setattr(stretches, "LONGEST_M", 2500)
     monkeypatch.setattr(stretches, "MAX_WORKERS", 2)
+    stretches._kept.clear()
 
 
 def light(distance: float, **fields) -> dict:
@@ -182,10 +185,9 @@ def test_a_cut_after_a_sharp_curve_is_still_found(vehicle):
         for point in route.points
     ]
     route = route.model_copy(update={"points": curve})
-    window = Stretch(cut.start_m, cut.end_m)
-    trip = stretches._solve_window(
-        route, vehicle, QUICK, estimate_curve(vehicle.engine), window
-    )
+    road = cut_route(route, Stretch(cut.start_m, cut.end_m))
+    curve = estimate_curve(vehicle.engine)
+    trip = stretches._solve_window(road, vehicle, QUICK, curve, stretches.WHOLE_ROUTE)
     assert trip["feasible"]
     assert trip["plan"][0]["start_speed_mps"] < 16
 
@@ -217,3 +219,49 @@ def test_a_trip_beyond_the_tank_asks_for_a_fuel_stop(vehicle):
     trip = solve_trip(hilly(6000), vehicle, settings)
     assert trip["fuel_stop"]["start_l"] == 0.1
     assert trip["fuel_stop"]["needed_l"] > 0.1
+
+
+def test_an_edit_only_replans_the_stretch_it_touches(vehicle, monkeypatch):
+    route = hilly(6000, [light(5000)])
+    planned = []
+    keep = stretches._keep
+    monkeypatch.setattr(
+        stretches, "_keep", lambda key, trip: (planned.append(key), keep(key, trip))
+    )
+    first = dumps(solve_trip(route, vehicle, QUICK))
+    assert len(planned) >= 3
+
+    planned.clear()
+    assert dumps(solve_trip(route, vehicle, QUICK)) == first
+    assert not planned
+
+    points = [
+        point.model_copy(update={"reference_speed_mps": 14})
+        if point.distance_m == 200
+        else point
+        for point in route.points
+    ]
+    edited = route.model_copy(update={"points": points})
+    reused = dumps(solve_trip(edited, vehicle, QUICK))
+    assert len(planned) == 1
+
+    stretches._kept.clear()
+    assert dumps(solve_trip(edited, vehicle, QUICK)) == reused != first
+
+
+def test_a_plan_is_reused_only_for_the_same_job(vehicle):
+    road, curve = hilly(2000), estimate_curve(vehicle.engine)
+    job = (stretches._solve_stretch, road, vehicle, QUICK, curve, (None, None))
+    key = stretches._job_key(*job)
+    assert key == stretches._job_key(*job)
+    others = [
+        stretches._solve_window,
+        hilly(2200),
+        vehicle.model_copy(update={"name": "Other"}),
+        QUICK.model_copy(update={"signal_seed": 1}),
+        replace(curve, max_torque_nm=curve.max_torque_nm + 1),
+        (stretches.State(15.0, 4), None),
+    ]
+    for position, other in enumerate(others):
+        changed = [*job[:position], other, *job[position + 1 :]]
+        assert stretches._job_key(*changed) != key

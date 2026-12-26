@@ -3,10 +3,10 @@
 from base64 import b64decode, b64encode
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
-from gzip import compress, decompress
 from json import dumps, loads
 from math import sqrt
 from typing import Any
+from zlib import compress, decompress
 
 import numpy as np
 
@@ -947,7 +947,7 @@ def _pack_cycle_draws(
     return b64encode(
         compress(
             dumps(payload, separators=(",", ":"), allow_nan=False).encode(),
-            compresslevel=3,
+            level=3,
         )
     ).decode("ascii")
 

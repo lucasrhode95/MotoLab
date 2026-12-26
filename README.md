@@ -53,7 +53,10 @@ runs and start again from any of them.
 | 300 km | About 6 minutes | About 7 minutes |
 | 640 km | About 8 minutes | About 13 minutes |
 
-The first run after an update takes about 12 seconds longer.
+- **After an edit,** a trip over 25 km only plans the stretches you changed, as long as
+  the app stays open. With an **Arrival target** that asks for a faster trip, most of it
+  is planned again.
+- **After an update,** the first run takes about 12 seconds longer.
 
 ## Using the map
 
