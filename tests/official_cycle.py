@@ -7,13 +7,13 @@ exactly from its definition (UN Regulation 83, Annex 4).
 from collections.abc import Callable
 
 import numpy as np
+from routes import make_route
 
 from motor_lab.physics.driveline import gearbox_drag, overall_ratios, rpm_per_mps
 from motor_lab.physics.engine import AIR_REFERENCE, EngineModel, cold_engine_excess
 from motor_lab.physics.forces import G, drive_limits
 from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.planning.automatic import AutomaticModel, Converter
-from motor_lab.route import Route
 from motor_lab.settings import Settings
 from motor_lab.units import RPM_TO_RAD_S
 from motor_lab.vehicles import Vehicle
@@ -184,7 +184,7 @@ def automatic_litres_per_100_km(
 
 
 def automatic_model(vehicle: Vehicle, mass: float) -> AutomaticModel:
-    route = Route.model_validate({"schema_version": 1, "length_m": 100})
+    route = make_route(100)
     model = AutomaticModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
     model.mass, model.inertial_mass = mass, mass + vehicle.wheel_mass_kg()
     model.road["resist"][:] = vehicle.chassis.rolling_coefficient * mass * G

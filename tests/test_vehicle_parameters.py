@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from routes import make_route
 
 from motor_lab.api import create_app
 from motor_lab.physics.engine import EngineModel, indicated_efficiency
@@ -13,12 +14,11 @@ from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.planning.automatic import AutomaticModel
 from motor_lab.planning.manual import ManualModel
 from motor_lab.planning.route_model import RouteModel
-from motor_lab.route import Route
 from motor_lab.settings import Settings
 from motor_lab.storage import Store
 from motor_lab.vehicles import Vehicle, parse_vehicle
 
-ROAD = Route.model_validate({"schema_version": 1, "length_m": 200})
+ROAD = make_route(200)
 AIR = 1.2
 
 

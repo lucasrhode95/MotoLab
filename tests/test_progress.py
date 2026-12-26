@@ -5,20 +5,15 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
+from routes import light
 
 from motor_lab import storage
 from motor_lab.api import create_app
 from motor_lab.planning.solve import solve
 from motor_lab.route import Route
 from motor_lab.settings import Settings
-from motor_lab.storage import BUILTIN, Store
 
 MAX_CALLS_PER_STAGE = 250
-
-
-@pytest.fixture(scope="module")
-def vehicle(tmp_path_factory):
-    return Store(tmp_path_factory.mktemp("moto")).vehicle(BUILTIN)
 
 
 def short_route(**extra):
@@ -30,24 +25,15 @@ def short_route(**extra):
 def signal_route():
     return short_route(
         length_m=500,
-        events=[
-            {
-                "distance_m": 250,
-                "kind": "traffic_light",
-                "mode": "probabilistic",
-                "probability_closed": 0.25,
-                "wait_s": 10,
-                "source": "test",
-            }
-        ],
+        events=[light(250, mode="probabilistic", probability_closed=0.25, wait_s=10)],
     )
 
 
-def recorded(route, vehicle, **settings):
+def recorded(route, bike, **settings):
     events = []
     result = solve(
         route,
-        vehicle,
+        bike,
         Settings(use_speed_targets=False, **settings),
         progress=lambda stage, done, total: events.append((stage, done, total)),
     )
@@ -72,8 +58,8 @@ def check_contract(events):
     return list(dict.fromkeys(stage for stage, _, _ in events))
 
 
-def test_plain_solve_reports_graph_then_path(vehicle):
-    _, events = recorded(short_route(), vehicle)
+def test_plain_solve_reports_graph_then_path(bike):
+    _, events = recorded(short_route(), bike)
     stages = check_contract(events)
     assert "graph" in stages and "path" in stages
     assert stages.index("graph") < stages.index("path")
@@ -81,25 +67,23 @@ def test_plain_solve_reports_graph_then_path(vehicle):
     assert graph[-1][2] > 10  # real interval counts, not a placeholder total of 1
 
 
-def test_signal_solve_reports_graph_then_policy(vehicle):
-    _, events = recorded(
-        signal_route(), vehicle, finish="rolling", event_visibility_m=500
-    )
+def test_signal_solve_reports_graph_then_policy(bike):
+    _, events = recorded(signal_route(), bike, finish="rolling", event_visibility_m=500)
     stages = check_contract(events)
     assert stages.index("graph") < stages.index("policy")
     assert "path" not in stages
 
 
-def test_progress_does_not_change_the_plan(vehicle):
+def test_progress_does_not_change_the_plan(bike):
     settings = Settings(use_speed_targets=False)
     route = short_route()
-    plain = solve(route, vehicle, settings)
-    watched = solve(route, vehicle, settings, progress=lambda *_: None)
+    plain = solve(route, bike, settings)
+    watched = solve(route, bike, settings, progress=lambda *_: None)
     assert watched["summary"] == plain["summary"]
     assert watched["plan"] == plain["plan"]
 
 
-def test_a_progress_callback_can_stop_the_solve(vehicle):
+def test_a_progress_callback_can_stop_the_solve(bike):
     class Stop(Exception):
         pass
 
@@ -107,7 +91,7 @@ def test_a_progress_callback_can_stop_the_solve(vehicle):
         raise Stop
 
     with pytest.raises(Stop):
-        solve(short_route(), vehicle, Settings(use_speed_targets=False), progress=stop)
+        solve(short_route(), bike, Settings(use_speed_targets=False), progress=stop)
 
 
 def fake_compute(gate, calls):

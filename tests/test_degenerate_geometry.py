@@ -10,20 +10,14 @@ interval that blocks it, in the neighbourhood of the placement.
 import re
 
 import pytest
+from routes import make_route
 
 from motor_lab.planning.solve import solve
-from motor_lab.route import Route
 from motor_lab.settings import Settings
-from motor_lab.storage import BUILTIN, Store
 
 OFFSETS = (0.0, 1e-6, 1e-3, 1e-2, 1.0)
 LENGTH = 300.0
 DISTANCES = re.compile(r"([0-9]+\.[0-9]+) m")
-
-
-@pytest.fixture(scope="module")
-def vehicle(tmp_path_factory):
-    return Store(tmp_path_factory.mktemp("moto")).vehicle(BUILTIN)
 
 
 def event(kind, distance):
@@ -54,23 +48,20 @@ def route(events=(), limits=(), points=()):
         )
     for point in points:
         table.setdefault(point["distance_m"], {}).update(point)
-    return Route.model_validate(
-        {
-            "schema_version": 1,
-            "length_m": LENGTH,
-            "defaults": {
-                "elevation_m": 0.0,
-                "temperature_k": 293.15,
-                "headwind_mps": 0.0,
-            },
-            "events": list(events),
-            "points": [table[distance] for distance in sorted(table)],
-        }
+    return make_route(
+        LENGTH,
+        defaults={
+            "elevation_m": 0.0,
+            "temperature_k": 293.15,
+            "headwind_mps": 0.0,
+        },
+        events=list(events),
+        points=[table[distance] for distance in sorted(table)],
     )
 
 
-def probe(vehicle, built, settings=None, window=None):
-    result = solve(built, vehicle, settings or Settings(event_visibility_m=20.0))
+def probe(bike, built, settings=None, window=None):
+    result = solve(built, bike, settings or Settings(event_visibility_m=20.0))
     if result["feasible"]:
         return
     reason = result["reason"]
@@ -91,9 +82,9 @@ def probe(vehicle, built, settings=None, window=None):
         *(("give_way", offset) for offset in (0.0, 1e-3)),
     ],
 )
-def test_an_event_beside_a_limit_change(vehicle, kind, offset):
+def test_an_event_beside_a_limit_change(bike, kind, offset):
     probe(
-        vehicle,
+        bike,
         route(
             events=[event(kind, 100.0)],
             limits=[
@@ -106,9 +97,9 @@ def test_an_event_beside_a_limit_change(vehicle, kind, offset):
 
 
 @pytest.mark.parametrize("offset", OFFSETS)
-def test_a_curvature_point_beside_a_light(vehicle, offset):
+def test_a_curvature_point_beside_a_light(bike, offset):
     probe(
-        vehicle,
+        bike,
         route(
             events=[event("traffic_light", 100.0)],
             points=[{"distance_m": 100.0 + offset, "curvature_per_m": 0.05}],
@@ -118,9 +109,9 @@ def test_a_curvature_point_beside_a_light(vehicle, offset):
 
 
 @pytest.mark.parametrize("offset", OFFSETS)
-def test_a_road_condition_edge_beside_a_light(vehicle, offset):
+def test_a_road_condition_edge_beside_a_light(bike, offset):
     probe(
-        vehicle,
+        bike,
         route(
             events=[event("traffic_light", 100.0)],
             points=[
@@ -133,34 +124,34 @@ def test_a_road_condition_edge_beside_a_light(vehicle, offset):
     )
 
 
-def test_a_light_one_metre_from_either_end(vehicle):
+def test_a_light_one_metre_from_either_end(bike):
     probe(
-        vehicle,
+        bike,
         route(events=[event("traffic_light", 1.0)]),
         window=(0.0, 5.0),
     )
     probe(
-        vehicle,
+        bike,
         route(events=[event("traffic_light", LENGTH - 1.0)]),
         window=(270.0, 300.0),
     )
 
 
 @pytest.mark.parametrize("distance", [0.001, 0.01, LENGTH - 0.001])
-def test_a_light_a_hair_from_either_end_is_refused(vehicle, distance):
+def test_a_light_a_hair_from_either_end_is_refused(bike, distance):
     # It would snap onto the start or the end, where no light can stop a car.
     with pytest.raises(ValueError, match="minimum distance step"):
         solve(
             route(events=[event("traffic_light", distance)]),
-            vehicle,
+            bike,
             Settings(event_visibility_m=20.0),
         )
 
 
 @pytest.mark.parametrize("distance", [0.001, 299.999])
-def test_a_limit_change_at_the_route_edges(vehicle, distance):
+def test_a_limit_change_at_the_route_edges(bike, distance):
     probe(
-        vehicle,
+        bike,
         route(
             limits=[
                 {"distance_m": 0, "max_speed_mps": 16.0},
@@ -172,9 +163,9 @@ def test_a_limit_change_at_the_route_edges(vehicle, distance):
     )
 
 
-def test_the_closest_two_events_still_have_a_plan(vehicle):
+def test_the_closest_two_events_still_have_a_plan(bike):
     probe(
-        vehicle,
+        bike,
         route(
             events=[
                 event("stop_sign", 100.0),

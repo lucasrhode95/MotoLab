@@ -10,21 +10,14 @@ from itertools import product
 from types import SimpleNamespace
 
 import numpy as np
-import pytest
+from routes import light, make_route
 
 from motor_lab.planning.lights.policy import CyclePolicy, TimedSignal
 from motor_lab.planning.lights.pricing import PolicyGraph, Signal
 from motor_lab.planning.solve import solve
-from motor_lab.route import Route
 from motor_lab.settings import Settings
-from motor_lab.storage import BUILTIN, Store
 
 STATION = re.compile(r"at the ([0-9.]+) m visibility station")
-
-
-@pytest.fixture(scope="module")
-def vehicle(tmp_path_factory):
-    return Store(tmp_path_factory.mktemp("moto")).vehicle(BUILTIN)
 
 
 def two_lights():
@@ -34,40 +27,27 @@ def two_lights():
     no speed can stop at the second light. Its closed outcome has no plan, and
     its visibility station is the deepest dead one.
     """
-    return Route.model_validate(
-        {
-            "schema_version": 1,
-            "length_m": 400.0,
-            "defaults": {
-                "elevation_m": 83.0,
-                "temperature_k": 293.15,
-                "headwind_mps": 0.0,
-            },
-            "points": [
-                {"distance_m": 100.0, "elevation_m": 83.0},
-                {"distance_m": 200.0, "elevation_m": 0.0},
-                {"distance_m": 400.0, "elevation_m": 0.0},
-            ],
-            "events": [
-                {
-                    "distance_m": 50.0,
-                    "kind": "traffic_light",
-                    "mode": "probabilistic",
-                    "source": "test",
-                },
-                {
-                    "distance_m": 160.0,
-                    "kind": "traffic_light",
-                    "mode": "probabilistic",
-                    "source": "test",
-                },
-            ],
-        }
+    return make_route(
+        400.0,
+        defaults={
+            "elevation_m": 83.0,
+            "temperature_k": 293.15,
+            "headwind_mps": 0.0,
+        },
+        points=[
+            {"distance_m": 100.0, "elevation_m": 83.0},
+            {"distance_m": 200.0, "elevation_m": 0.0},
+            {"distance_m": 400.0, "elevation_m": 0.0},
+        ],
+        events=[
+            light(50.0, mode="probabilistic"),
+            light(160.0, mode="probabilistic"),
+        ],
     )
 
 
-def test_the_reason_names_the_unreachable_light(vehicle):
-    result = solve(two_lights(), vehicle, Settings(event_visibility_m=40.0))
+def test_the_reason_names_the_unreachable_light(bike):
+    result = solve(two_lights(), bike, Settings(event_visibility_m=40.0))
     assert not result["feasible"]
     match = STATION.search(result["reason"])
     assert match, result["reason"]

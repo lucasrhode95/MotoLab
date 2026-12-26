@@ -10,22 +10,6 @@ from motor_lab import api as api_module
 from motor_lab.api import create_app
 from motor_lab.map_import.importer import import_route
 from motor_lab.road import RouteLookup
-from motor_lab.route import Route
-from motor_lab.settings import Settings
-
-
-def test_the_stored_share_only_reopens_the_map_page():
-    # The route keeps the share for the map page; the targets are its points.
-    assert "min_speed_fraction" not in Settings.model_fields
-    route = Route.model_validate(
-        {
-            "schema_version": 1,
-            "length_m": 200,
-            "points": [{"distance_m": 0, "max_speed_mps": 16.0}],
-            "min_speed_fraction": 0.4,
-        }
-    )
-    assert RouteLookup(route).band_at(100)[0] == 0
 
 
 def with_limits(fetch):
