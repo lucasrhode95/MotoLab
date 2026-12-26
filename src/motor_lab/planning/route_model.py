@@ -5,14 +5,14 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import replace
 from functools import lru_cache
-from math import ceil, sqrt
+from math import ceil, inf, sqrt
 from typing import Any
 
 import numpy as np
 
-from ..physics.driveline import gearbox_drag, overall_ratios, rpm_per_mps
+from ..physics.driveline import overall_ratios, rpm_per_mps
 from ..physics.engine import EngineModel, cold_engine_excess
-from ..physics.forces import drive_limits, road_loads
+from ..physics.forces import axles_of, road_loads
 from ..physics.torque_curve import TorqueCurve
 from ..progress import ProgressCallback, StageProgress
 from ..road import LocalRoad, RouteLookup
@@ -28,9 +28,7 @@ from .edges import (
     EngineTrace,
     GridTooLarge,
     Interval,
-    Moves,
     PlanRow,
-    SpeedPairs,
     Wait,
     free_edges,
     join_edges,
@@ -38,16 +36,12 @@ from .edges import (
 from .lights.events import fixed_wait, signal_wait
 from .lights.timing import time_lights
 from .mesh import REFERENCE_SPEED_STEP, distance_mesh
-from .score import Score
+from .motion import STOP_SPEED, Grid, Machine, Road
+from .score import score_for
 
-CORNER_GRIP_LIMIT = 0.80
-STOP_SPEED = 0.35
 LAUNCH_GRID_SPEED = 4.0  # m/s. Below this the speed grid always stays fine.
 MAX_TRANSITIONS = 8_000_000
-# Longest edge that holds the throttle closed or fully open, in control
-# intervals. Motion is exact inside it, so speed-grid rounding happens once.
-GLIDE_SEGMENTS = 12
-# Stations whose glides are computed together. Small arrays stay in the CPU cache.
+# Stations whose glides are computed between two reports of progress.
 GLIDE_BATCH = 128
 
 
@@ -79,7 +73,6 @@ class RouteModel(ABC):
         self.corridor = corridor
         self.curve = curve
         self.engine = EngineModel(vehicle.engine, curve, vehicle.fuel)
-        self.crank_inertia = vehicle.engine.crank_inertia_kg_m2
         fuel_l = settings.fuel_in_tank_l(vehicle)
         fuel_mass = (fuel_l or 0) * vehicle.fuel.density_kg_l
         self.initial_fuel = float("inf") if fuel_l is None else fuel_mass
@@ -93,11 +86,8 @@ class RouteModel(ABC):
         self.wheel_torque_ratios = (
             np.array(self.ratios) / vehicle.chassis.wheel_radius_m
         )
-        # Mode 0 is declutched; its placeholder ratio keeps arithmetic finite.
-        self.mode_ratio = np.r_[1.0, self.wheel_torque_ratios]
-        self.mode_factor = np.r_[0.0, self.rpm_factors]
-        self.score = Score(self.route.length, vehicle, settings, curve)
-        self._set_gearbox()
+        self.score = score_for(self.route.length, vehicle, settings, curve)
+        self.machine = self._machine(*self._set_gearbox())
         begin, _ = ends
         self.initial_gear = begin.gear if begin else self._starting_gear()
 
@@ -112,7 +102,10 @@ class RouteModel(ABC):
         self.source = self._node(self.initial_gear, start)
         self.sink = len(self.stations) * self.layer_size
         self.time_limit_s = self._time_limit(signals)
-        self.edge_time_limit_s = float("inf") if signals else self.time_limit_s
+        self.machine = self.machine._replace(
+            edge_time_limit=inf if signals else float(self.time_limit_s),
+            finish_min=float(self.finish_min),
+        )
         self._cut_intervals()
         self.road = self._interval_arrays()
         self.timed_signals = time_lights(
@@ -123,10 +116,11 @@ class RouteModel(ABC):
             vehicle,
             settings,
             self.score,
-            self.road["idle_flow"],
+            self.road.idle_flow,
         )
         # A light is first seen at a station, never in the middle of a glide.
         self.signal_reveals = {light.base.reveal for light in self.timed_signals}
+        self.grid = self._grid()
         self.wave_summaries = [
             (
                 wave.name,
@@ -137,8 +131,12 @@ class RouteModel(ABC):
         ]
 
     @abstractmethod
-    def _set_gearbox(self) -> None:
-        """Set ``clutch_torque_limit``, ``launch_rpms`` and whatever else it needs."""
+    def _set_gearbox(self) -> tuple[float, float]:
+        """Set ``launch_rpms`` and what the drivetrain needs.
+
+        Returns the torque limit of the clutch, and more force than the
+        driveline can ever put on the road, in newtons.
+        """
 
     @abstractmethod
     def _starting_gear(self) -> int:
@@ -153,22 +151,14 @@ class RouteModel(ABC):
         """Fuel flow with the vehicle stopped and the engine running."""
 
     @abstractmethod
-    def _strongest_push(self) -> float:
-        """More force than the driveline can ever put on the road, in newtons."""
-
-    @abstractmethod
     def _segment(
-        self, interval: Interval, pairs: SpeedPairs, *, starting: bool
+        self, index: int, rows: np.ndarray, columns: np.ndarray, starting: bool
     ) -> Edges:
-        """Edges of one interval between some pairs of speeds."""
+        """Edges of one interval between some positions on the speed grid."""
 
     @abstractmethod
-    def _held_edges(self, first: int, last: int, pull: bool) -> list[Edges]:
-        """Closed or, with ``pull``, full throttle over several intervals."""
-
-    def _shift_edges(self, first: int, last: int) -> list[Edges]:
-        """Gear changes that outlast one interval. None if shifts keep the drive."""
-        return []
+    def _held_edges(self, first: int, last: int) -> list[Edges]:
+        """Closed or full throttle, and slow shifts, over several intervals."""
 
     @abstractmethod
     def expand(
@@ -373,7 +363,33 @@ class RouteModel(ABC):
                 )
             )
 
-    def _interval_arrays(self) -> dict[str, np.ndarray]:
+    def _machine(self, clutch_limit: float, strongest_push: float) -> Machine:
+        engine, gearbox = self.vehicle.engine, self.vehicle.drivetrain
+        launch_accel = self.settings.launch_max_accel_mps2
+        return Machine(
+            engine=self.engine.figures,
+            score=self.score,
+            axles=axles_of(self.vehicle.chassis),
+            mass=self.mass,
+            inertial_mass=self.inertial_mass,
+            crank_inertia=engine.crank_inertia_kg_m2,
+            ratios=np.r_[1.0, self.wheel_torque_ratios],
+            rpm_factors=np.r_[0.0, self.rpm_factors],
+            efficiency=gearbox.efficiency,
+            drag_nm=float(gearbox.drag_nm),
+            drag_nm_per_krpm=float(gearbox.drag_nm_per_krpm),
+            redline=engine.redline_rpm,
+            limiter_range=float(engine.limiter_range_rpm),
+            pull_rpm=engine.pull_rpm,
+            clutch_limit=clutch_limit,
+            strongest_push=float(strongest_push),
+            edge_time_limit=inf,
+            finish_stopped=self.settings.finish == "stop",
+            finish_min=0.0,
+            launch_max_accel=inf if launch_accel is None else launch_accel,
+        )
+
+    def _interval_arrays(self) -> Road:
         """The intervals again, one array per property."""
         chassis, cuts = self.vehicle.chassis, self.intervals
         loads = [cut.loads for cut in cuts]
@@ -382,31 +398,46 @@ class RouteModel(ABC):
         grip_scale = np.array([cut.grip_scale for cut in cuts])
         grip = chassis.grip_coefficient * normal * grip_scale
         burn = np.array([cut.burn for cut in cuts])
-        # A missing average is NaN in the arrays; the tracking cost skips it.
         lower, target, upper = np.array(
             [cut.band or (0.0, 0.0, 0.0) for cut in cuts], dtype=float
-        ).T
-        return {
-            "length": np.array([cut.length_m for cut in cuts]),
-            "headwind": np.array([cut.headwind_mps for cut in cuts]),
-            "density": density,
-            "resist": np.array([load.grade_n + load.rolling_n for load in loads]),
-            "grade": np.array([load.grade_n for load in loads]),
-            "drag": 0.5 * density * chassis.drag_area_m2,
-            "brake_capacity": np.minimum(grip, chassis.brake_limit_mps2 * self.mass),
-            "ends": np.array([cut.ends_route or cut.stops for cut in cuts]),
-            "stops": np.array([cut.stops for cut in cuts]),
-            "banded": np.array([cut.band is not None for cut in cuts]),
-            "normal": normal,
-            "curvature": np.array([cut.curvature_per_m for cut in cuts]),
-            "grip_scale": grip_scale,
-            "burn": burn,
-            "grip": grip,
-            "lower": lower,
-            "target": target,
-            "upper": upper,
-            "idle_flow": self._idle_flow(density) * burn,
-        }
+        ).T.copy()
+        return Road(
+            length=np.array([cut.length_m for cut in cuts], dtype=float),
+            headwind=np.array([cut.headwind_mps for cut in cuts], dtype=float),
+            density=density,
+            resist=np.array([load.grade_n + load.rolling_n for load in loads]),
+            grade=np.array([load.grade_n for load in loads]),
+            drag=0.5 * density * chassis.drag_area_m2,
+            normal=normal,
+            grip_scale=grip_scale,
+            grip=grip,
+            brake_capacity=np.minimum(grip, chassis.brake_limit_mps2 * self.mass),
+            curvature=np.array([cut.curvature_per_m for cut in cuts], dtype=float),
+            burn=burn,
+            idle_flow=self._idle_flow(density) * burn,
+            wait_s=np.array([c.wait.seconds if c.wait else 0.0 for c in cuts]),
+            wait_kg=np.array([c.wait.fuel_kg if c.wait else 0.0 for c in cuts]),
+            ends=np.array([cut.ends_route or cut.stops for cut in cuts]),
+            stops=np.array([cut.stops for cut in cuts]),
+            banded=np.array([cut.band is not None for cut in cuts]),
+            lower=lower,
+            target=target,
+            upper=upper,
+        )
+
+    def _grid(self) -> Grid:
+        possible_stop = np.zeros(len(self.stations), dtype=bool)
+        possible_stop[list(self.signal_stations)] = True
+        boundary = possible_stop.copy()
+        boundary[list(self.signal_reveals)] = True
+        return Grid(
+            self.speeds,
+            np.ascontiguousarray(self.allowed),
+            possible_stop,
+            boundary,
+            self.gear_count,
+            self.layer_size,
+        )
 
     def time_penalty(self) -> tuple[np.ndarray, np.ndarray] | None:
         """Slopes and offsets of lines under the squared lateness cost."""
@@ -425,68 +456,6 @@ class RouteModel(ABC):
         flow = float(self._idle_flow(density)) * burn
         return Wait(seconds, flow * burning, off)
 
-    def corner_load(
-        self, v0: Numeric, v1: Numeric, curvature: Numeric, grip: Numeric
-    ) -> tuple[Numeric, Numeric]:
-        lateral_acceleration = np.maximum(v0, v1) ** 2 * curvature
-        return lateral_acceleration, self.mass * lateral_acceleration / grip
-
-    def _corner_force_limit(
-        self, grip_fraction: Numeric, curvature: Numeric, grip: Numeric
-    ) -> Numeric:
-        remaining = CORNER_GRIP_LIMIT**2 - grip_fraction**2
-        capacity = np.where(
-            remaining >= 0, grip * np.sqrt(np.maximum(0, remaining)), -1
-        )
-        return np.where(curvature > 0, capacity, np.inf)
-
-    def _road_arrays(self, index: int | np.ndarray) -> dict[str, Any]:
-        """Per-interval road terms for interval indices, broadcast-ready."""
-        index = np.asarray(index)
-        return {key: values[index] for key, values in self.road.items()}
-
-    def _drag(self, rpm: Numeric) -> Numeric:
-        return gearbox_drag(self.vehicle.drivetrain, rpm)
-
-    def _governor(self, rpm: Numeric) -> Numeric:
-        """Share of the full torque the rev limiter lets through."""
-        engine = self.vehicle.engine
-        return np.clip((engine.redline_rpm - rpm) / engine.limiter_range_rpm, 0, 1)
-
-    def _glide_drive_allowed(
-        self,
-        index: int | np.ndarray,
-        v0: Numeric,
-        v1: Numeric,
-        mode: int | np.ndarray,
-        drive: np.ndarray,
-        brake: np.ndarray,
-    ) -> np.ndarray:
-        road = self._road_arrays(index)
-        traction, front = drive_limits(
-            self.vehicle.chassis,
-            road["normal"],
-            road["grade"],
-            self.mass,
-            (v1**2 - v0**2) / (2 * road["length"]),
-        )
-        efficiency = self.vehicle.drivetrain.efficiency
-        torque = (
-            drive
-            * np.where(drive >= 0, 1 / efficiency, efficiency)
-            / self.mode_ratio[mode]
-        )
-        allowed = (
-            (drive <= 0) | ((drive <= traction * road["grip_scale"]) & (front >= 0))
-        ) & (abs(torque) <= self.clutch_torque_limit)
-        if np.any(road["curvature"]):
-            _, fraction = self.corner_load(v0, v1, road["curvature"], road["grip"])
-            capacity = self._corner_force_limit(
-                fraction, road["curvature"], road["grip"]
-            )
-            allowed &= abs(drive - brake) <= capacity
-        return allowed
-
     def all_glides(
         self, first=0, last: int | None = None, progress: ProgressCallback | None = None
     ) -> Edges | None:
@@ -504,9 +473,7 @@ class RouteModel(ABC):
         for start in range(first, last, GLIDE_BATCH):
             stage.advance(start - first)
             end = min(last, start + GLIDE_BATCH)
-            blocks += self._held_edges(start, end, False)
-            blocks += self._held_edges(start, end, True)
-            blocks += self._shift_edges(start, end)
+            blocks += self._held_edges(start, end)
         stage.finish()
         if not blocks:
             return None
@@ -530,126 +497,17 @@ class RouteModel(ABC):
             )
         return float(self.speeds[speed_index]), gear
 
-    def _moves(self, interval: Interval, pairs: SpeedPairs) -> Moves:
-        """The speed changes the road and tyres allow, whatever drives them."""
-        v0, v1, rows, cols = pairs
-        loads = interval.loads
-        mean_speed = (v0 + v1) / 2
-        vehicle = self.vehicle
-        grip = vehicle.chassis.grip_coefficient * loads.normal_n * interval.grip_scale
-        brake_capacity = min(grip, vehicle.chassis.brake_limit_mps2 * self.mass)
-        air_speed = mean_speed + interval.headwind_mps
-        aero_force = (
-            0.5
-            * loads.density
-            * vehicle.chassis.drag_area_m2
-            * air_speed
-            * abs(air_speed)
-        )
-        acceleration = (v1**2 - v0**2) / (2 * interval.length_m)
-        force = (
-            self.inertial_mass * acceleration
-            + loads.grade_n
-            + loads.rolling_n
-            + aero_force
-        )
-        traction, front = drive_limits(
-            vehicle.chassis, loads.normal_n, loads.grade_n, self.mass, acceleration
-        )
-        traction *= interval.grip_scale
-        duration = np.divide(
-            interval.length_m,
-            mean_speed,
-            out=np.zeros_like(mean_speed),
-            where=mean_speed > 0,
-        )
-        allowed = (
-            (duration > 0)
-            & (
-                duration + (interval.wait.seconds if interval.wait else 0)
-                <= self.edge_time_limit_s
-            )
-            & (force >= -brake_capacity)
-        )
-        if interval.stops:
-            allowed &= v1 == STOP_SPEED
-        if interval.ends_route and self.settings.finish == "stop":
-            allowed &= v1 == STOP_SPEED
-        elif interval.ends_route:
-            allowed &= v1 >= self.finish_min - 1e-8
-        else:
-            allowed &= v1 > 0
-        # Drop the pairs no gear can drive before the work per gear.
-        strongest = np.minimum(traction, self._strongest_push())
-        k = np.flatnonzero(allowed & (force <= strongest + 1e-6))
-        v0, v1, rows, cols, mean_speed, acceleration, force, traction, front = (
-            values[k]
-            for values in (
-                v0,
-                v1,
-                rows,
-                cols,
-                mean_speed,
-                acceleration,
-                force,
-                traction,
-                front,
-            )
-        )
-        duration, allowed = duration[k], allowed[k]
-        tracking = self.score.tracking_cost(v0, v1, duration, interval.band)
-        base_cost = self.score.time_cost(duration, tracking)
-        capacity = np.full(len(v0), np.inf)
-        if interval.curvature_per_m:
-            _, fraction = self.corner_load(v0, v1, interval.curvature_per_m, grip)
-            capacity = self._corner_force_limit(
-                fraction, interval.curvature_per_m, grip
-            )
-            allowed &= abs(force) <= capacity
-            traction = np.minimum(traction, capacity)
-            base_cost += self.score.corner_cost(fraction, duration)
-        return Moves(
-            v0,
-            v1,
-            rows,
-            cols,
-            acceleration,
-            force,
-            traction,
-            front,
-            duration,
-            allowed,
-            base_cost,
-            brake_capacity,
-            capacity,
-        )
-
-    def _after_wait(self, edges: Edges, wait: Wait | None) -> Edges:
-        """Edges that leave a stop, with the time and fuel of the wait."""
-        if not wait:
-            return edges
-        return replace(
-            edges,
-            costs=edges.costs
-            + self.score.time_cost(wait.seconds)
-            + self.score.fuel_cost(wait.fuel_kg),
-            time_s=edges.time_s + wait.seconds,
-            fuel_kg=edges.fuel_kg + wait.fuel_kg,
-        )
-
     def _grid_segment(
-        self, interval: Interval, starts: bytes, ends: bytes, starting: bool
+        self, index: int, starts: bytes, ends: bytes, starting: bool
     ) -> Edges:
         """Edges of one interval between the grid speeds its ends allow.
 
         ``starts`` and ``ends`` hold a row of ``allowed`` each, as cache keys.
         """
-        rows, cols = (
+        rows, columns = (
             np.flatnonzero(np.frombuffer(row, dtype=bool)) for row in (starts, ends)
         )
-        rows, cols = np.repeat(rows, len(cols)), np.tile(cols, len(rows))
-        pairs = self.speeds[rows], self.speeds[cols], rows, cols
-        return self._segment(interval, pairs, starting=starting)
+        return self._segment(index, rows, columns, starting)
 
     def build(self, progress: ProgressCallback | None = None) -> Edges | None:
         """Every move from the start to the finish, or None if no plan gets there."""
@@ -660,6 +518,11 @@ class RouteModel(ABC):
         reachable[0, self.source] = True
         # Steady stretches repeat the same interval.
         shared_segment = lru_cache(maxsize=12)(self._grid_segment)
+        road = np.nan_to_num(np.array(self.road, dtype=float), nan=-1)
+        _, originals, twins = np.unique(
+            road, axis=1, return_index=True, return_inverse=True
+        )
+        self.twins = originals[twins]
         # The size projection needs only the glides that start in its first
         # intervals. The rest, the slow part, waits until it has passed, so an
         # oversized grid fails in seconds instead of after every glide.
@@ -720,15 +583,13 @@ class RouteModel(ABC):
         """Edges that start at one station: over one interval, then over several."""
         size = self.layer_size
         block = shared_segment(
-            self.intervals[index],
+            int(self.twins[index]),
             self.allowed[index].tobytes(),
             self.allowed[index + 1].tobytes(),
             index == 0 and self.settings.start_speed_mps == 0,
         )
-        yield replace(
-            block,
-            tails=block.tails + index * size,
-            heads=block.heads + (index + 1) * size,
+        yield block._replace(
+            tails=block.tails + index * size, heads=block.heads + (index + 1) * size
         )
         if glides is not None:
             # Glides come in order of their first station.

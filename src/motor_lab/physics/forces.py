@@ -2,11 +2,10 @@
 
 from dataclasses import dataclass
 from math import sqrt
+from typing import NamedTuple
 
-import numpy as np
-
+from ..compiled import formula
 from ..road import LocalRoad
-from ..units import Numeric
 from ..vehicles import Vehicle
 from ..vehicles.chassis import CarChassis, MotorcycleChassis
 
@@ -22,20 +21,36 @@ class Loads:
     normal_n: float
 
 
-def drive_limits(
-    chassis: MotorcycleChassis | CarChassis,
-    normal_n: Numeric,
-    grade_n: Numeric,
-    mass: float,
-    acceleration: Numeric,
-) -> tuple[Numeric, Numeric]:
-    """Traction of the driven wheels and the remaining front normal force, in newtons."""
-    transfer = (
-        (mass * acceleration + grade_n) * chassis.cg_height_m / chassis.wheelbase_m
+class Axles(NamedTuple):
+    """How the weight sits on the wheels, and how much they hold."""
+
+    grip_coefficient: float
+    lift: float  # height of the centre of gravity over the wheelbase
+    front_share: float
+    # Share of the weight on the driven wheels, and of the load moved rearward.
+    driven_share: float
+    driven_transfer: float
+
+
+def axles_of(chassis: MotorcycleChassis | CarChassis) -> Axles:
+    return Axles(
+        chassis.grip_coefficient,
+        chassis.cg_height_m / chassis.wheelbase_m,
+        1 - chassis.rear_share,
+        *chassis.driven_load,
     )
-    driven = np.clip(chassis.driven_load_n(normal_n, transfer), 0, normal_n)
-    front = normal_n * (1 - chassis.rear_share) - transfer
-    return chassis.grip_coefficient * driven, front
+
+
+@formula
+def drive_limits(
+    axles: Axles, normal_n: float, grade_n: float, mass: float, acceleration: float
+) -> tuple[float, float]:
+    """Traction of the driven wheels and the remaining front normal force, in newtons."""
+    transfer = (mass * acceleration + grade_n) * axles.lift
+    driven = normal_n * axles.driven_share + transfer * axles.driven_transfer
+    driven = min(max(driven, 0.0), normal_n)
+    front = normal_n * axles.front_share - transfer
+    return axles.grip_coefficient * driven, front
 
 
 def road_loads(road: LocalRoad, vehicle: Vehicle, speed: float, mass: float) -> Loads:

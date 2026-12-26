@@ -10,6 +10,7 @@ from ..physics.forces import road_loads
 from ..physics.torque_curve import clamp
 from ..road import Band
 from .edges import Edges, PlanRow, Wait
+from .motion import corner_load
 from .route_model import RouteModel
 
 
@@ -153,7 +154,7 @@ def plan_result(
         length, mid_speed = right - left, (v0 + v1) / 2
         loads = road_loads(road, vehicle, mid_speed, model.mass)
         brake_fraction = brake / min(
-            model.road["grip"][index],
+            model.road.grip[index],
             model.mass * vehicle.chassis.brake_limit_mps2,
         )
         trace = model.trace(row, duration, loads.density)
@@ -235,14 +236,14 @@ def plan_result(
             "brake": brake_fraction,
             "fuel_kg_s": max(0.0, row.fuel_kg - wait_fuel) / max(duration, 1e-9),
         }
-        grip = model.road["grip"][index]
-        lateral, lateral_fraction = model.corner_load(
-            v0, v1, road.curvature_per_m, grip
+        grip = model.road.grip[index]
+        lateral, lateral_fraction = corner_load(
+            model.mass, v0, v1, road.curvature_per_m, grip
         )
         controls.update(
             wet_road=model.wet_road[index],
             effective_grip_coefficient=vehicle.chassis.grip_coefficient
-            * model.road["grip_scale"][index],
+            * model.road.grip_scale[index],
             lateral_accel_mps2=lateral,
             lateral_grip_fraction=lateral_fraction,
             combined_grip_fraction=float(

@@ -8,7 +8,8 @@ from pydantic import ValidationError
 from routes import light, stop_sign
 
 from motor_lab.physics.torque_curve import estimate_curve
-from motor_lab.planning.automatic import AutomaticModel, Converter
+from motor_lab.planning.automatic import AutomaticModel, gearbox_of
+from motor_lab.planning.automatic_motion import settle, through_converter
 from motor_lab.planning.solve import solve
 from motor_lab.route import Route
 from motor_lab.settings import Settings
@@ -33,53 +34,59 @@ def route(length: float, speed: float = 60 / 3.6, **fields) -> Route:
     )
 
 
-def settle(model: AutomaticModel, gear: int, rpm: float, pedal: float) -> int:
+ANY_GEAR = np.ones(7, dtype=bool)
+
+
+def shift(
+    model: AutomaticModel, gear: int, rpm: float, pedal: float, able=ANY_GEAR
+) -> int:
     """The gear picked from ``gear`` with the gearbox turning at ``rpm``."""
     speed = rpm / model.rpm_factors[gear - 1]
-    return int(model._settle(np.array([gear]), np.array([speed]), pedal)[0])
+    return settle(model.machine, model.gearbox, gear, speed, pedal, able)
 
 
 def test_the_converter_stalls_where_the_vehicle_says(automatic):
     curve = estimate_curve(automatic.engine)
-    converter = Converter(automatic.drivetrain, curve)
-    full = float(curve.at(automatic.drivetrain.stall_rpm))
-    speed, torque = converter.drive(0.0, full * automatic.drivetrain.stall_torque_ratio)
+    full = curve.at(automatic.drivetrain.stall_rpm)
+    speed, torque = through_converter(
+        gearbox_of(automatic, curve),
+        0.0,
+        full * automatic.drivetrain.stall_torque_ratio,
+    )
     assert speed / RPM_TO_RAD_S == pytest.approx(automatic.drivetrain.stall_rpm)
     assert torque == pytest.approx(full)
 
 
 def test_the_converter_never_makes_power(automatic):
-    converter = Converter(automatic.drivetrain, estimate_curve(automatic.engine))
-    speed, torque = np.meshgrid(np.linspace(0, 600, 60), np.linspace(0.1, 280, 60))
-    engine_speed, engine_torque = converter.drive(speed, torque)
-    assert np.all(engine_speed >= speed)
-    assert np.all(engine_speed * engine_torque >= speed * torque - 1e-6)
-    multiplication = torque / engine_torque
-    assert np.all((multiplication >= 1) & (multiplication <= 1.9 + 1e-9))
+    box = gearbox_of(automatic, estimate_curve(automatic.engine))
+    for speed in np.linspace(0, 600, 60):
+        for torque in np.linspace(0.1, 280, 60):
+            engine_speed, engine_torque = through_converter(box, speed, torque)
+            assert engine_speed >= speed
+            assert engine_speed * engine_torque >= speed * torque - 1e-6
+            assert 1 <= torque / engine_torque <= 1.9 + 1e-9
 
 
 def test_a_heavier_foot_holds_the_gear_longer(model):
-    assert settle(model, 3, 2800, 0.15) > 3
-    assert settle(model, 3, 2800, 0.6) == 3
-    assert settle(model, 3, 1900, 0.6) == 2
-    assert settle(model, 3, 6100, 1.0) == 4
+    assert shift(model, 3, 2800, 0.15) > 3
+    assert shift(model, 3, 2800, 0.6) == 3
+    assert shift(model, 3, 1900, 0.6) == 2
+    assert shift(model, 3, 6100, 1.0) == 4
 
 
 def test_the_shift_map_does_not_hunt(model):
     for pedal in (0.0, 0.3, 0.6, 1.0):
         for speed in np.arange(0.5, 45, 0.5):
             for prior in range(1, 7):
-                gear = model._settle(np.array([prior]), np.array([speed]), pedal)
-                again = model._settle(gear, np.array([speed]), pedal)
+                car = model.machine, model.gearbox
+                gear = settle(*car, prior, speed, pedal, ANY_GEAR)
+                again = settle(*car, gear, speed, pedal, ANY_GEAR)
                 assert again == gear or prior < gear < again
 
 
 def test_a_gear_too_weak_for_the_demand_kicks_down(model):
-    able = np.array([[True], [True], [False], [False], [False], [False]])
-    rpm_in_sixth = 1500
-    speed = np.array([rpm_in_sixth / model.rpm_factors[5]])
-    assert model._settle(np.array([6]), speed, 0.15)[0] == 6
-    assert model._settle(np.array([6]), speed, 0.15, able)[0] == 2
+    assert shift(model, 6, 1500, 0.15) == 6
+    assert shift(model, 6, 1500, 0.15, able=np.arange(7) <= 2) == 2
 
 
 def test_waiting_in_drive_burns_more_than_neutral(model):
@@ -118,7 +125,7 @@ def test_plans_follow_the_shift_map(automatic, trip, settings):
     for (_, gear), speed in zip(pairwise([model.initial_gear, *gears]), speeds):
         rpm = speed * model.rpm_factors[gear - 1]
         assert rpm <= automatic.engine.redline_rpm
-        assert gear == 1 or rpm >= 0.17 * model.rated_rpm
+        assert gear == 1 or rpm >= 0.17 * automatic.engine.peak_power.rpm
     factors = np.array(model.rpm_factors)
     for sample in result["rpm_trace"]:
         assert sample["rpm"] >= automatic.engine.idle_rpm - 1e-6

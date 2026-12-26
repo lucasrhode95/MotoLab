@@ -1,13 +1,14 @@
 """Gear ratios and gearbox losses."""
 
-from ..units import RPM_TO_RAD_S, Numeric
+from ..compiled import formula
+from ..units import RPM_TO_RAD_S
 from ..vehicles import Vehicle
-from ..vehicles.gearbox import Gearing
 
 
-def gearbox_drag(drivetrain: Gearing, rpm: Numeric) -> Numeric:
+@formula
+def gearbox_drag(drag_nm: float, drag_nm_per_krpm: float, rpm: float) -> float:
     """Torque lost at the gearbox input whatever the load, in newton metres."""
-    return drivetrain.drag_nm + drivetrain.drag_nm_per_krpm * rpm / 1000
+    return drag_nm + drag_nm_per_krpm * rpm / 1000
 
 
 def overall_ratios(vehicle: Vehicle) -> tuple[float, ...]:

@@ -123,15 +123,15 @@ def test_road_loads_and_gearing(bike):
 def test_clutch_engagement_energy(bike):
     route = flat_route()
     model = ManualModel(route, bike, Settings(), estimate_curve(bike.engine))
-    speed = np.array([12.0])
-    delay, work, heat, sync = model.engagement(5, speed, None)
+    speed = 12.0
+    delay, work, heat, sync = model._engagement(5, speed, 0)
     omega = speed * model.rpm_factors[4] * RPM_TO_RAD_S
     idle = bike.engine.idle_rpm * RPM_TO_RAD_S
     kinetic = 0.5 * bike.engine.crank_inertia_kg_m2 * (omega**2 - idle**2)
     assert work == pytest.approx(heat + kinetic)
     assert delay == sync
     # After an upshift the crank starts nearer the gearbox speed than idle.
-    _, upshift, _, _ = model.engagement(5, speed, 4)
+    _, upshift, _, _ = model._engagement(5, speed, 4)
     assert abs(upshift) < work
     assert model.inertial_mass == pytest.approx(
         model.mass + bike.chassis.wheel_inertia_kg_m2 / bike.chassis.wheel_radius_m**2

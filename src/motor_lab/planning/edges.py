@@ -2,22 +2,22 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 
+from ..compiled import compiled, formula
 from ..physics.forces import Loads
 from ..road import Band
-
-# Start and end speeds, then their positions on the speed grid.
-SpeedPairs = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
 
 class GridTooLarge(ValueError):
     """The route graph would exceed the transition limit."""
 
 
-@dataclass(frozen=True, slots=True)
-class Edges:
+class Edges(NamedTuple):
+    """Moves between nodes of the graph. A negative span ends a glide in gear."""
+
     tails: np.ndarray
     heads: np.ndarray
     costs: np.ndarray
@@ -29,7 +29,7 @@ class Edges:
     span: np.ndarray
 
     def take(self, selection: np.ndarray | slice) -> "Edges":
-        return Edges(*(getattr(self, name)[selection] for name in EDGE_TYPES))
+        return Edges(*(values[selection] for values in self))
 
 
 # Distances along a plan and the speeds there.
@@ -161,29 +161,67 @@ EDGE_TYPES = {
 
 def join_edges(blocks: Sequence[Edges]) -> Edges:
     return Edges(
-        *[
-            np.concatenate([getattr(block, name) for block in blocks]).astype(
-                kind, copy=False
-            )
-            for name, kind in EDGE_TYPES.items()
-        ]
+        *(
+            np.concatenate(columns).astype(kind, copy=False)
+            for columns, kind in zip(zip(*blocks), EDGE_TYPES.values())
+        )
     )
 
 
-@dataclass(frozen=True, slots=True)
-class Moves:
-    """Speed changes over one interval, and what the road asks of each."""
+@compiled
+def edge_room(size: int) -> Edges:
+    """Room for new edges, to fill with ``put``."""
+    return Edges(
+        np.empty(size, np.int32),
+        np.empty(size, np.int32),
+        np.empty(size),
+        np.empty(size),
+        np.empty(size),
+        np.empty(size, np.float32),
+        np.empty(size),
+        np.empty(size),
+        np.empty(size, np.int16),
+    )
 
-    v0: np.ndarray
-    v1: np.ndarray
-    rows: np.ndarray  # positions of v0 and v1 on the speed grid
-    cols: np.ndarray
-    acceleration: np.ndarray
-    force: np.ndarray  # push the wheels must give, negative to slow down
-    traction: np.ndarray
-    front: np.ndarray
-    duration: np.ndarray
-    allowed: np.ndarray
-    base_cost: np.ndarray  # everything but fuel, brakes and engine use
-    brake_capacity: float
-    capacity: np.ndarray  # grip left in a curve; infinite on a straight
+
+@compiled
+def first_edges(edges: Edges, count: int, size: int) -> Edges:
+    """The first ``count`` edges, in room for ``size``."""
+    copy = edge_room(size)
+    copy.tails[:count] = edges.tails[:count]
+    copy.heads[:count] = edges.heads[:count]
+    copy.costs[:count] = edges.costs[:count]
+    copy.time_s[:count] = edges.time_s[:count]
+    copy.fuel_kg[:count] = edges.fuel_kg[:count]
+    copy.load[:count] = edges.load[:count]
+    copy.brake_n[:count] = edges.brake_n[:count]
+    copy.drive_n[:count] = edges.drive_n[:count]
+    copy.span[:count] = edges.span[:count]
+    return copy
+
+
+@formula
+def put(
+    edges: Edges,
+    at: int,
+    tail: int,
+    head: int,
+    cost: float,
+    time_s: float,
+    fuel_kg: float,
+    load: float,
+    brake_n: float,
+    drive_n: float,
+    span: int,
+) -> int:
+    """Write an edge and return the position of the next one."""
+    edges.tails[at] = tail
+    edges.heads[at] = head
+    edges.costs[at] = cost
+    edges.time_s[at] = time_s
+    edges.fuel_kg[at] = fuel_kg
+    edges.load[at] = load
+    edges.brake_n[at] = brake_n
+    edges.drive_n[at] = drive_n
+    edges.span[at] = span
+    return at + 1

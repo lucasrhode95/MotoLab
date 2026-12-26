@@ -11,9 +11,11 @@ from routes import make_route
 
 from motor_lab.physics.driveline import gearbox_drag, overall_ratios, rpm_per_mps
 from motor_lab.physics.engine import AIR_REFERENCE, EngineModel, cold_engine_excess
-from motor_lab.physics.forces import G, drive_limits
+from motor_lab.physics.forces import G, axles_of, drive_limits
 from motor_lab.physics.torque_curve import estimate_curve
-from motor_lab.planning.automatic import AutomaticModel, Converter
+from motor_lab.planning.automatic import AutomaticModel, gearbox_of
+from motor_lab.planning.automatic_motion import pedal_for, ride, settle
+from motor_lab.planning.motion import road_force
 from motor_lab.settings import Settings
 from motor_lab.units import RPM_TO_RAD_S
 from motor_lab.vehicles import Vehicle
@@ -32,6 +34,11 @@ def speeds(cycle: str) -> np.ndarray:
         seconds, end = step.split()
         trace.extend(np.linspace(trace[-1], float(end), int(seconds) + 1)[1:])
     return np.array(trace) / 3.6
+
+
+def drag_at(vehicle: Vehicle, rpm: float) -> float:
+    box = vehicle.drivetrain
+    return gearbox_drag(box.drag_nm, box.drag_nm_per_krpm, rpm)
 
 
 def test_gear(speed: float, acceleration: float) -> int:
@@ -64,7 +71,7 @@ def manual_flow(vehicle: Vehicle, mass: float) -> Callable[[float, float], float
         force = inertia * acceleration + resistance(vehicle, mass, speed)
         efficiency = vehicle.drivetrain.efficiency
         torque = force / lever * (1 / efficiency if force > 0 else efficiency)
-        torque += gearbox_drag(vehicle.drivetrain, rpm)
+        torque += drag_at(vehicle, rpm)
         torque += vehicle.engine.crank_inertia_kg_m2 * lever * acceleration
         return float(engine.operate(rpm, torque, AIR_REFERENCE)[2])
 
@@ -118,6 +125,7 @@ def manual_sprint(vehicle: Vehicle, mass: float, target_kph: float) -> float:
     drive, chassis = vehicle.drivetrain, vehicle.chassis
     ratios, factors = overall_ratios(vehicle), rpm_per_mps(vehicle)
     launch = vehicle.engine.peak_torque.rpm
+    axles = axles_of(chassis)
     speed = time = pause = acceleration = 0.0
     gear, step = 0, 0.005
     while speed < target_kph / 3.6:
@@ -131,9 +139,9 @@ def manual_sprint(vehicle: Vehicle, mass: float, target_kph: float) -> float:
         torque = curve.at(max(rpm, launch) if gear == 0 else rpm)
         push = 0.0
         if pause <= 0:
-            push = (torque - gearbox_drag(drive, rpm)) * lever
-            grip, _ = drive_limits(chassis, mass * G, 0.0, mass, acceleration)
-            push = min(push, float(grip))
+            push = (torque - drag_at(vehicle, rpm)) * lever
+            grip, _ = drive_limits(axles, mass * G, 0.0, mass, acceleration)
+            push = min(push, grip)
         crank = vehicle.engine.crank_inertia_kg_m2 * ratios[gear] * lever
         inertia = mass + vehicle.wheel_mass_kg()
         if locked and pause <= 0:
@@ -150,7 +158,7 @@ def top_speed_kph(vehicle: Vehicle, mass: float) -> float:
     best = 0.0
     for ratio, factor in zip(overall_ratios(vehicle), rpm_per_mps(vehicle)):
         rpm = speed * factor
-        torque = curve.at(rpm) - gearbox_drag(vehicle.drivetrain, rpm)
+        torque = np.array([curve.at(r) - drag_at(vehicle, r) for r in rpm])
         push = torque * ratio / vehicle.chassis.wheel_radius_m
         push = push * vehicle.drivetrain.efficiency
         moving = (push >= resistance(vehicle, mass, speed)) & (
@@ -165,19 +173,22 @@ def automatic_litres_per_100_km(
 ) -> tuple[float, float, float]:
     """The same test with the gearbox's own shift map, second by second."""
     model = automatic_model(vehicle, mass)
+    box, able = model.gearbox, np.ones(len(model.ratios) + 1, dtype=bool)
+    car = model.machine._replace(
+        mass=mass, inertial_mass=mass + vehicle.wheel_mass_kg()
+    )
 
     def burned(trace: np.ndarray) -> list[float]:
-        gear, fuel = np.array([1]), []
-        for start, end in zip(trace, trace[1:]):
-            if start == end == 0:
+        gear, fuel = 1, []
+        for v0, v1 in zip(trace, trace[1:]):
+            if v0 == v1 == 0:
                 fuel.append(float(model._idle_flow(AIR_REFERENCE)))
-                gear = np.array([1])
+                gear = 1
                 continue
-            v0, v1 = np.array([start]), np.array([end])
-            road = {**model._road_arrays(0), "length": (v0 + v1) / 2}
-            mean, _, force = model._force(road, v0, v1)
-            gear = model._settle(gear, v0, model._pedal(force, mean))
-            fuel.append(float(model._ride(road, v0, v1, gear).fuel[0]))
+            road = model.road._replace(length=np.array([(v0 + v1) / 2]))
+            mean, _, _, force = road_force(car, road, 0, v0, v1)
+            gear = settle(car, box, gear, v0, pedal_for(car, box, force, mean), able)
+            fuel.append(ride(car, box, road, 0, v0, v1, gear, False).fuel)
         return fuel
 
     return _consumption(vehicle, burned, cold)
@@ -186,16 +197,15 @@ def automatic_litres_per_100_km(
 def automatic_model(vehicle: Vehicle, mass: float) -> AutomaticModel:
     route = make_route(100)
     model = AutomaticModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
-    model.mass, model.inertial_mass = mass, mass + vehicle.wheel_mass_kg()
-    model.road["resist"][:] = vehicle.chassis.rolling_coefficient * mass * G
-    model.road["drag"][:] = 0.5 * AIR_REFERENCE * vehicle.chassis.drag_area_m2
+    model.road.resist[:] = vehicle.chassis.rolling_coefficient * mass * G
+    model.road.drag[:] = 0.5 * AIR_REFERENCE * vehicle.chassis.drag_area_m2
     return model
 
 
 def automatic_sprint(vehicle: Vehicle, mass: float, target_kph: float) -> float:
     """Seconds from rest at full throttle, engine and car stepped separately."""
     curve, box = estimate_curve(vehicle.engine), vehicle.drivetrain
-    converter = Converter(box, curve)
+    converter, axles = gearbox_of(vehicle, curve), axles_of(vehicle.chassis)
     ratios, factors = overall_ratios(vehicle), rpm_per_mps(vehicle)
     crank = vehicle.engine.crank_inertia_kg_m2
     engine = vehicle.engine.idle_rpm * RPM_TO_RAD_S
@@ -206,20 +216,23 @@ def automatic_sprint(vehicle: Vehicle, mass: float, target_kph: float) -> float:
             gear += 1
         turbine = speed * factors[gear] * RPM_TO_RAD_S
         lever = ratios[gear] / vehicle.chassis.wheel_radius_m * box.efficiency
-        drag = gearbox_drag(box, speed * factors[gear])
+        drag = drag_at(vehicle, speed * factors[gear])
         inertia = mass + vehicle.wheel_mass_kg()
         if gear and turbine >= box.lockup_rpm * RPM_TO_RAD_S:
             engine = turbine
             torque = curve.at(engine / RPM_TO_RAD_S)
             inertia += crank * lever * ratios[gear] / vehicle.chassis.wheel_radius_m
         else:
-            ratio = min(turbine / engine, converter.ratios[-1])
-            load = np.interp(ratio, converter.ratios, converter.capacity) * engine**2
-            torque = load * np.interp(ratio, converter.ratios, converter.multiplication)
+            ratio = min(turbine / engine, converter.speed_ratio[-1])
+            capacity = np.interp(ratio, converter.capacity_ratio, converter.capacity)
+            load = capacity * engine**2
+            torque = load * np.interp(
+                ratio, converter.speed_ratio, converter.multiplication
+            )
             full = curve.at(engine / RPM_TO_RAD_S)
             engine = max(turbine, engine + (full - load) / crank * step)
-        grip, _ = drive_limits(vehicle.chassis, mass * G, 0.0, mass, acceleration)
-        push = min((torque - drag) * lever, float(grip))
+        grip, _ = drive_limits(axles, mass * G, 0.0, mass, acceleration)
+        push = min((torque - drag) * lever, grip)
         acceleration = (push - resistance(vehicle, mass, speed)) / inertia
         speed, time = speed + acceleration * step, time + step
     return time

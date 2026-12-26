@@ -6,9 +6,10 @@ import numpy as np
 import pytest
 from routes import make_route
 
-from motor_lab.physics.forces import drive_limits
+from motor_lab.physics.forces import axles_of, drive_limits
 from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.planning.manual import ManualModel
+from motor_lab.planning.manual_motion import spin_up
 from motor_lab.planning.refine import best_path
 from motor_lab.planning.solve import solve
 from motor_lab.planning.trace import path_rows
@@ -32,7 +33,7 @@ def sprint_seconds(
     loads = model.intervals[0].loads
     drag = 0.5 * loads.density * vehicle.chassis.drag_area_m2
     efficiency = vehicle.drivetrain.efficiency
-    time, _ = model.spin_up(launch_rpm, loads.density)
+    time, _ = spin_up(model.machine, launch_rpm, loads.density)
     position, speed, gear, open_s, work = 0.0, 0.0, 1, 0.0, 0.0
     trace = [(time, 0.0)]
     while position < 400:
@@ -47,22 +48,22 @@ def sprint_seconds(
                 speed = np.sqrt(speed**2 - 2 * work / mass)
         elif rpm >= shift_rpm and gear < model.gear_count:
             gear += 1
-            open_s, work, _, _ = model.engagement(gear, speed, gear - 1)
+            open_s, work, _, _ = model._engagement(gear, speed, gear - 1)
         else:
             turning = launch_rpm if slipping else rpm
-            torque = float(model.engine.torque(1.0, turning, loads.density))
+            torque = float(model.engine.torque(turning, loads.density))
             force = torque * ratio * efficiency
             if not slipping:
-                mass += model.crank_inertia * ratio**2 * efficiency
+                mass += vehicle.engine.crank_inertia_kg_m2 * ratio**2 * efficiency
             for _ in range(5):  # grip depends on the acceleration it allows
                 grip, _ = drive_limits(
-                    vehicle.chassis,
+                    axles_of(vehicle.chassis),
                     loads.normal_n,
-                    0,
+                    0.0,
                     model.mass,
                     (force - resistance) / mass,
                 )
-                force = min(force, float(grip))
+                force = min(force, grip)
         acceleration = (force - resistance) / mass
         position += speed * dt + acceleration * dt**2 / 2
         speed += acceleration * dt

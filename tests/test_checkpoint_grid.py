@@ -158,7 +158,7 @@ def test_an_interval_still_reads_the_samples_inside_it(bike):
         if a < 503.3 < b
     )
     # The sharpest curvature inside the interval still limits it.
-    assert built.road["curvature"][index] == pytest.approx(0.02)
+    assert built.road.curvature[index] == pytest.approx(0.02)
 
 
 def test_grade_changes_still_refine_the_mesh(bike):

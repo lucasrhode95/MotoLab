@@ -24,7 +24,7 @@ from scipy.signal import butter, find_peaks, savgol_filter, sosfiltfilt
 from scipy.spatial.transform import Rotation
 
 from motor_lab.physics.driveline import overall_ratios
-from motor_lab.physics.engine import AIR_REFERENCE, EngineModel
+from motor_lab.physics.engine import AIR_REFERENCE, EngineModel, fmep
 from motor_lab.physics.forces import G, road_loads
 from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.road import LocalRoad
@@ -449,12 +449,15 @@ def forward(trace, interval, assumptions, vehicle, gear_at):
             k = ratios[gear - 1] / assumptions.radius
             rpm = speed * k / RPM_TO_RAD_S
             full = float(
-                engine.limits(max(rpm, vehicle.engine.idle_rpm), loads.density)[1]
+                engine.torque(max(rpm, vehicle.engine.idle_rpm), loads.density)
             )
-            governor = np.clip((vehicle.engine.redline_rpm - rpm) / 150, 0, 1)
+            limiter = vehicle.engine.limiter_range_rpm
+            governor = np.clip((vehicle.engine.redline_rpm - rpm) / limiter, 0, 1)
             force = assumptions.efficiency * k * full * governor
             reflected = assumptions.efficiency * assumptions.crank_inertia * k * k
-        return speed, (force - loads.total) / (assumptions.effective_mass + reflected)
+        return speed, (force - loads.aero_n - loads.rolling_n - loads.grade_n) / (
+            assumptions.effective_mass + reflected
+        )
 
     grid = np.linspace(start, end, round((end - start) * 5) + 1)
     solution = solve_ivp(
@@ -581,7 +584,7 @@ def wheel_output(trace, start, end, assumptions, fit, engine, k=None):
         omega = k * average_speed
         rpm = omega / RPM_TO_RAD_S
         density = np.mean(pressure) / (287.05 * assumptions.temperature)
-        loss = float(engine.fmep(rpm)) * engine.mep_to_torque
+        loss = fmep(engine.figures, rpm) * engine.figures.mep_to_torque
         observed = (
             power / (omega * assumptions.efficiency)
             + assumptions.crank_inertia * k * np.diff(endpoints)[0] / dt
@@ -592,7 +595,7 @@ def wheel_output(trace, start, end, assumptions, fit, engine, k=None):
             crank_torque_nm=float(observed),
             ref_crank_torque_nm=float(reference),
             ref_crank_power_kw=float(reference * omega / 1000),
-            baseline_ref_torque_nm=float(engine.full_curve(rpm)),
+            baseline_ref_torque_nm=float(engine.torque(rpm, AIR_REFERENCE)),
             carrier_inertia_correction_nm=float(
                 assumptions.crank_inertia * k * np.diff(endpoints)[0] / dt
             ),
@@ -928,7 +931,7 @@ def plot_study(folder, traces, imu, report, series, vehicle):
     ax[1].set(title="Wheel power by road speed", xlabel="km/h", ylabel="kW")
     engine = EngineModel(vehicle.engine, estimate_curve(vehicle.engine), vehicle.fuel)
     rpm = np.linspace(vehicle.engine.idle_rpm, vehicle.engine.redline_rpm, 400)
-    available = engine.full_curve(rpm)
+    available = engine.torque(rpm, AIR_REFERENCE)
     for dest, field, curve, ylabel in (
         (ax[2], "ref_crank_torque_nm", available, "Torque (N·m)"),
         (

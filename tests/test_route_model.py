@@ -4,9 +4,16 @@ import numpy as np
 import pytest
 from routes import flat_route, light, make_route, stop_sign
 
-from motor_lab.physics.forces import G, drive_limits
+from motor_lab.physics.forces import G, axles_of, drive_limits
 from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.planning.manual import ManualModel
+from motor_lab.planning.manual_edges import (
+    clutch_open,
+    in_gear,
+    launching,
+    rolling,
+    segment,
+)
 from motor_lab.planning.score import SHIFT_COST_S
 from motor_lab.route import Route
 from motor_lab.settings import Settings
@@ -19,21 +26,21 @@ def interval(
 
     Gears are negative when declutched. None if the transition is infeasible.
     """
-    edges = model._segment(
-        model.intervals[0],
-        pairs=(np.array([v0]), np.array([v1]), np.array([0]), np.array([0])),
-        starting=v0 == 0,
-    )
+    grid = model.grid._replace(speeds=np.array([v0, v1], dtype=float))
+    parts = model.machine, model.clutch, model.launch, model.road, grid
+    edges = segment(*parts, 0, np.array([0]), np.array([1]), v0 == 0)
 
-    def node(mode: int) -> int:
+    def node(mode: int, column: int) -> int:
         option = model.launch_option(mode)
-        return model._node(mode, 0) if option is None else model._launch_node(option, 0)
+        if option is not None:
+            return launching(grid, option, column)
+        return (in_gear if mode > 0 else clutch_open)(grid, abs(mode), column)
 
     if gear < 0 and model.launch_option(previous_gear) is None:
-        tail = model._coast_node(abs(previous_gear), 0)
+        tail = rolling(grid, abs(previous_gear), 0)
     else:
-        tail = node(previous_gear)
-    match = np.flatnonzero((edges.tails == tail) & (edges.heads == node(gear)))
+        tail = node(previous_gear, 0)
+    match = np.flatnonzero((edges.tails == tail) & (edges.heads == node(gear, 1)))
     if not len(match):
         return None
     best = match[np.argmin(edges.costs[match])]
@@ -150,8 +157,8 @@ def test_road_condition_points_and_override(bike):
     model = ManualModel(route, bike, settings, curve)
     station = model.stations.index(500)
     assert all(model.wet_road[:station]) and not any(model.wet_road[station:])
-    assert model.road["grip"][0] == pytest.approx(0.6 * model.road["grip"][station])
-    assert model.road["brake_capacity"][0] < model.road["brake_capacity"][station]
+    assert model.road.grip[0] == pytest.approx(0.6 * model.road.grip[station])
+    assert model.road.brake_capacity[0] < model.road.brake_capacity[station]
     assert (model.score.brake_threshold, model.score.corner_threshold) == (0.2, 0.35)
     corrected = Route.model_validate(
         {
@@ -200,7 +207,7 @@ def test_a_wet_road_dries_linearly_with_rain_age(bike):
         )
         settings = Settings(wet_grip_multiplier=0.6, drying_time_hours=2)
         model = ManualModel(route, bike, settings, estimate_curve(bike.engine))
-        return model.road["grip_scale"][0]
+        return model.road.grip_scale[0]
 
     # A blank age is fully wet.
     assert grip_scale(None) == pytest.approx(0.6)
@@ -232,8 +239,8 @@ def test_closed_signal_has_same_stop_and_wait_as_stop_sign(bike):
 def test_launch_traction_wheelie_and_clutch_capacity(bike):
     chassis = bike.chassis
     mass = 207
-    normal = mass * G
-    traction, front = drive_limits(chassis, normal, 0, mass, 0)
+    normal, axles = mass * G, axles_of(chassis)
+    traction, front = drive_limits(axles, normal, 0.0, mass, 0.0)
     assert traction == pytest.approx(
         chassis.grip_coefficient * normal * chassis.rear_share
     )
@@ -241,8 +248,8 @@ def test_launch_traction_wheelie_and_clutch_capacity(bike):
     wheelie_accel = (
         G * (1 - chassis.rear_share) * chassis.wheelbase_m / chassis.cg_height_m
     )
-    assert drive_limits(chassis, normal, 0, mass, wheelie_accel)[1] == pytest.approx(0)
-    assert drive_limits(chassis, normal, 0, mass, wheelie_accel + 1)[1] < 0
+    assert drive_limits(axles, normal, 0.0, mass, wheelie_accel)[1] == pytest.approx(0)
+    assert drive_limits(axles, normal, 0.0, mass, wheelie_accel + 1)[1] < 0
 
     route = flat_route()
     curve = estimate_curve(bike.engine)
