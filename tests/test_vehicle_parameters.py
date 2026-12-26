@@ -11,8 +11,10 @@ from routes import make_route
 from motor_lab.api import create_app
 from motor_lab.physics.engine import EngineModel, indicated_efficiency
 from motor_lab.physics.torque_curve import estimate_curve
-from motor_lab.planning.automatic import AutomaticModel
+from motor_lab.planning.automatic import AutomaticModel, gearbox_of
+from motor_lab.planning.automatic_motion import ride, settle, through_converter
 from motor_lab.planning.manual import ManualModel
+from motor_lab.planning.motion import governor
 from motor_lab.planning.route_model import RouteModel
 from motor_lab.settings import Settings
 from motor_lab.storage import Store
@@ -61,7 +63,11 @@ def fuel_flow(car: Vehicle, share: float) -> float:
         ({"catalog_curve": {"redline_torque_share": 0.5}}, redline_torque, False),
         ({"catalog_curve": {"redline_power_share": 0.5}}, redline_torque, False),
         ({"wall_heat_share": 0.25}, lambda c: indicated_efficiency(c.engine), False),
-        ({"limiter_range_rpm": 1000}, lambda c: model(c)._governor(6000), False),
+        (
+            {"limiter_range_rpm": 1000},
+            lambda c: governor(model(c).machine, 6000.0),
+            False,
+        ),
         ({"lowest_pull_rpm": 1500}, lambda c: c.engine.pull_rpm, True),
         (
             {"fuel_system": {"kind": "injection", "enrich_above_air": 0.5}},
@@ -90,7 +96,7 @@ def test_engine_figures_change_the_engine(cars, values, figure, rises):
 def test_the_clutch_limit_shortens_a_slow_engagement(cars):
     quick = model(changed(cars["mt"], "drivetrain", clutch_sync_max_s=0.01))
     usual = model(parse_vehicle(cars["mt"]))
-    slipping = [m.engagement(2, 25.0, None)[3] for m in (quick, usual)]
+    slipping = [m._engagement(2, 25.0, 0)[3] for m in (quick, usual)]
     assert slipping[0] < slipping[1]
 
 
@@ -101,10 +107,13 @@ def test_the_shift_map_and_the_lock_up_gear_are_the_cars_own(cars):
     ]
     car = changed(cars["at"], "drivetrain", shift_map=eager, lockup_from_gear=5)
     gears, usual = model(car), model(parse_vehicle(cars["at"]))
-    third, speed = np.array([3]), np.array([2000 / usual.rpm_factors[2]])
-    assert gears._settle(third, speed, 0.5)[0] > usual._settle(third, speed, 0.5)[0]
-    road = usual._road_arrays(np.array([0]))
-    locked = [m._ride(road, speed, speed, third).locked[0] for m in (gears, usual)]
+    speed, able = 2000 / usual.rpm_factors[2], np.ones(7, dtype=bool)
+    picked, locked = [], []
+    for m in (gears, usual):
+        car = m.machine, m.gearbox
+        picked.append(settle(*car, 3, speed, 0.5, able))
+        locked.append(ride(*car, m.road, 0, speed, speed, 3, False).locked)
+    assert picked[0] > picked[1]
     assert locked == [False, True]
 
 
@@ -112,10 +121,13 @@ def test_a_looser_converter_lets_the_engine_turn_faster(cars):
     rows = cars["at"]["drivetrain"]["converter"]
     loose = [{**row, "engine_speed": row["engine_speed"] * 1.2} for row in rows]
     fast, usual = (
-        model(changed(cars["at"], "drivetrain", converter=table)).converter
-        for table in (loose, rows)
+        through_converter(gearbox_of(car, estimate_curve(car.engine)), 50.0, 60.0)
+        for car in (
+            changed(cars["at"], "drivetrain", converter=table)
+            for table in (loose, rows)
+        )
     )
-    assert fast.drive(50.0, 60.0)[0] > usual.drive(50.0, 60.0)[0]
+    assert fast[0] > usual[0]
 
 
 @pytest.mark.parametrize(

@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from routes import make_route
 
 from motor_lab.api import create_app
-from motor_lab.physics.forces import G, drive_limits
+from motor_lab.physics.forces import G, axles_of, drive_limits
 from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.planning.manual import ManualModel
 from motor_lab.planning.solve import solve
@@ -94,7 +94,8 @@ def test_the_driven_load_depends_on_the_axle(automatic, axle, expected):
     chassis = automatic.chassis.model_copy(
         update={"drive_axle": axle, "rear_share": 0.4}
     )
-    assert chassis.driven_load_n(10000, 500) == pytest.approx(expected)
+    share, transfer = chassis.driven_load
+    assert 10000 * share + 500 * transfer == pytest.approx(expected)
 
 
 def test_acceleration_unloads_a_front_drive_axle_and_loads_a_rear_drive_one(automatic):
@@ -104,7 +105,7 @@ def test_acceleration_unloads_a_front_drive_axle_and_loads_a_rear_drive_one(auto
     for axle in ("front", "rear", "all"):
         chassis = automatic.chassis.model_copy(update={"drive_axle": axle})
         grip[axle] = [
-            float(drive_limits(chassis, normal, 0.0, mass, a)[0]) for a in (0.0, 3.0)
+            drive_limits(axles_of(chassis), normal, 0.0, mass, a)[0] for a in (0.0, 3.0)
         ]
     still_front, hard_front = grip["front"]
     still_rear, hard_rear = grip["rear"]
@@ -176,7 +177,7 @@ def test_the_clutch_engagement_time_is_part_of_every_shift(manual, bike):
         model = ManualModel(
             flat(500, 20.0), changed, Settings(), estimate_curve(changed.engine)
         )
-        return float(model.engagement(3, 15.0, 2)[0])
+        return model._engagement(3, 15.0, 2)[0]
 
     for vehicle in (manual, bike):
         slower = delay(

@@ -44,7 +44,7 @@ def steady_km_per_litre(vehicle: Vehicle, speed: float) -> float:
     for ratio, factor in zip(overall_ratios(vehicle), rpm_per_mps(vehicle)):
         rpm = speed * factor
         torque = force * chassis.wheel_radius_m / ratio / gearbox.efficiency
-        torque += gearbox_drag(gearbox, rpm)
+        torque += gearbox_drag(gearbox.drag_nm, gearbox.drag_nm_per_krpm, rpm)
         _, full = engine.limits(rpm, AIR_REFERENCE)
         if vehicle.engine.idle_rpm <= rpm <= vehicle.engine.redline_rpm:
             if torque <= full:

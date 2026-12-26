@@ -4,7 +4,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..units import POWER_UNITS, RPM_TO_RAD_S, TORQUE_UNITS, Numeric
+from ..compiled import formula, interpolate
+from ..units import POWER_UNITS, RPM_TO_RAD_S, TORQUE_UNITS
 from ..vehicles.engine import Engine
 
 CURVE_METHOD = "catalog-parabola-v1"
@@ -13,6 +14,21 @@ CURVE_POINTS = 24
 
 def clamp(value: float, lower: float, upper: float) -> float:
     return min(max(value, lower), upper)
+
+
+@formula
+def full_load_torque(
+    rpms: np.ndarray,
+    torques: np.ndarray,
+    max_torque: float,
+    max_power: float,
+    rpm: float,
+) -> float:
+    """Torque read off a curve, which no point between two samples may beat."""
+    rpm = min(max(rpm, rpms[0]), rpms[-1])
+    return min(
+        interpolate(rpm, rpms, torques), max_torque, max_power / (rpm * RPM_TO_RAD_S)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,13 +45,11 @@ class TorqueCurve:
     max_power_w: float
     method: str = CURVE_METHOD
 
-    def at(self, rpm: Numeric) -> Numeric:
+    def at(self, rpm: float) -> float:
         """Full-load torque, held at the end values outside the curve."""
-        rpms, torques = zip(*((point.rpm, point.torque_nm) for point in self.points))
-        rpm = np.clip(rpm, rpms[0], rpms[-1])
-        return np.minimum(
-            np.minimum(np.interp(rpm, rpms, torques), self.max_torque_nm),
-            self.max_power_w / (rpm * RPM_TO_RAD_S),
+        rpms, torques = np.array([(p.rpm, p.torque_nm) for p in self.points]).T.copy()
+        return full_load_torque(
+            rpms, torques, self.max_torque_nm, self.max_power_w, float(rpm)
         )
 
 

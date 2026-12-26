@@ -5,7 +5,7 @@ from routes import flat_route, light, make_route, stop_sign
 
 from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.planning.manual import ManualModel
-from motor_lab.planning.route_model import CORNER_GRIP_LIMIT
+from motor_lab.planning.motion import CORNER_GRIP_LIMIT
 from motor_lab.planning.solve import solve
 from motor_lab.settings import Settings
 from motor_lab.storage import read_route
@@ -212,7 +212,7 @@ def test_stop_sign_requires_a_stop_and_charges_wait(bike):
     assert stop_intervals and max(stop_intervals) <= 2
     assert model.waits[station].engine_off
     assert model.waits[station].fuel_kg == pytest.approx(
-        float(model.engine.idle_fuel(model.road["density"][station])) * 5
+        float(model.engine.idle_fuel(model.road.density[station])) * 5
     )
 
 

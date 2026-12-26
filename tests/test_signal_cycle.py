@@ -17,7 +17,7 @@ from motor_lab.planning.lights.cycle import (
     advance,
     amber_decision,
 )
-from motor_lab.planning.lights.kernel import NO_HANDOVER, Clocks, relax
+from motor_lab.planning.lights.kernel import NO_HANDOVER, Clocks, relax, share_moves
 from motor_lab.planning.lights.policy import CyclePolicy, TimedSignal, choose_cycles
 from motor_lab.planning.lights.pricing import PolicyGraph, Signal
 from motor_lab.planning.replay import replay_draw
@@ -106,12 +106,13 @@ def test_compiled_clocks_match_an_enumeration_of_every_outcome(countdown):
             best[:, 0] = np.inf
             chosen = np.full((2, prod(shape)), -1, dtype=np.int32)
             relax(
-                np.zeros(1, dtype=np.int32),
-                np.array([1]),
-                np.array([0]),
-                np.array([0, 1]),
-                np.array([ticks], dtype=np.int32),
-                np.array([fraction]),
+                share_moves(
+                    np.zeros(1, dtype=np.int32),
+                    np.array([0]),
+                    np.array([1]),
+                    np.array([v0, v1]),
+                    np.array([ticks + fraction]),
+                ),
                 np.array([0.5]),
                 np.array([7.0]),
                 np.array([0.1]),

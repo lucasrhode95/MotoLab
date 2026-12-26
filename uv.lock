@@ -215,8 +215,6 @@ dependencies = [
     { name = "ortools" },
     { name = "pydantic" },
     { name = "pyyaml" },
-    { name = "scipy" },
-    { name = "scipy-stubs" },
     { name = "uvicorn" },
 ]
 
@@ -225,6 +223,8 @@ dev = [
     { name = "httpx" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "scipy" },
+    { name = "scipy-stubs" },
 ]
 
 [package.metadata]
@@ -236,8 +236,6 @@ requires-dist = [
     { name = "ortools", specifier = ">=9.12,<10" },
     { name = "pydantic", specifier = ">=2,<3" },
     { name = "pyyaml", specifier = ">=6,<7" },
-    { name = "scipy", specifier = ">=1.13,<2" },
-    { name = "scipy-stubs", specifier = "~=1.18.1" },
     { name = "uvicorn", specifier = ">=0.34,<1" },
 ]
 
@@ -246,6 +244,8 @@ dev = [
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.11" },
+    { name = "scipy", specifier = ">=1.13,<2" },
+    { name = "scipy-stubs", specifier = "~=1.18.1" },
 ]
 
 [[package]]

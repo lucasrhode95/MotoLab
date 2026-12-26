@@ -1,12 +1,11 @@
-"""Translate a route path problem to native solvers and normalize their replies."""
+"""The cheapest path through a route graph, with limits on time and fuel."""
 
 from dataclasses import dataclass, replace
 from typing import Literal
 
 import numpy as np
+from numba import njit
 from ortools.linear_solver import pywraplp
-from scipy.sparse import csr_matrix
-from scipy.sparse.csgraph import dijkstra
 
 from ..progress import ProgressCallback, StageProgress
 
@@ -21,8 +20,8 @@ class PathProblem:
     """Directed graph with additive costs, resource limits and optional time cost.
 
     Transition positions identify edges across the boundary. Nodes are integer
-    indices in an acyclic graph, with at most one edge per node pair. The
-    time cost is the maximum of the supplied affine terms, starting with zero.
+    indices in an acyclic graph. Every edge into a node comes before the edges
+    out of it, and the sink has the highest index. The time cost is the maximum of the supplied affine terms, starting with zero.
     Optional ``stages`` give each edge's position along the route, increasing
     along every path, so the search can price time differently by position.
     """
@@ -39,6 +38,11 @@ class PathProblem:
     time_penalty: tuple[np.ndarray, np.ndarray] | None = None
     stages: np.ndarray | None = None
 
+    def cheapest(self, costs: np.ndarray) -> tuple[np.ndarray, float] | None:
+        """The path that costs least at these prices, or None if none arrives."""
+        path, cost = _sweep(self.source, self.sink, self.tails, self.heads, costs)
+        return (path, cost) if np.isfinite(cost) else None
+
 
 @dataclass(frozen=True, slots=True)
 class PathSolution:
@@ -50,40 +54,28 @@ class PathSolution:
     detail: str | None = None
 
 
-class _ShortestPath:
-    """Solve the unit-flow model with SciPy's compiled shortest-path solver."""
+@njit(cache=True)
+def _sweep(
+    source: int, sink: int, tails: np.ndarray, heads: np.ndarray, costs: np.ndarray
+) -> tuple[np.ndarray, float]:
+    """The cheapest path in one pass over the edges, and its cost.
 
-    def __init__(self, problem: PathProblem):
-        # Number only the nodes in use: most of a layered graph is unreachable.
-        used = np.zeros(problem.sink + 1, dtype=bool)
-        used[problem.tails] = used[problem.heads] = True
-        compact = np.cumsum(used, dtype=np.int32) - 1
-        tails, heads = compact[problem.tails], compact[problem.heads]
-        self.source, self.sink = compact[[problem.source, problem.sink]]
-        self.order = np.lexsort((heads, tails))
-        count = int(used.sum())
-        offsets = np.r_[0, np.cumsum(np.bincount(tails, minlength=count))]
-        self.matrix = csr_matrix(
-            (problem.costs[self.order], heads[self.order], offsets),
-            shape=(count, count),
-        )
-
-    def solve(self, costs: np.ndarray) -> tuple[np.ndarray, float] | None:
-        self.matrix.data = costs[self.order]
-        distances, predecessors = dijkstra(
-            self.matrix, indices=self.source, return_predecessors=True
-        )
-        if not np.isfinite(distances[self.sink]):
-            return None
-        selected = []
-        node = self.sink
-        while node != self.source:
-            prior = predecessors[node]
-            low, high = self.matrix.indptr[prior : prior + 2]
-            local = self.matrix.indices[low:high].searchsorted(node)
-            selected.append(self.order[low + local])
-            node = prior
-        return np.asarray(selected[::-1]), float(distances[self.sink])
+    Edges come in road order, so a node's cost is final before any edge leaves it.
+    """
+    cheapest = np.full(sink + 1, np.inf)
+    arrival = np.full(sink + 1, -1, dtype=np.int32)
+    cheapest[source] = 0
+    for edge in range(len(tails)):
+        cost = cheapest[tails[edge]] + costs[edge]
+        if cost < cheapest[heads[edge]]:
+            cheapest[heads[edge]] = cost
+            arrival[heads[edge]] = edge
+    selected = []
+    node = sink
+    while node != source and arrival[node] >= 0:
+        selected.append(arrival[node])
+        node = tails[arrival[node]]
+    return np.array(selected[::-1], dtype=np.int32), cheapest[sink]
 
 
 def _fits_budget(problem: PathProblem, selected: np.ndarray) -> bool:
@@ -95,7 +87,6 @@ def _fits_budget(problem: PathProblem, selected: np.ndarray) -> bool:
 
 def _solve_time_goal(
     problem: PathProblem,
-    shortest_path: _ShortestPath,
     selected: np.ndarray,
     objective: float,
 ) -> PathSolution:
@@ -115,7 +106,7 @@ def _solve_time_goal(
     left, right = 1, len(slopes) - 1
     while left <= right:
         middle = (left + right) // 2
-        path, weighted_cost = shortest_path.solve(
+        path, weighted_cost = problem.cheapest(
             problem.costs + slopes[middle] * problem.time_s
         )
         elapsed = problem.time_s[path].sum()
@@ -130,7 +121,7 @@ def _solve_time_goal(
             right = middle - 1
     proved = incumbent is not None and best - bound <= 1e-8 * max(1, abs(best))
     return PathSolution(
-        "SciPy shortest path",
+        "Shortest path",
         "optimal" if proved else "feasible" if incumbent is not None else "unknown",
         incumbent,
         best if incumbent is not None else None,
@@ -210,7 +201,6 @@ def _pool_path(
 
 def _price_time(
     problem: PathProblem,
-    shortest_path: _ShortestPath,
     selected: np.ndarray,
     objective: float,
     progress: ProgressCallback | None = None,
@@ -222,9 +212,9 @@ def _price_time(
     The paths found while bracketing then seed an exact search on their union.
     """
     budget = problem.max_time_s
-    fast = shortest_path.solve(problem.time_s)
+    fast = problem.cheapest(problem.time_s)
     if fast is None or fast[1] > budget:
-        return PathSolution("SciPy shortest path", "infeasible")
+        return PathSolution("Shortest path", "infeasible")
     stage = StageProgress(progress, "pricing", PRICE_PASSES)
     passes = 0
 
@@ -239,7 +229,7 @@ def _price_time(
     def evaluate(price: float) -> float:
         nonlocal incumbent, best, bound
         tick()
-        path, priced = shortest_path.solve(problem.costs + price * problem.time_s)
+        path, priced = problem.cheapest(problem.costs + price * problem.time_s)
         pool.append(path)
         bound = max(bound, priced - price * budget)
         cost = float(problem.costs[path].sum())
@@ -273,7 +263,7 @@ def _price_time(
                 tick()
                 split = (feasible + infeasible) // 2
                 price = np.where(problem.stages < split, first, second)
-                path, _ = shortest_path.solve(problem.costs + price * problem.time_s)
+                path, _ = problem.cheapest(problem.costs + price * problem.time_s)
                 pool.append(path)
                 cost = float(problem.costs[path].sum())
                 if _fits_budget(problem, path):
@@ -291,7 +281,7 @@ def _price_time(
     stage.finish()
     proved = converged()
     return PathSolution(
-        "SciPy shortest path",
+        "Shortest path",
         "optimal" if proved else "feasible" if incumbent is not None else "unknown",
         incumbent,
         best if incumbent is not None else None,
@@ -384,26 +374,25 @@ def solve_path(
 
     Without ``exact``, the best plan of the shortest-path solves is enough.
     """
-    shortest_path = _ShortestPath(problem)
-    shortest = shortest_path.solve(problem.costs)
+    shortest = problem.cheapest(problem.costs)
     if shortest is None:
-        return PathSolution("SciPy shortest path", "infeasible")
+        return PathSolution("Shortest path", "infeasible")
     path, cost = shortest
     if problem.time_penalty is not None:
-        incumbent = _solve_time_goal(problem, shortest_path, path, cost)
+        incumbent = _solve_time_goal(problem, path, cost)
     elif _fits_budget(problem, path):
-        return PathSolution("SciPy shortest path", "optimal", path, cost, cost)
+        return PathSolution("Shortest path", "optimal", path, cost, cost)
     else:
-        incumbent = _price_time(problem, shortest_path, path, cost, progress)
+        incumbent = _price_time(problem, path, cost, progress)
         if incumbent.status == "infeasible":
             return incumbent
     if incumbent.status == "optimal":
         return incumbent
     if incumbent.path is None:
-        _, minimum_fuel = shortest_path.solve(problem.fuel_kg)
-        _, minimum_time = shortest_path.solve(problem.time_s)
+        _, minimum_fuel = problem.cheapest(problem.fuel_kg)
+        _, minimum_time = problem.cheapest(problem.time_s)
         if minimum_fuel > problem.max_fuel_kg or minimum_time > problem.max_time_s:
-            return PathSolution("SciPy shortest path", "infeasible")
+            return PathSolution("Shortest path", "infeasible")
     if not exact:
         return incumbent
     if len(problem.tails) > MAX_MIP_TRANSITIONS:

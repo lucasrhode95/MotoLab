@@ -13,9 +13,11 @@ from ..vehicles import Vehicle
 from .edges import WHOLE_ROUTE, Edges, Ends, Profile
 from .lights.policy import CyclePolicy
 from .lights.pricing import PolicyGraph, price_policy
+from .motion import STOP_SPEED
 from .refine import FINEST_LIGHT_STEP, build_graph, build_near, finer_steps
 from .replay import pack_draws, render_draw, signal_spread
-from .route_model import STOP_SPEED, RouteModel
+from .route_model import RouteModel
+from .score import fuel_cost, time_cost
 
 CORRIDOR_TRIPS = 200  # sampled trips that mark where to look on routes with lights
 
@@ -202,12 +204,12 @@ def _cycle_result(
         draws.advance(i)
         seed = (settings.signal_seed + i) % 2**32
         path, waits, signals = policy.follow(decisions, np.random.default_rng(seed))
-        wait_time = sum(row[1] for row in waits)
-        wait_fuel = sum(row[2] for row in waits)
+        wait_time = sum((row[1] for row in waits), 0.0)
+        wait_fuel = sum((row[2] for row in waits), 0.0)
         base_score = (
             edges.costs[path].sum()
-            + model.score.time_cost(wait_time)
-            + model.score.fuel_cost(wait_fuel)
+            + time_cost(model.score, wait_time, 0.0)
+            + fuel_cost(model.score, wait_fuel)
         )
         totals[i] = (
             edges.time_s[path].sum() + wait_time,

@@ -4,7 +4,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
 
-from ..units import Input, Numeric
+from ..units import Input
 
 
 class ChassisBase(Input):
@@ -38,9 +38,10 @@ class MotorcycleChassis(ChassisBase):
     wheelbase_m: Annotated[float, Field(ge=0.5, le=3)]
     drag_area_m2: Annotated[float, Field(ge=0.1, le=2)]
 
-    def driven_load_n(self, normal_n: Numeric, transfer_n: Numeric) -> Numeric:
-        """Vertical load on the driven rear wheel, given the load moved rearward."""
-        return normal_n * self.rear_share + transfer_n
+    @property
+    def driven_load(self) -> tuple[float, float]:
+        """Share of the weight on the driven rear wheel, and of the load moved rearward."""
+        return self.rear_share, 1.0
 
 
 class CarChassis(ChassisBase):
@@ -54,10 +55,11 @@ class CarChassis(ChassisBase):
     drag_area_m2: Annotated[float, Field(ge=0.4, le=3)]
     drive_axle: Literal["front", "rear", "all"]
 
-    def driven_load_n(self, normal_n: Numeric, transfer_n: Numeric) -> Numeric:
-        """Vertical load on the driven wheels, given the load moved rearward."""
+    @property
+    def driven_load(self) -> tuple[float, float]:
+        """Share of the weight on the driven wheels, and of the load moved rearward."""
         if self.drive_axle == "front":
-            return normal_n * (1 - self.rear_share) - transfer_n
+            return 1 - self.rear_share, -1.0
         if self.drive_axle == "rear":
-            return normal_n * self.rear_share + transfer_n
-        return normal_n
+            return self.rear_share, 1.0
+        return 1.0, 0.0

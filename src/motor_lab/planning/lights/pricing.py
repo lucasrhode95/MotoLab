@@ -16,14 +16,8 @@ PRICE_STEPS = 30  # most passes for one fuel price
 PRICE_PRECISION = 1e-3  # share of the price
 MIN_PRICE_GAP = 1e-4  # score per second
 
-# The edges from one station to another: ids, tail and head states sorted by
-# tail, the distinct tails and where each one starts and the last one ends.
-EdgeGroup = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
-
-
-def group_edges(ids: np.ndarray, tail: np.ndarray, head: np.ndarray) -> EdgeGroup:
-    unique, start = np.unique(tail, return_index=True)
-    return ids, tail, head, unique, np.append(start, len(ids))
+# The edges from one station to another: ids, and their nodes there.
+EdgeGroup = tuple[np.ndarray, np.ndarray, np.ndarray]
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,10 +54,8 @@ class PolicyGraph:
             layer = {}
             for dest in np.unique(joined):
                 group = ids[joined == dest]
-                group = group[np.argsort(edges.tails[group] % size, kind="stable")]
-                layer[int(dest)] = group_edges(
-                    group, edges.tails[group] % size, edges.heads[group] % size
-                )
+                nodes = edges.tails[group] % size, edges.heads[group] % size
+                layer[int(dest)] = group, *nodes
             self.layers.append(layer)
 
     @property

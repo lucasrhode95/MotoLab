@@ -82,6 +82,9 @@ Each vehicle file lists its own sources and says which values are guesses.
 
 ## Search
 
-- **Cheapest path:** [SciPy](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.csgraph.dijkstra.html).
+- **Cheapest path:** one pass over the moves in road order. No move goes backwards, so
+  a general shortest-path search is not needed.
+- **Faster ways to search:** what was tried, kept and left out.
+  [Full study](research/faster-planning.md).
 - **With a limit on time or fuel:** [SCIP through OR-Tools](https://developers.google.com/optimization/mip/mip_example),
   on small problems only.

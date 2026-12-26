@@ -1,10 +1,11 @@
 """What a plan is scored on: time, fuel, and riding nobody would enjoy."""
 
-import numpy as np
+from math import isfinite
+from typing import NamedTuple
 
+from ..compiled import formula
 from ..physics.torque_curve import TorqueCurve, rated_rpm
 from ..settings import Settings
-from ..units import Numeric
 from ..vehicles import Vehicle
 
 SHIFT_COST_S = 0.25
@@ -18,151 +19,194 @@ LUG_PENALTY_WEIGHT = 20.0
 TIP_IN_WEIGHT = 1.0
 
 
-def _positive_moments(a: Numeric, b: Numeric) -> tuple[Numeric, Numeric]:
-    """Mean and mean square of the positive part of a linear interval."""
-    low, high = np.minimum(a, b), np.maximum(a, b)
-    first, last = np.maximum(low, 0), np.maximum(high, 0)
-    portion = np.divide(
-        last, high - low, out=np.ones_like(last), where=(low < 0) & (high > 0)
-    )
-    return portion * (first + last) / 2, portion * (
-        first**2 + first * last + last**2
-    ) / 3
-
-
-class Score:
+class Score(NamedTuple):
     """Turns seconds, fuel and rough riding into one number to minimise."""
 
-    def __init__(
-        self, length_m: float, vehicle: Vehicle, settings: Settings, curve: TorqueCurve
-    ):
-        self.settings = settings
-        self.engine = vehicle.engine
-        self.time_scale = length_m / 14
-        self.fuel_scale = length_m * 0.000025 * vehicle.fuel.density_kg_l
-        weights = {
-            "economy": (1, 0),
-            "performance": (0, 1),
-            "balanced": (settings.fuel_weight, 1 - settings.fuel_weight),
-        }
-        self.fuel_weight, self.time_weight = weights[settings.objective]
-        self.brake_threshold = BRAKE_THRESHOLDS[settings.objective]
-        self.corner_threshold = CORNER_THRESHOLDS[settings.objective]
-        if settings.brake_threshold is not None:
-            self.brake_threshold = settings.brake_threshold
-        if settings.corner_threshold is not None:
-            self.corner_threshold = settings.corner_threshold
-        idle = self.engine.idle_rpm
-        fraction = settings.lug_ceiling_fraction
-        if fraction is None:
-            fraction = self.engine.fuel_system.lug_ceiling_fraction
-        rated = rated_rpm(self.engine, curve)
-        self.lug_ceiling = idle + fraction * max(0.0, rated - idle)
-        self.shift_cost = SHIFT_COST_S / self.time_scale
-        # One clutch cycle after a declutched glide: effort and wear.
-        clutch_fuel = settings.clutch_penalty_ml / 1000 * vehicle.fuel.density_kg_l
-        self.clutch_cost = clutch_fuel / self.fuel_scale
+    time_scale: float
+    fuel_scale: float
+    time_weight: float
+    fuel_weight: float
+    brake_threshold: float
+    corner_threshold: float
+    shift_cost: float
+    clutch_cost: float
+    # Engine speeds between which the penalties for revving and lugging grow.
+    rev_start: float
+    redline: float
+    idle: float
+    lug_ceiling: float
+    lug_load_threshold: float
+    tip_in_lag_s: float
+    tip_in_cycles: float
+    tip_in_enrichment: float
+    below_weight: float
+    above_weight: float
+    reference_weight: float
+    reference_deadband: float
 
-    def time_cost(self, seconds: Numeric, tracking: Numeric = 0.0) -> Numeric:
-        """Cost of travel time, with that of missing the speed targets."""
-        return (tracking + self.time_weight * seconds) / self.time_scale
 
-    def fuel_cost(self, fuel_kg: Numeric) -> Numeric:
-        return self.fuel_weight * fuel_kg / self.fuel_scale
+def score_for(
+    length_m: float, vehicle: Vehicle, settings: Settings, curve: TorqueCurve
+) -> Score:
+    engine, system = vehicle.engine, vehicle.engine.fuel_system
+    time_scale = length_m / 14
+    fuel_scale = length_m * 0.000025 * vehicle.fuel.density_kg_l
+    fuel_weight, time_weight = {
+        "economy": (1.0, 0.0),
+        "performance": (0.0, 1.0),
+        "balanced": (settings.fuel_weight, 1 - settings.fuel_weight),
+    }[settings.objective]
+    brake, corner = settings.brake_threshold, settings.corner_threshold
+    fraction = settings.lug_ceiling_fraction
+    if fraction is None:
+        fraction = system.lug_ceiling_fraction
+    idle = engine.idle_rpm
+    # One clutch cycle after a declutched glide: effort and wear.
+    clutch_fuel = settings.clutch_penalty_ml / 1000 * vehicle.fuel.density_kg_l
+    figures = Score(
+        time_scale=time_scale,
+        fuel_scale=fuel_scale,
+        time_weight=time_weight,
+        fuel_weight=fuel_weight,
+        brake_threshold=BRAKE_THRESHOLDS[settings.objective]
+        if brake is None
+        else brake,
+        corner_threshold=CORNER_THRESHOLDS[settings.objective]
+        if corner is None
+        else corner,
+        shift_cost=SHIFT_COST_S / time_scale,
+        clutch_cost=clutch_fuel / fuel_scale,
+        rev_start=settings.high_rpm_threshold * engine.redline_rpm,
+        redline=engine.redline_rpm,
+        idle=idle,
+        lug_ceiling=idle + fraction * max(0.0, rated_rpm(engine, curve) - idle),
+        lug_load_threshold=settings.lug_load_threshold,
+        tip_in_lag_s=system.tip_in_lag_s,
+        tip_in_cycles=system.tip_in_cycles,
+        tip_in_enrichment=system.tip_in_enrichment,
+        below_weight=settings.below_weight,
+        above_weight=settings.above_weight,
+        reference_weight=settings.reference_weight,
+        reference_deadband=settings.reference_deadband,
+    )
+    # Some defaults are whole numbers. One type means one compilation.
+    return Score(*map(float, figures))
 
-    def brake_cost(
-        self, force: Numeric, capacity: Numeric, duration: Numeric
-    ) -> Numeric:
-        excess = np.maximum(0.0, force / capacity - self.brake_threshold)
-        return BRAKE_PENALTY_WEIGHT * excess**2 * duration / self.time_scale
 
-    def corner_cost(self, grip_fraction: Numeric, duration: Numeric) -> Numeric:
-        excess = np.maximum(0.0, grip_fraction - self.corner_threshold)
-        return CORNER_PENALTY_WEIGHT * excess**2 * duration / self.time_scale
+@formula
+def time_cost(score: Score, seconds: float, tracking: float) -> float:
+    """Cost of travel time, with that of missing the speed targets."""
+    return (tracking + score.time_weight * seconds) / score.time_scale
 
-    def rev_cost(self, rpm0: Numeric, rpm1: Numeric, duration: Numeric) -> Numeric:
-        """Penalty for revving near the redline, averaged over both ends."""
-        redline = self.engine.redline_rpm
-        start = self.settings.high_rpm_threshold * redline
-        span = max(redline - start, 1.0)
-        excess0 = np.maximum(0.0, (rpm0 - start) / span)
-        excess1 = np.maximum(0.0, (rpm1 - start) / span)
-        return (
-            REV_PENALTY_WEIGHT
-            * (excess0**2 + excess1**2)
-            / 2
-            * duration
-            / self.time_scale
-        )
 
-    def lug_cost(self, rpm: Numeric, load: Numeric, duration: Numeric) -> Numeric:
-        """Penalty for wide throttle at low RPM, fading out above idle."""
-        idle = self.engine.idle_rpm
-        ceiling = self.lug_ceiling
-        if ceiling <= idle:
-            return np.zeros(np.broadcast(rpm, load, duration).shape)
-        closeness = np.clip((ceiling - rpm) / (ceiling - idle), 0.0, 1.0)
-        threshold = self.settings.lug_load_threshold
-        excess = np.maximum(0.0, load - threshold) / max(1 - threshold, 1e-9)
-        return (
-            LUG_PENALTY_WEIGHT * (closeness * excess) ** 2 * duration / self.time_scale
-        )
+@formula
+def fuel_cost(score: Score, fuel_kg: float) -> float:
+    return score.fuel_weight * fuel_kg / score.fuel_scale
 
-    def tip_in(
-        self, rpm: Numeric, load: Numeric, flow: Numeric, engaged: Numeric
-    ) -> tuple[Numeric, Numeric]:
-        """Hesitation cost and extra fuel of opening a closed throttle.
 
-        The delay is a fixed lag plus a number of power cycles (one per two
-        revolutions), scaled by the throttle opening. Torque is taken to ramp
-        linearly over the delay, so half of it is lost as travel time.
-        """
-        system = self.engine.fuel_system
-        cycles_per_s = np.maximum(rpm, 1.0) / 120
-        delay = (system.tip_in_lag_s + system.tip_in_cycles / cycles_per_s) * load
-        extra = system.tip_in_enrichment * flow * np.minimum(delay, engaged)
-        cost = TIP_IN_WEIGHT * 0.5 * delay / self.time_scale + self.fuel_cost(extra)
-        return cost, extra
+@formula
+def brake_cost(score: Score, force: float, capacity: float, duration: float) -> float:
+    excess = max(0.0, force / capacity - score.brake_threshold)
+    return BRAKE_PENALTY_WEIGHT * excess**2 * duration / score.time_scale
 
-    def tracking_cost(
-        self, v0: Numeric, v1: Numeric, duration: Numeric, band: tuple | None
-    ) -> Numeric:
-        """Speed-band penalty integrated over a linear speed change."""
-        if not band:
-            return np.zeros(np.broadcast(v0, v1).shape)
-        lower, target, upper = band
-        # A missing average (None or NaN) adds no tracking penalty. Its slow
-        # and fast edges sit on the band limits, which zeroes that term.
-        target = np.asarray(np.nan if target is None else target, dtype=float)
-        has_target = np.isfinite(target)
-        target = np.where(has_target, target, 0.0)
-        # A missing maximum contributes no upper penalty. Substitute the edge's
-        # highest speed to keep the penalty arithmetic finite.
-        if not np.all(np.isfinite(upper)):
-            upper = np.where(
-                np.isfinite(upper), upper, np.maximum(target, np.maximum(v0, v1))
-            )
-        below, below_sq = _positive_moments(lower - v0, lower - v1)
-        above, above_sq = _positive_moments(v0 - upper, v1 - upper)
-        tolerance = target * self.settings.reference_deadband
-        slow = np.where(has_target, target - tolerance, lower)
-        fast = np.where(has_target, target + tolerance, upper)
-        _, slow_sq = _positive_moments(slow - v0, slow - v1)
-        _, fast_sq = _positive_moments(v0 - fast, v1 - fast)
+
+@formula
+def corner_cost(score: Score, grip_fraction: float, duration: float) -> float:
+    excess = max(0.0, grip_fraction - score.corner_threshold)
+    return CORNER_PENALTY_WEIGHT * excess**2 * duration / score.time_scale
+
+
+@formula
+def rev_cost(score: Score, rpm0: float, rpm1: float, duration: float) -> float:
+    """Penalty for revving near the redline, averaged over both ends."""
+    span = max(score.redline - score.rev_start, 1.0)
+    excess0 = max(0.0, (rpm0 - score.rev_start) / span)
+    excess1 = max(0.0, (rpm1 - score.rev_start) / span)
+    mean_square = (excess0**2 + excess1**2) / 2
+    return REV_PENALTY_WEIGHT * mean_square * duration / score.time_scale
+
+
+@formula
+def lug_cost(score: Score, rpm: float, load: float, duration: float) -> float:
+    """Penalty for wide throttle at low RPM, fading out above idle."""
+    if rpm >= score.lug_ceiling or score.lug_ceiling <= score.idle:
+        return 0.0
+    closeness = min((score.lug_ceiling - rpm) / (score.lug_ceiling - score.idle), 1.0)
+    threshold = score.lug_load_threshold
+    excess = max(0.0, load - threshold) / max(1 - threshold, 1e-9)
+    return LUG_PENALTY_WEIGHT * (closeness * excess) ** 2 * duration / score.time_scale
+
+
+@formula
+def tip_in(
+    score: Score, rpm: float, load: float, flow: float, engaged: float
+) -> tuple[float, float]:
+    """Hesitation cost and extra fuel of opening a closed throttle.
+
+    The delay is a fixed lag plus a number of power cycles (one per two
+    revolutions), scaled by the throttle opening. Torque is taken to ramp
+    linearly over the delay, so half of it is lost as travel time.
+    """
+    cycles_per_s = max(rpm, 1.0) / 120
+    delay = (score.tip_in_lag_s + score.tip_in_cycles / cycles_per_s) * load
+    extra = score.tip_in_enrichment * flow * min(delay, engaged)
+    cost = TIP_IN_WEIGHT * 0.5 * delay / score.time_scale + fuel_cost(score, extra)
+    return cost, extra
+
+
+@formula
+def _positive_moments(a: float, b: float) -> tuple[float, float]:
+    """Mean and mean square of the positive part of a linear interval."""
+    low, high = min(a, b), max(a, b)
+    if high <= 0:
+        return 0.0, 0.0
+    first = max(low, 0.0)
+    portion = high / (high - low) if low < 0 else 1.0
+    return (
+        portion * (first + high) / 2,
+        portion * (first**2 + first * high + high**2) / 3,
+    )
+
+
+@formula
+def tracking_cost(
+    score: Score,
+    v0: float,
+    v1: float,
+    duration: float,
+    lower: float,
+    target: float,
+    upper: float,
+) -> float:
+    """Speed-band penalty integrated over a linear speed change.
+
+    NaN marks a missing average, and an infinite or NaN ``upper`` a missing
+    maximum. Neither then adds to the penalty.
+    """
+    has_target = isfinite(target)
+    if not isfinite(upper):
+        # The edge's highest speed keeps the arithmetic finite.
+        upper = max(target if has_target else 0.0, v0, v1)
+    below, below_sq = _positive_moments(lower - v0, lower - v1)
+    above, above_sq = _positive_moments(v0 - upper, v1 - upper)
+    reference_sq = 0.0
+    if has_target:
         # Cap the reference deviation at the speed-band limits. Beyond them
         # only the separate minimum/maximum penalties keep increasing.
-        reference_sq = np.where(
-            slow > lower, slow_sq - below_sq - 2 * (slow - lower) * below, 0
+        tolerance = target * score.reference_deadband
+        slow, fast = target - tolerance, target + tolerance
+        if slow > lower:
+            _, slow_sq = _positive_moments(slow - v0, slow - v1)
+            reference_sq += slow_sq - below_sq - 2 * (slow - lower) * below
+        if fast < upper:
+            _, fast_sq = _positive_moments(v0 - fast, v1 - fast)
+            reference_sq += fast_sq - above_sq - 2 * (upper - fast) * above
+    return (
+        duration
+        / 100
+        * (
+            score.below_weight * below_sq
+            + score.above_weight * above_sq
+            + score.reference_weight * max(0.0, reference_sq)
         )
-        reference_sq += np.where(
-            fast < upper, fast_sq - above_sq - 2 * (upper - fast) * above, 0
-        )
-        return (
-            duration
-            / 100
-            * (
-                self.settings.below_weight * below_sq
-                + self.settings.above_weight * above_sq
-                + self.settings.reference_weight * np.maximum(0, reference_sq)
-            )
-        )
+    )
