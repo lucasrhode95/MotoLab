@@ -35,8 +35,9 @@ export function tripTraces(trip: Trip, { vehicle, effective_route }: Result["req
   const gearCount = vehicle.drivetrain.gears.length;
   const gearTicks = Array.from({ length: gearCount }, (_, i) => i + 1).filter(gear => gearCount <= 6 || gear % 2 === 1 || gear === gearCount);
   const [fuelUnit, perLitre] = summary.fuel_l < 1 ? ["mL", 1000] : ["L", 1];
-  const cornering: Trace[] = telemetry.some(sample => sample.lateral_accel_mps2 > 0) ? [
-    { name: "Lateral acceleration", unit: "m/s²", ticks: [0, 2, 4], fits: true,
+  const sharpest = telemetry.reduce((most, sample) => Math.max(most, sample.lateral_accel_mps2), 0);
+  const cornering: Trace[] = sharpest > 0 ? [
+    { name: "Lateral acceleration", unit: "m/s²", ticks: yTicks(Math.max(4, sharpest)), fits: true,
       series: [line("lateral", "Estimated lateral acceleration", 0, s => s.lateral_accel_mps2, true)] },
     { name: "Estimated grip use", unit: "%", ticks: [0, 25, 50, 75, 100], series: [
       line("lateral-grip", "Lateral", 1, s => s.lateral_grip_fraction * 100, true),

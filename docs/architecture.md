@@ -65,12 +65,17 @@ browser (src/web)  ──HTTP──▶  api.py ──▶ storage.py ──▶ pl
 | `progress.py` | Reports how far a run has got |
 | `storage.py` | Saves projects, drafts, runs and vehicles, and runs one simulation at a time |
 | `api.py` | The HTTP interface |
-| `src/web/main.tsx` | Top bar, projects, autosave |
-| `src/web/route.tsx`, `chart.tsx` | Route editor and its charts |
-| `src/web/mapimport.tsx`, `routemap.tsx`, `addresssearch.tsx` | Map page |
-| `src/web/vehicle/` | Vehicle form and drawing (`docs/wireframes/*.svg`) |
-| `src/web/advanced.tsx` | Simulation settings |
-| `src/web/results.tsx` | Results |
+
+**Screens,** in `src/web/`
+
+| Folder | Job |
+| --- | --- |
+| `project/` | Project list, top bar, autosave, and the page that holds the four tabs |
+| `route/` | Route editor: charts, point and event forms, light waves |
+| `map/` | Builds a route from points on a map |
+| `vehicle/` | Vehicle form and drawing (`docs/wireframes/*.svg`) |
+| `results/` | Key numbers, driving plan and charts of a run |
+| `chart.tsx`, `routemap.tsx`, `inputs.tsx`, `model.ts` | Charts, map, form fields and data types they all share |
 
 **Around it:** tests in `tests/`, benchmark and calibration scripts in `scripts/`.
 

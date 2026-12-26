@@ -2,6 +2,7 @@ import { isSpeedField, number, offField, speedFields, speedTargetValues } from "
 import type { Field, Point, Route, SpeedField } from "../model";
 import { defaultValues } from "./fields";
 import type { Values } from "./fields";
+import { retimeWaves } from "./waves";
 
 export function fieldSamples(route: Route, field: Field): [number, number][] {
   const baseline = route.defaults[field] ?? defaultValues[field];
@@ -102,6 +103,8 @@ export function reversedRoute(route: Route): Route {
     points: [...points.values()]
       .filter(point => Object.entries(point).some(([key, value]) => key !== "distance_m" && value != null))
       .sort((left, right) => left.distance_m - right.distance_m),
+    // In a wave the timing belongs to the light the trip meets first.
+    events: retimeWaves(route.events.map(event => ({ ...event, distance_m: route.length_m - event.distance_m })).reverse()),
     waypoints: route.waypoints?.map(waypoint => ({ ...waypoint, distance_m: route.length_m - waypoint.distance_m })).reverse(),
     track: route.track?.map(([distance, latitude, longitude]) => [
       route.length_m - distance, latitude, longitude,
