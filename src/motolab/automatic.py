@@ -11,7 +11,6 @@ import numpy as np
 
 from .domain import RPM_TO_RAD_S, AutomaticGearbox, Numeric
 from .physics import G, Loads, TorqueCurve
-from .progress import StageProgress
 from .route_model import (
     GLIDE_SEGMENTS,
     STOP_SPEED,
@@ -100,6 +99,8 @@ class Ride:
 
 class AutomaticModel(RouteModel):
     """Route graph whose nodes are a speed and the gear the gearbox is in."""
+
+    picks_gears = True
 
     def _set_gearbox(self) -> None:
         self.clutch_torque_limit = float("inf")
@@ -375,7 +376,7 @@ class AutomaticModel(RouteModel):
     ) -> np.ndarray:
         """End speed at full throttle or, without ``pull``, with it closed.
 
-        Newton steps on the acceleration, which the balance is almost linear
+        Secant steps on the acceleration, which the balance is almost linear
         in. The result is nudged down so the brakes or a little less throttle
         take up the residual.
         """
@@ -388,15 +389,24 @@ class AutomaticModel(RouteModel):
             ride = self._ride(road, v0, end(acceleration), gear, closed=not pull)
             return ride.spare if pull else ride.brake
 
-        acceleration = np.zeros_like(v0)
-        step = 1e-5
-        for _ in range(6):
-            here = residual(acceleration)
-            slope = (residual(acceleration + step) - here) / step
-            change = np.divide(here, slope, out=np.zeros_like(here), where=slope < 0)
-            acceleration = np.clip(acceleration - change, -10, 10)
         limit = 1e-5 if pull else 1e-6 * self.inertial_mass * G
-        converged = abs(residual(acceleration)) <= limit
+        acceleration, here = np.zeros_like(v0), residual(np.zeros_like(v0))
+        trial = np.full_like(v0, 1e-5)
+        for _ in range(9):
+            before, last = here, acceleration
+            acceleration, here = trial, residual(trial)
+            converged = abs(here) <= limit
+            exact = abs(here) <= 1e-4 * limit
+            moved = acceleration - last
+            slope = np.divide(
+                here - before, moved, out=np.zeros_like(v0), where=moved != 0
+            )
+            change = np.divide(here, slope, out=np.zeros_like(v0), where=slope < 0)
+            trial = np.where(
+                exact, acceleration, np.clip(acceleration - change, -10, 10)
+            )
+            if np.array_equal(trial, acceleration):
+                break
         speed = end(acceleration)
         return np.where(converged & (speed > 1e-6), speed - 1e-7, np.nan)
 
@@ -404,9 +414,7 @@ class AutomaticModel(RouteModel):
         """A shift here keeps the drive, so it needs no time of its own."""
         return []
 
-    def _held_edges(
-        self, first: int, last: int, pull: bool, stage: StageProgress, done: int
-    ) -> list[Edges]:
+    def _held_edges(self, first: int, last: int, pull: bool) -> list[Edges]:
         """Closed or full throttle over several intervals, through the gears."""
         count, size = len(self.segments), self.layer_size
         # Skip the gears that would shift at once: the next interval starts
@@ -428,7 +436,6 @@ class AutomaticModel(RouteModel):
         for k in range(min(GLIDE_SEGMENTS, count)):
             if not len(start):
                 break
-            stage.advance(done + k)
             index = start + k
             road = self._road_arrays(index)
             gear = self._settle(gear, speed, float(pull))

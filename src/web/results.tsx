@@ -2,18 +2,26 @@ import { Dices } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Balloon, Info, Numeric } from "./inputs";
 import { customized, simulationGroups } from "./advanced";
-import { RouteMap } from "./routemap";
-import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
+import { CursorMap } from "./routemap";
+import { Axis, Chart, chartColors, percentIn, useCursor, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Detail, Series, View } from "./chart";
 import { api, bounds, isPending, number, objectiveLabel, runPath, speedFields, speedTargetValues } from "./model";
 import type { Project, Result, Run, RunProgress, Sample, Scenario, Settings, SignalResult, SignalSpread, Trip, Vehicle } from "./model";
 
 function elapsed(value: number) {
   const seconds = Math.round(value);
-  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = `${minutes % 60}m ${seconds % 60}s`;
+  return minutes < 60 ? rest : `${Math.floor(minutes / 60)}h ${rest}`;
+}
+
+/** Millilitres for a short trip, litres for a long one. */
+function volume(litres: number) {
+  return litres < 1 ? `${number(litres * 1000)} mL` : `${number(litres, 2)} L`;
 }
 
 const stageLabels: Record<string, string> = {
+  stretches: "Planning the route in stretches",
   graph: "Building route graph",
   glides: "Precomputing glides",
   path: "Finding the best path",
@@ -31,15 +39,17 @@ function lateness(seconds: number) {
 function KeyNumbers({ trip, result, spread }: { trip: Trip; result: Trip & Partial<SignalResult>; spread?: SignalSpread }) {
   const { summary, goal } = trip;
   const { expected } = result;
-  const ml = (litres: number) => number(litres * 1000);
   return <section className="panel key-numbers" aria-label="Key numbers"><dl>
     <div><dt>Travel time</dt><dd>{elapsed(summary.travel_time_s)}</dd>
       {goal && <dd className="key-note">{lateness(goal.difference_s)} for the {elapsed(goal.target_s)} target</dd>}
       {expected && <dd className="key-note">On average {elapsed(expected.travel_time_s)}{expected.goal && ` (${lateness(expected.goal.difference_s)})`}</dd>}
       {spread && <dd className="key-note">8 in 10 trips: {elapsed(spread.p10.travel_time_s)} – {elapsed(spread.p90.travel_time_s)}</dd>}</div>
-    <div><dt>Fuel used</dt><dd>{ml(summary.fuel_l)} mL</dd>
-      {expected && <dd className="key-note">On average {ml(expected.fuel_l)} mL</dd>}
-      {spread && <dd className="key-note">8 in 10 trips: {ml(spread.p10.fuel_l)} – {ml(spread.p90.fuel_l)} mL</dd>}</div>
+    <div><dt>Fuel used</dt><dd>{volume(summary.fuel_l)}</dd>
+      {expected && <dd className="key-note">On average {volume(expected.fuel_l)}</dd>}
+      {spread && <dd className="key-note">8 in 10 trips: {volume(spread.p10.fuel_l)} – {volume(spread.p90.fuel_l)}</dd>}
+      {result.fuel_stop && <dd className="key-note warning">
+        More than the {number(result.fuel_stop.start_l)} L at the start: plan a fuel stop, which this trip leaves out.
+      </dd>}</div>
     <div><dt>Fuel economy</dt><dd>{summary.fuel_l > 0 ? `${number(summary.distance_m / 1000 / summary.fuel_l)} km/L` : "—"}</dd>
       <dd className="key-note">{number(summary.fuel_l * 100000 / summary.distance_m, 2)} L/100 km</dd></div>
   </dl></section>;
@@ -156,7 +166,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
   /** Why the run can't be opened, or empty. */
   error: string; defaults: Settings; edit: () => void;
 }) {
-  const [cursor, setCursor] = useState<number | null>(null);
+  const cursor = useCursor();
   const [byTime, setByTime] = useState(false);
   const [scenario, setScenario] = useState<Scenario>("sampled");
   const [draw, setDraw] = useState<{ runId: string; index: number; trace: Trip & { signal_spread: SignalSpread } }>();
@@ -205,7 +215,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
       const trace = await api<Trip & { signal_spread: SignalSpread }>(`${runPath(project.id, run.id)}/signal-draw/${index}?draws=${draws}`);
       setDraw({ runId: run.id, index, trace });
       setSampleSeed(undefined);
-      setCursor(null);
+      cursor.set(null);
     } catch (error) {
       setDrawError(error instanceof Error ? error.message : "The sampled trip could not be opened.");
     } finally {
@@ -287,7 +297,8 @@ export function Results({ project, run, result, error, defaults, edit }: {
   });
   const rpmSeries: Series[] = [{ key: "rpm", label: "RPM", color: chartColors[2],
     values: rpmTrace.map(sample => [x(sample), sample.rpm]) }];
-  const fuelSeries = [data("fuel", "Accumulated fuel", 3, s => s.fuel_kg / density * 1000)];
+  const [fuelUnit, perLitre] = summary.fuel_l < 1 ? ["mL", 1000] : ["L", 1];
+  const fuelSeries = [data("fuel", "Accumulated fuel", 3, s => s.fuel_kg / density * perLitre)];
   const timeline = selected.signal_timeline;
   // Gear and control percentages keep fixed scales; continuous traces rescale to the zoomed view.
   const charts: [string, string, number[], Series[]][] = [
@@ -300,7 +311,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
       { key: "clutch", label: automatic ? "Converter locked" : "Clutch fully engaged", color: chartColors[3], step: true, dash: true,
         values: rpmTrace.map(sample => [x(sample), Number(sample.clutch) * 100]) },
     ]],
-    ["Fuel used", "mL", fit(fuelSeries, yTicks(summary.fuel_l * 1000)), fuelSeries],
+    ["Fuel used", fuelUnit, fit(fuelSeries, yTicks(summary.fuel_l * perLitre)), fuelSeries],
   ];
   if (telemetry.some(sample => sample.lateral_accel_mps2 > 0)) {
     const lateral = [data("lateral", "Estimated lateral acceleration", 0, s => s.lateral_accel_mps2, true)];
@@ -318,7 +329,6 @@ export function Results({ project, run, result, error, defaults, edit }: {
   }
   if (byTime && timeline?.length) charts.splice(1, 0, ["Signal colours", "", [0, timeline.length], []]);
   const track = route.track;
-  const mapDistance = cursor === null ? null : byTime ? convert(rpmTrace, cursor, false) : cursor;
   const mapRange: View = byTime
     ? zoom.view.map(position => convert(telemetry, position, false)) as View
     : zoom.view;
@@ -327,7 +337,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
     <aside className="workspace-sidebar results-sidebar">
       <section className="panel map-panel">
         <h2>Map</h2>
-        {track?.length ? <RouteMap label="Results route map" track={track} distance={mapDistance} distanceRange={mapRange} events={route.events} />
+        {track?.length ? <CursorMap label="Results route map" track={track} cursor={cursor} distanceAt={byTime ? time => convert(rpmTrace, time, false) : undefined} distanceRange={mapRange} events={route.events} />
           : <p>This route has no map track.</p>}
       </section>
       <details className="panel driving-plan">
@@ -378,7 +388,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
               {scenarios.map(key => {
                 const item = key === "sampled" && activeDraw ? activeDraw.trace : trip.scenarios![key];
                 return <tr key={key}><th>{scenarioLabels[key]}</th>{item.feasible
-                  ? <><td>{elapsed(item.summary.travel_time_s)}</td><td>{number(item.summary.fuel_l * 1000)} mL</td><td>{number(item.solver.objective, 4)}</td></>
+                  ? <><td>{elapsed(item.summary.travel_time_s)}</td><td>{volume(item.summary.fuel_l)}</td><td>{number(item.solver.objective, 4)}</td></>
                   : <><td>—</td><td>—</td><td>—</td></>}</tr>;
               })}
             </tbody></table>
@@ -403,7 +413,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
     <div className="panel charts-panel">
       <p className="muted run-configuration">{runConfiguration}</p>
       <div className="chart-toolbar"><h2>Simulation traces</h2>
-        {trip.scenarios && <label>Signal outcome<select value={scenario} onChange={event => { setScenario(event.target.value as Scenario); setCursor(null); }}>
+        {trip.scenarios && <label>Signal outcome<select value={scenario} onChange={event => { setScenario(event.target.value as Scenario); cursor.set(null); }}>
           {scenarios.map(key => <option key={key} value={key}>{scenarioLabels[key]}</option>)}
         </select></label>}
         {trip.scenarios && <Info label="Signal outcome" help={scenarioHelp} />}
@@ -425,7 +435,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
         {drawError && <small className="error" role="alert">{drawError}</small>}
         <label>Horizontal axis<select value={byTime ? "time" : "distance"} onChange={event => {
           const toTime = event.target.value === "time";
-          setCursor(null);
+          cursor.set(null);
           if (zoom.zoomed) {
             // Keep the same stretch of the ride in view on the other axis.
             const view = zoom.view.map(position => convert(telemetry, position, toTime)) as View;
@@ -438,7 +448,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
         <ZoomControls zoom={zoom} /></div>
       <div className="graph-stack">{charts.map(([name, unit, ticks, series]) => <Chart key={name} title={name} unit={unit} series={series} ticks={ticks}
         range={[ticks[0] - (name === "Gear" ? .25 : 0), ticks.at(-1)! + (name === "Gear" ? .25 : 0)]} length={length}
-        cursor={cursor} move={setCursor} clear={() => setCursor(null)} zoom={zoom}
+        cursor={cursor} zoom={zoom}
         details={name === "Fuel used" ? fuelDetails : undefined}
         highlight={name === "Fuel used" ? position => { const phase = phaseAt(position); return phase ? [phase.start, phase.end] : null; } : undefined}>
         {name === "Gear" && shifts.filter(shift => visibleIn(byTime ? shift.time_s : shift.distance_m, zoom.view)).map(shift => <span key={shift.time_s} className="shift-marker" style={{ left: `${percentIn(byTime ? shift.time_s : shift.distance_m, zoom.view)}%` }}

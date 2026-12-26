@@ -106,8 +106,7 @@ export function speedTargetAt(route: Route, field: SpeedField, distance: number)
   const points = targetPoints(route, field);
   if (!points.length) return null;
   const off = offField(field);
-  let index = -1;
-  while (index + 1 < points.length && points[index + 1].distance_m <= distance) index++;
+  const index = points.findLastIndex(point => point.distance_m <= distance);
   if (index < 0) return points[0][off] === "before" ? null : points[0][field]!;
   if (points[index][off] === "after" || points[index + 1]?.[off] === "before") return null;
   return points[index][field]!;
@@ -117,10 +116,11 @@ export function speedTargetAt(route: Route, field: SpeedField, distance: number)
 export function speedTargetValues(route: Route, field: SpeedField): [number, number][] {
   const points = targetPoints(route, field);
   if (!points.length) return [];
-  const kmh = (distance: number) => { const value = speedTargetAt(route, field, distance); return value === null ? NaN : value * 3.6; };
+  const off = offField(field);
+  const kmh = (point: Point, isOff: boolean) => isOff ? NaN : point[field]! * 3.6;
   const values: [number, number][] = [];
-  if (points[0].distance_m > 0) values.push([0, kmh(0)]);
-  for (const point of points) values.push([point.distance_m, kmh(point.distance_m)]);
+  if (points[0].distance_m > 0) values.push([0, kmh(points[0], points[0][off] === "before")]);
+  points.forEach((point, index) => values.push([point.distance_m, kmh(point, point[off] === "after" || points[index + 1]?.[off] === "before")]));
   if (points.at(-1)!.distance_m < route.length_m) values.push([route.length_m, values.at(-1)![1]]);
   return values;
 }
@@ -238,6 +238,8 @@ export type Trip = {
   telemetry: Sample[];
   rpm_trace: Pick<Sample, "distance_m" | "time_s" | "speed_mps" | "rpm" | "clutch">[];
   shifts: { time_s: number; distance_m: number; gear: number }[];
+  /** Only on a long trip that burns more than it starts with. */
+  fuel_stop?: { needed_l: number; start_l: number };
   /** Only with speed targets. */
   speed_tracking?: {
     below_s: number; above_s: number; max_below_mps: number; max_above_mps: number; reference_rmse_mps: number;

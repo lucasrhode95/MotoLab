@@ -312,7 +312,7 @@ class Conditions(Input):
 TargetOff = Literal["before", "after"] | None
 
 
-def _off_field(field: str) -> str:
+def off_field(field: str) -> str:
     """The ``*_off`` field that switches a speed target off around a point."""
     return field.removesuffix("_mps") + "_off"
 
@@ -335,8 +335,8 @@ class Point(Conditions):
     @model_validator(mode="after")
     def check_target_off(self) -> Self:
         for field in SPEED_FIELDS:
-            if getattr(self, _off_field(field)) and getattr(self, field) is None:
-                raise ValueError(f"{_off_field(field)} needs a {field} value")
+            if getattr(self, off_field(field)) and getattr(self, field) is None:
+                raise ValueError(f"{off_field(field)} needs a {field} value")
         if self.rain_age_hours is not None and self.road_condition != "wet":
             raise ValueError("rain_age_hours needs a wet road_condition")
         return self
@@ -394,18 +394,18 @@ class Route(Input):
     schema_version: Literal[1]
     osm_data_status: Literal["live", "cached", "unavailable"] | None = None
     name: Name | None = None
-    length_m: Annotated[float, Field(gt=0, le=250000)]
+    length_m: Annotated[float, Field(gt=0, le=1_000_000)]
     time_goal_s: Annotated[float, Field(ge=0.06, le=86400)] | None = None
     # Dry or wet for the whole route, in place of the points' road condition.
     road_condition_override: Literal["dry", "wet"] | None = None
     # Hours since rain for a wet override. Blank is 0: fully wet.
     rain_age_override_hours: Annotated[float, Field(ge=0, le=168)] | None = None
     defaults: Conditions = Field(default_factory=Conditions)
-    points: list[Point] = Field(default_factory=list, max_length=20000)
+    points: list[Point] = Field(default_factory=list, max_length=100_000)
     # Provenance and geometry from a route provider; the physics ignores them.
     source: str = Field(default="", max_length=500)
     track: Track = Field(
-        default_factory=list, max_length=20000
+        default_factory=list, max_length=100_000
     )  # (distance_m, latitude_deg, longitude_deg)
     events: list[RouteEvent] = Field(default_factory=list, max_length=20000)
     waves: list[Wave] = Field(default_factory=list, max_length=100)
@@ -560,6 +560,10 @@ class SpeedTarget:
             return None
         return self.y[index]
 
+    def last_value(self, distance: float) -> float:
+        """The value set last before a distance, even where it is switched off."""
+        return self.y[max(0, bisect_right(self.x, distance) - 1)]
+
 
 class RouteLookup:
     def __init__(self, route: Route):
@@ -571,7 +575,7 @@ class RouteLookup:
                 (
                     point.distance_m,
                     getattr(point, field),
-                    getattr(point, _off_field(field)),
+                    getattr(point, off_field(field)),
                 )
                 for point in route.points
                 if getattr(point, field) is not None
