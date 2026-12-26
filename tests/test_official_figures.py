@@ -5,6 +5,8 @@ import pytest
 from official_cycle import (
     CITY,
     ROAD,
+    automatic_litres_per_100_km,
+    automatic_sprint,
     litres_per_100_km,
     manual_flow,
     manual_sprint,
@@ -12,7 +14,15 @@ from official_cycle import (
     top_speed_kph,
 )
 
-from motolab.domain import CatalogPower, CatalogTorque, Fuel, Vehicle
+from motolab.domain import (
+    CatalogPower,
+    CatalogTorque,
+    Fuel,
+    Route,
+    Settings,
+    Vehicle,
+)
+from motolab.optimizer import solve
 from motolab.physics import (
     AIR_REFERENCE,
     EngineModel,
@@ -122,3 +132,39 @@ def test_the_engine_follows_a_measured_fuel_map(manual):
     error = predicted / bsfc - 1
     assert np.sqrt((error**2).mean()) < 0.05
     assert abs(error).max() < 0.12
+
+
+def test_the_automatic_matches_the_nedc(store):
+    # The Hyundai Solaris automatic: 8.9 city, 5.3 road and 6.6 L/100 km overall.
+    # The official test starts with cold gearbox oil and an open converter, so
+    # the warm model must use less, mostly in the city.
+    solaris = store.vehicle("hyundai-hb20-1-6-at-2018").model_copy(
+        update={"fuel": EUROPEAN_GASOLINE}
+    )
+    city, road, combined = automatic_litres_per_100_km(solaris, 1298)
+    assert 7.1 < city < 8.9
+    assert road == pytest.approx(5.3, rel=0.08)
+    assert combined == pytest.approx(6.6, rel=0.10)
+
+
+def test_the_automatic_sprint_agrees_with_a_simulation_in_time_steps(store):
+    # The catalog says 11.0 s. Both miss it by the same amount: neither has the
+    # torque limits a real gearbox computer sets in first gear and in shifts.
+    vehicle = store.vehicle("hyundai-hb20-1-6-at-2018")
+    mass = vehicle.chassis.reference_mass_kg + 80
+    stepped = automatic_sprint(vehicle, mass, 100)
+    assert 0.8 * 11.0 < stepped < 11.0
+    settings = Settings(
+        objective="performance",
+        finish="rolling",
+        high_rpm_threshold=1.0,
+        payload_kg=mass - vehicle.mass_kg(10 * vehicle.fuel.density_kg_l, 0),
+    )
+    planned = solve(Route(schema_version=1, length_m=300), vehicle, settings)
+    samples = planned["telemetry"]
+    seconds = np.interp(
+        100 / 3.6,
+        [sample["speed_mps"] for sample in samples],
+        [sample["time_s"] for sample in samples],
+    )
+    assert seconds == pytest.approx(stepped, rel=0.05)

@@ -6,11 +6,12 @@ import numpy as np
 import pytest
 
 from motolab.domain import Route, Settings, Vehicle
-from motolab.optimizer import RouteModel, _best_path, _path_rows, solve
+from motolab.optimizer import _best_path, _path_rows, solve
 from motolab.physics import drive_limits, estimate_curve
+from motolab.route_model import RouteModel
 from motolab.storage import Store
 
-CAR, BIKE = "hyundai-hb20-1-6-at-2018", "haojue-chopper-road-150"
+CAR, BIKE = "hyundai-hb20-1-6-mt-2018", "haojue-chopper-road-150"
 SPRINT = Settings(objective="performance", finish="rolling", high_rpm_threshold=1.0)
 
 
@@ -121,7 +122,7 @@ def test_a_shift_is_not_a_glide(store):
     result = solve(flat(400), store.vehicle(CAR), settings)
     shifting = [step for step in result["plan"] if step["shifting"]]
     assert shifting and not any(step["clutch"] for step in shifting)
-    assert result["summary"]["declutched_time_s"] == 0
+    assert result["summary"]["unlocked_time_s"] == 0
     assert result["summary"]["clutch_engagements"] == 0
     gears = [shift["gear"] for shift in result["shifts"]]
     assert gears == list(range(2, 2 + len(gears)))

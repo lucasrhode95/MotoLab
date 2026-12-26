@@ -1,4 +1,4 @@
-schema_version: 3
+schema_version: 4
 kind: motorcycle
 name: Haojue Chopper Road 150
 description: Brazilian-market Chopper Road 150
@@ -21,6 +21,7 @@ engine:
   crank_inertia_kg_m2: 0.006
   accessory_power_w: 100
 drivetrain:
+  kind: manual
   primary_ratio: 3.333
   final_ratio: 3.000
   gears: [3.083, 1.941, 1.450, 1.173, 0.960]

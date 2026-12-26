@@ -4,7 +4,7 @@ import car from "../../docs/wireframes/car.svg?no-inline";
 import motorcycle from "../../docs/wireframes/motorcycle.svg?no-inline";
 import { Check, Field, IconButton, Numeric } from "./inputs";
 import { api } from "./model";
-import type { FuelSystem, PowerUnit, Profile, TorqueUnit, Vehicle } from "./model";
+import type { FuelSystem, Gearbox, PowerUnit, Profile, TorqueUnit, Vehicle } from "./model";
 
 type Area = "engine" | "drivetrain" | "chassis";
 const sections: { key: Area; label: string }[] = [
@@ -31,14 +31,17 @@ const parameterHelp = {
   jetting_air_density_kg_m3: "Air density the carburetor is jetted for. In thinner air, fixed jets deliver a richer mixture.",
   fuel_cut_rpm: "Above this engine speed, a closed throttle cuts fuel completely. Leave empty for an injection system without fuel cut-off.",
   wheel_inertia_kg_m2: "Combined spin inertia of both wheels and tires. It adds to the effective mass during acceleration and braking.",
-  primary_ratio: "Reduction from the crankshaft to the gearbox input. A higher ratio reduces shaft speed and multiplies torque.",
-  final_ratio: "Reduction from the gearbox output to the rear wheel. For a chain drive, divide the rear sprocket's tooth count by the front sprocket's.",
+  primary_ratio: "Reduction from the crankshaft to the gearbox input. A higher ratio reduces shaft speed and multiplies torque. Cars have none: enter 1.",
+  final_ratio: "Reduction from the gearbox output to the driven wheels. For a chain drive, divide the rear sprocket's tooth count by the front sprocket's.",
   efficiency: "Share of the torque that gets past the gears, chain and joints. For example, 0.91 means 91% reaches the wheel.",
   drag_nm: "Torque that oil and bearings take at the gearbox input at any load. About 1 N·m in a manual car. Leave 0 when the drive efficiency already covers it.",
   drag_nm_per_krpm: "Extra gearbox drag for every 1,000 RPM.",
   shift_time_s: "Time spent changing gears from the coupled state before clutch synchronization.",
   click_time_s: "Time for one adjacent gear-selection click with the clutch already open.",
   clutch_engage_s: "Fixed time of every clutch re-engagement, before the time the crank needs to match gearbox speed.",
+  stall_rpm: "Engine speed at full throttle with the brakes holding the car still. A lower value means a tighter converter, with less slip.",
+  stall_torque_ratio: "How much the converter multiplies the engine torque when the car starts to move. The effect fades as the car picks up speed.",
+  lockup_rpm: "Gearbox input speed above which the converter locks, from second gear up. Locked, engine and gearbox turn together and nothing is lost to slip.",
   clutch_capacity_nm: "Maximum torque the clutch can transfer, on the crankshaft side.",
   rear_share: "Fraction of the static weight on the rear wheel with the driver on board.",
   cg_height_m: "Height of the combined center of gravity of the vehicle and its driver above the road.",
@@ -59,16 +62,28 @@ const carburetor: FuelSystem = { kind: "carburetor", part_load_equivalence: 1.08
 const injection: FuelSystem = { kind: "injection", part_load_equivalence: 1, idle_equivalence: 1,
   full_load_equivalence: 1.1, fuel_cut_rpm: 2000,
   lug_ceiling_fraction: 0.125, tip_in_cycles: 3, tip_in_lag_s: 0.05, tip_in_enrichment: 0.05 };
+const clutch = { kind: "manual", shift_time_s: 0.4, click_time_s: 0.2, clutch_capacity_nm: 240, clutch_engage_s: 0.05 } as const;
+const converter = { kind: "automatic", stall_rpm: 2300, stall_torque_ratio: 1.9, lockup_rpm: 1200 } as const;
+/** The same ratios and losses behind another kind of gearbox. */
+function withGearbox(former: Gearbox, kind: Gearbox["kind"]): Gearbox {
+  const { primary_ratio, final_ratio, gears, efficiency, drag_nm, drag_nm_per_krpm } = former;
+  return { primary_ratio, final_ratio, gears, efficiency, drag_nm, drag_nm_per_krpm, ...(kind === "manual" ? clutch : converter) };
+}
+/** The car drawing's view. Most of the weight on a driven rear axle means the engine sits behind it. */
+function carView({ chassis, drivetrain }: Vehicle, area: Area) {
+  const layout = chassis.drive_axle === "rear" && chassis.rear_share > 0.55 ? "back" : chassis.drive_axle;
+  return `${layout}-${area}${drivetrain.kind === "automatic" ? "-automatic" : ""}`;
+}
 const chassisLimits = {
   motorcycle: { mass: [20, 1000], tank: 80, fluids: 20, cg: [0.1, 2.5], wheelbase: [0.5, 3], radius: [0.12, 0.6], drag: [0.1, 2] },
   car: { mass: [500, 4500], tank: 200, fluids: 100, cg: [0.3, 1.2], wheelbase: [1.8, 4], radius: [0.25, 0.5], drag: [0.4, 3] },
 } as const;
 const blank: Vehicle = {
-  schema_version: 3, kind: "motorcycle", name: "", description: "",
+  schema_version: 4, kind: "motorcycle", name: "", description: "",
   engine: { displacement_cc: 150, cylinders: 1, compression_ratio: 9.5, idle_rpm: 1800, redline_rpm: 9500, peak_power: null, peak_torque: null, samples: [],
     fuel_system: carburetor, indicated_efficiency: null, closed_pumping_mep_bar: 0.8, crank_inertia_kg_m2: 0.006, accessory_power_w: 100,
     friction: { constant_bar: 0.6, per_krpm_bar: 0.1, per_krpm2_bar: 0.012 } },
-  drivetrain: { primary_ratio: 3.3, final_ratio: 3, gears: [3, 1.9, 1.45, 1.17, 0.96], efficiency: 0.91, drag_nm: 0, drag_nm_per_krpm: 0, shift_time_s: 0.35, click_time_s: 0.25, clutch_capacity_nm: 16, clutch_engage_s: 0.28 },
+  drivetrain: { kind: "manual", primary_ratio: 3.3, final_ratio: 3, gears: [3, 1.9, 1.45, 1.17, 0.96], efficiency: 0.91, drag_nm: 0, drag_nm_per_krpm: 0, shift_time_s: 0.35, click_time_s: 0.25, clutch_capacity_nm: 16, clutch_engage_s: 0.28 },
   chassis: { reference_mass_kg: 125, mass_basis: "running_order", reference_fuel_l: 0, operating_fluids_kg: 0,
     tank_l: 9, wheel_inertia_kg_m2: 0.7, wheel_radius_m: 0.28, rear_share: 0.55, cg_height_m: 0.59, wheelbase_m: 1.285, drag_area_m2: 0.65, rolling_coefficient: 0.015, grip_coefficient: 0.75, brake_limit_mps2: 6 },
   fuel: { name: "Reference gasoline blend (assumed)", density_kg_l: 0.755, lower_heating_value_mj_kg: 38.4 }, sources: "",
@@ -142,7 +157,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
         </select></Field>
         {readOnly && vehicle && (vehicle.description || sourcesLink) && <small className="free-text">{vehicle.description}{vehicle.description && " "}{sourcesLink}</small>}
         <div className="bike">{vehicle?.kind === "car"
-          ? <img src={`${car}#${vehicle.chassis.drive_axle}-${area}`} alt={`See-through car highlighting its ${area}`} />
+          ? <img src={`${car}#${carView(vehicle, area)}`} alt={`See-through car highlighting its ${area}`} />
           : <img src={`${motorcycle}#${area}`} alt={`Motorcycle schematic highlighting its ${area}`} />}</div>
         <div className="part-buttons" aria-label="Vehicle areas">{sections.map(section =>
           <button key={section.key} aria-pressed={section.key === area} onClick={() => setArea(section.key)}>{section.label}</button>)}</div>
@@ -231,7 +246,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
               : <Numeric label="Fuel cut-off above (RPM)" help={parameterHelp.fuel_cut_rpm} value={vehicle.engine.fuel_system.fuel_cut_rpm} min={0} max={24000} dismiss disabled={readOnly}
                   change={value => patch("engine", { fuel_system: { ...vehicle.engine.fuel_system, fuel_cut_rpm: value } as FuelSystem })} />}
           </div>
-          <h3>Drivability (provisional)</h3>
+          {vehicle.drivetrain.kind === "manual" && <><h3>Drivability (provisional)</h3>
           <div className="form-grid">
             {([
               ["lug_ceiling_fraction", "Lugging zone top (% of idle-to-rated span)", 0, 100, 100, "Wide throttle below idle plus this share of the span from idle to peak-power RPM adds a lugging penalty. Typical defaults are 25% for a carburetor and 12.5% for fuel injection."],
@@ -240,18 +255,31 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
               ["tip_in_enrichment", "Throttle-opening extra fuel (%)", 0, 100, 100, "Extra fuel burned during the hesitation, as a share of the engine's fuel flow."],
             ] as const).map(([key, label, min, max, scale, help]) => <Numeric key={key} label={label} help={help} value={vehicle.engine.fuel_system[key] * scale} min={min} max={max} disabled={readOnly}
               change={value => { if (value !== null) patch("engine", { fuel_system: { ...vehicle.engine.fuel_system, [key]: value / scale } }); }} />)}
-          </div>
+          </div></>}
           {vehicle.engine.samples.length > 0 && <small>{vehicle.engine.samples.length} crankshaft samples included from the profile YAML.</small>}
         </>}
         {area === "drivetrain" && <>
+          {vehicle.kind === "car" && <Field label="Gearbox" help="Manual: the plan picks gears and works the clutch. Automatic: the gearbox picks its own gears from the accelerator and the speed, and a torque converter replaces the clutch."><select value={vehicle.drivetrain.kind} disabled={readOnly}
+            onChange={e => { setForm({ ...vehicle, drivetrain: withGearbox(vehicle.drivetrain, e.target.value as Gearbox["kind"]) }); edit(true); }}>
+            <option value="manual">Manual</option><option value="automatic">Automatic with torque converter</option>
+          </select></Field>}
           <Field label="Gear ratios (first to highest)" help="Reduction ratios inside the gearbox, separated by commas. Enter them in order from first gear to the highest gear."><input value={ratios} disabled={readOnly} onChange={e => { setRatios(e.target.value); edit(true); }} /></Field>
           <div className="form-grid">{([
             ["primary_ratio", "Primary reduction", 0.1, 20], ["final_ratio", "Final drive ratio", 0.1, 20],
             ["efficiency", "Drive efficiency", 0.5, 1], ["drag_nm", "Gearbox drag (N·m)", 0, 50], ["drag_nm_per_krpm", "Drag per 1,000 RPM (N·m)", 0, 10],
-            ["shift_time_s", "Shift time (s)", 0.1, 2],
-            ["click_time_s", "Open-clutch gear click (s)", 0.05, 2], ["clutch_capacity_nm", "Clutch capacity (Nm)", 0.1, 3000], ["clutch_engage_s", "Clutch engagement (s)", 0, 1],
           ] as const).map(([key, label, min, max]) => <Numeric key={key} label={label} help={parameterHelp[key]} value={vehicle.drivetrain[key]} min={min} max={max} disabled={readOnly}
-            change={value => { if (value !== null) patch("drivetrain", { [key]: value }); }} />)}</div>
+            change={value => { if (value !== null) patch("drivetrain", { [key]: value }); }} />)}
+          {(vehicle.drivetrain.kind === "manual" ? [
+            ["shift_time_s", "Shift time (s)", vehicle.drivetrain.shift_time_s, 0.1, 2],
+            ["click_time_s", "Open-clutch gear click (s)", vehicle.drivetrain.click_time_s, 0.05, 2],
+            ["clutch_capacity_nm", "Clutch capacity (N·m)", vehicle.drivetrain.clutch_capacity_nm, 0.1, 3000],
+            ["clutch_engage_s", "Clutch engagement (s)", vehicle.drivetrain.clutch_engage_s, 0, 1],
+          ] as const : [
+            ["stall_rpm", "Converter stall speed (RPM)", vehicle.drivetrain.stall_rpm, 1000, 5000],
+            ["stall_torque_ratio", "Converter torque gain at rest", vehicle.drivetrain.stall_torque_ratio, 1, 3],
+            ["lockup_rpm", "Converter locks above (RPM)", vehicle.drivetrain.lockup_rpm, 500, 5000],
+          ] as const).map(([key, label, value, min, max]) => <Numeric key={key} label={label} help={parameterHelp[key]} value={value} min={min} max={max} disabled={readOnly}
+            change={next => { if (next !== null) patch("drivetrain", { [key]: next }); }} />)}</div>
         </>}
         {area === "chassis" && <>
           <Field label="Reference mass basis" help="Running-order mass includes operating fluids and may include fuel. Dry mass needs operating fluids and starting fuel added."><select value={vehicle.chassis.mass_basis} disabled={readOnly} onChange={e => patch("chassis",

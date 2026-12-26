@@ -4,9 +4,11 @@ import numpy as np
 import pytest
 
 import motolab.optimizer as optimizer
+import motolab.route_model as route_model
 from motolab.domain import Route, Settings, Vehicle
-from motolab.optimizer import Corridor, Edges, RouteModel, solve
+from motolab.optimizer import solve
 from motolab.physics import estimate_curve
+from motolab.route_model import Corridor, Edges, RouteModel
 from motolab.storage import Store
 
 
@@ -67,7 +69,7 @@ def test_a_corridor_that_does_not_fit_gets_narrower(vehicle, monkeypatch):
 
     whole, edges = build()
     assert whole.corridor.margin == 3
-    monkeypatch.setattr(optimizer, "MAX_TRANSITIONS", len(edges.tails) // 2)
+    monkeypatch.setattr(route_model, "MAX_TRANSITIONS", len(edges.tails) // 2)
     narrower, fewer = build()
     assert narrower.corridor.margin == 1.5
     assert len(fewer.tails) < len(edges.tails) / 2

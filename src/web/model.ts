@@ -168,8 +168,16 @@ export type FuelSystem = Drivability & ({
   kind: "injection"; part_load_equivalence: number; idle_equivalence: number;
   full_load_equivalence: number; fuel_cut_rpm: number | null;
 });
+type Gearing = {
+  primary_ratio: number; final_ratio: number; gears: number[]; efficiency: number; drag_nm: number; drag_nm_per_krpm: number;
+};
+export type Gearbox = Gearing & ({
+  kind: "manual"; shift_time_s: number; click_time_s: number; clutch_capacity_nm: number; clutch_engage_s: number;
+} | {
+  kind: "automatic"; stall_rpm: number; stall_torque_ratio: number; lockup_rpm: number;
+});
 export type Vehicle = {
-  schema_version: 3;
+  schema_version: 4;
   kind: "motorcycle" | "car";
   name: string;
   description: string;
@@ -181,9 +189,7 @@ export type Vehicle = {
     peak_torque: { value: number; unit: TorqueUnit; rpm: number } | null;
     samples: { rpm: number; torque_nm?: number | null; power_w?: number | null }[];
   };
-  drivetrain: {
-    primary_ratio: number; final_ratio: number; gears: number[]; efficiency: number; drag_nm: number; drag_nm_per_krpm: number; shift_time_s: number; click_time_s: number; clutch_capacity_nm: number; clutch_engage_s: number;
-  };
+  drivetrain: Gearbox;
   chassis: {
     reference_mass_kg: number; mass_basis: "running_order" | "dry"; reference_fuel_l: number;
     operating_fluids_kg: number; tank_l: number; wheel_inertia_kg_m2: number; wheel_radius_m: number; drag_area_m2: number;
@@ -225,7 +231,7 @@ export type Trip = {
   summary: {
     distance_m: number; travel_time_s: number; fuel_l: number; max_speed_mps: number;
     finish_speed_mps: number; acceleration_to_50_kph_s: number | null;
-    clutch_slip_s: number; clutch_slip_j: number; declutched_time_s: number; clutch_engagements: number;
+    clutch_slip_s: number; clutch_slip_j: number; unlocked_time_s: number; clutch_engagements: number;
     event_wait_s: number; engine_off_wait_s: number; start_stop_restarts: number; restart_fuel_l: number;
     launch_rpm: number | null;
   };

@@ -20,8 +20,8 @@ export function customized(settings: Settings, defaults: Settings, keys: readonl
 type Section = keyof typeof simulationGroups;
 type NumericKey = { [K in keyof Settings]: Settings[K] extends number | null ? K : never }[keyof Settings];
 
-export function Advanced({ settings, defaults, tankCapacity, update }: {
-  settings: Settings; defaults: Settings; tankCapacity?: number; update: (settings: Settings) => void;
+export function Advanced({ settings, defaults, tankCapacity, automatic, update }: {
+  settings: Settings; defaults: Settings; tankCapacity?: number; automatic: boolean; update: (settings: Settings) => void;
 }) {
   const [section, setSection] = useState<Section>("Trip");
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => update({ ...settings, [key]: value });
@@ -73,14 +73,14 @@ export function Advanced({ settings, defaults, tankCapacity, update }: {
       </>}
       {section === "Driver" && <>
         <div className="form-grid">
-          {numeric("launch_release_time_s", "Minimum launch clutch release time (s)", 0.1, 10, { optional: true, step: 0.1, help: "From a standing start, the clutch slips for at least this long before it fully engages. Blank lets the solver pick the slip time." })}
-          {numeric("launch_max_accel_mps2", "Comfortable launch acceleration (m/s²)", 0.1, 20, { optional: true, step: 0.1, help: "Highest acceleration while the clutch slips at a standing start, for a smooth take-off. Blank sets no extra limit." })}
-          {numeric("clutch_penalty_ml", "Clutch cycle penalty (mL)", 0, 50, { help: "Cost added each time the clutch opens to coast and closes again, counted as if it burned this much fuel. It stands for driver effort and wear. Higher values mean fewer coast-and-pulse cycles. 0 makes cycling free." })}
+          {!automatic && numeric("launch_release_time_s", "Minimum launch clutch release time (s)", 0.1, 10, { optional: true, step: 0.1, help: "From a standing start, the clutch slips for at least this long before it fully engages. Blank lets the solver pick the slip time." })}
+          {numeric("launch_max_accel_mps2", "Comfortable launch acceleration (m/s²)", 0.1, 20, { optional: true, step: 0.1, help: "Highest acceleration at take-off, while the clutch or the torque converter slips. Blank sets no extra limit." })}
+          {!automatic && numeric("clutch_penalty_ml", "Clutch cycle penalty (mL)", 0, 50, { help: "Cost added each time the clutch opens to coast and closes again, counted as if it burned this much fuel. It stands for driver effort and wear. Higher values mean fewer coast-and-pulse cycles. 0 makes cycling free." })}
           {numeric("brake_threshold", "Braking penalty starts at (%)", 0, 100, { optional: true, scale: 100, help: "Braking harder than this share of the brakes' full force counts against the plan, more the harder it brakes. It keeps the ride comfortable; it is not a limit. Blank uses 25% Economy, 30% Balanced or 50% Performance." })}
           {numeric("corner_threshold", "Cornering penalty starts at (%)", 0, 100, { optional: true, scale: 100, help: "Cornering faster than this share of the tires' sideways grip counts against the plan, more the closer it gets to the limit. Blank uses 25% Economy, 30% Balanced or 45% Performance." })}
           {numeric("high_rpm_threshold", "High-RPM penalty starts at (% of redline)", 0, 100, { scale: 100, help: "Revving above this share of the redline counts against the plan, more the closer it gets to the redline. 85% of a 9,500 RPM redline starts at about 8,100 RPM." })}
-          {numeric("lug_ceiling_fraction", "Lugging zone top (% of idle-to-rated span)", 0, 100, { optional: true, scale: 100, help: "Lugging is opening the throttle wide at low RPM. This sets where low RPM ends: idle plus this share of the way from idle to peak-power RPM. The penalty is strongest at idle and fades to zero there. Blank uses 25% for a carburetor and 12.5% for injection; on the Haojue, 25% is about 3,350 RPM." })}
-          {numeric("lug_load_threshold", "Lugging penalty above throttle (%)", 0, 100, { scale: 100, help: "Lugging counts only above this throttle opening, from 0% closed to 100% full load. Gentle throttle at low RPM stays free." })}
+          {!automatic && numeric("lug_ceiling_fraction", "Lugging zone top (% of idle-to-rated span)", 0, 100, { optional: true, scale: 100, help: "Lugging is opening the throttle wide at low RPM. This sets where low RPM ends: idle plus this share of the way from idle to peak-power RPM. The penalty is strongest at idle and fades to zero there. Blank uses 25% for a carburetor and 12.5% for injection; on the Haojue, 25% is about 3,350 RPM." })}
+          {!automatic && numeric("lug_load_threshold", "Lugging penalty above throttle (%)", 0, 100, { scale: 100, help: "Lugging counts only above this throttle opening, from 0% closed to 100% full load. Gentle throttle at low RPM stays free." })}
         </div>
         <h3>Speed penalties</h3>
         <div className="form-grid">

@@ -130,8 +130,8 @@ cold that narrowed when warm.
   (`drag_nm` plus `drag_nm_per_krpm`). The fixed part matters most in light
   driving. The Haojue keeps both in one efficiency of 0.91, because its
   telemetry could not separate them.
-- The bundled HB20 automatic is still driven like a manual gearbox.
-- A standing start can select 1,800, 2,250, 3,000, 4,500 or 6,000 RPM on the
+- An automatic car picks its own gears. See [Automatic gearboxes](#automatic-gearboxes).
+- In a manual, a standing start can select 1,800, 2,250, 3,000, 4,500 or 6,000 RPM on the
   bundled bike. The graph charges time and fuel for the initial spin-up.
   It holds the chosen RPM while the clutch slips until the gearbox catches up.
   Fuel uses separate slip and locked operating points within an interval
@@ -171,6 +171,27 @@ cold that narrowed when warm.
   and held-throttle edges cross several cells before snapping to grid speed.
   If the graph exceeds its limit, the solver first reduces the distance
   interval budget, then coarsens the speed lattice as a fallback.
+
+### Automatic gearboxes
+
+The driver of an automatic controls only the accelerator and the brakes. The
+solver does the same: it picks speeds, and the gearbox picks the gear.
+
+- **Torque converter.** It replaces the clutch. The engine spins faster than the
+  gearbox and gains torque in exchange, up to 1.9 times when the car starts to
+  move. The rest becomes heat. The curves come from a GM 6T40 gearbox measured
+  by the EPA. The vehicle's stall speed and torque gain scale them.
+- **Lock-up.** From second gear up and above 1,200 RPM, the converter locks.
+  Engine and gearbox then turn together, and a closed throttle can cut the fuel.
+- **Shift map.** Light throttle shifts up near 1,650 RPM and down near 1,050 RPM.
+  A heavier foot holds each gear longer. The map also comes from the 6T40, scaled
+  to the RPM of peak power. The accelerator position follows the engine power.
+- **Kickdown.** If the gear is too weak for the speed change, the gearbox drops
+  to one that is strong enough.
+- **Waiting in Drive.** The engine pushes against the stopped converter, so a wait
+  burns more than in neutral.
+- **Not included.** Shifts take no time and keep full torque. A real gearbox
+  also limits torque in first gear. That makes a full-throttle start too quick.
 
 ## Solver model
 
@@ -597,6 +618,11 @@ different engine. `tests/test_official_figures.py` repeats the comparison.
 | Solaris 1.6 manual | European test, city | 8.0 L/100 km | 7.4 L/100 km |
 | Solaris 1.6 manual | European test, road | 4.8 L/100 km | 5.4 L/100 km |
 | Solaris 1.6 manual | European test, overall | 6.0 L/100 km | 6.1 L/100 km |
+| HB20 1.6 automatic | 0 to 100 km/h | 11.0 s | 9.2 s |
+| HB20 1.6 automatic | Top speed | 186 km/h | 201 km/h |
+| Solaris 1.6 automatic | European test, city | 8.9 L/100 km | 7.5 L/100 km |
+| Solaris 1.6 automatic | European test, road | 5.3 L/100 km | 5.3 L/100 km |
+| Solaris 1.6 automatic | European test, overall | 6.6 L/100 km | 6.1 L/100 km |
 | Fusca 1600 | 0 to 100 km/h | 18.3 s | 18.6 s |
 | Fusca 1600 | Top speed | 138 km/h | 135 km/h |
 
@@ -604,7 +630,10 @@ different engine. `tests/test_official_figures.py` repeats the comparison.
   European test (NEDC) can be rebuilt exactly from straight lines, and the
   Brazilian one cannot.
 - The official test starts with a cold engine. The model is always warm, which
-  explains the lower city figure.
+  explains the lower city figures. Cold gearbox oil adds to the gap in the
+  automatic.
+- The automatic's full-throttle sprint is 16% too quick. The model has none of
+  the torque limits that a real gearbox computer sets.
 - The model overestimates the HB20's top speed by 10%.
 - The Fusca's fuel use is not confirmed. The model gives about 11 km/L at a
   steady 100 km/h. Magazine tests from the 1970s report 9.8 km/L on the road and

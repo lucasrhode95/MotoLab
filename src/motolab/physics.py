@@ -11,10 +11,10 @@ from .domain import (
     RPM_TO_RAD_S,
     TORQUE_UNITS,
     CarChassis,
-    Drivetrain,
     Engine,
     Fuel,
     FuelInjection,
+    Gearing,
     LocalRoad,
     MotorcycleChassis,
     Numeric,
@@ -216,7 +216,7 @@ def indicated_efficiency(engine: Engine) -> float:
     return (1 - engine.compression_ratio**-0.27) * (1 - walls)
 
 
-def gearbox_drag(drivetrain: Drivetrain, rpm: Numeric) -> Numeric:
+def gearbox_drag(drivetrain: Gearing, rpm: Numeric) -> Numeric:
     """Torque lost at the gearbox input whatever the load, in newton metres."""
     return drivetrain.drag_nm + drivetrain.drag_nm_per_krpm * rpm / 1000
 

@@ -1,4 +1,4 @@
-schema_version: 3
+schema_version: 4
 kind: car
 name: Volkswagen Fusca 1600 1975
 description: Brazilian Volkswagen Beetle, air-cooled 1600 with a single carburetor, 4-speed manual, rear engine and rear drive.
@@ -21,6 +21,7 @@ engine:
   crank_inertia_kg_m2: 0.16
   accessory_power_w: 250
 drivetrain:
+  kind: manual
   primary_ratio: 1.0
   final_ratio: 4.125
   gears: [3.80, 2.06, 1.32, 0.89]

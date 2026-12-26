@@ -6,7 +6,7 @@ import { RouteMap } from "./routemap";
 import { Axis, Chart, chartColors, percentIn, useZoom, visibleIn, ZoomBar, ZoomControls } from "./chart";
 import type { Detail, Series, View } from "./chart";
 import { api, bounds, isPending, number, objectiveLabel, runPath, speedFields, speedTargetValues } from "./model";
-import type { Project, Result, Run, RunProgress, Sample, Scenario, Settings, SignalResult, SignalSpread, Trip } from "./model";
+import type { Project, Result, Run, RunProgress, Sample, Scenario, Settings, SignalResult, SignalSpread, Trip, Vehicle } from "./model";
 
 function elapsed(value: number) {
   const seconds = Math.round(value);
@@ -112,21 +112,24 @@ function fitTicks(series: Series[], [start, end]: View, fallback: number[]) {
 type Phase = { kind: string; start: number; end: number; distance: number; seconds: number; fuel: number };
 
 /** How the vehicle moves over one control interval. */
-function drivingMode(sample: Sample) {
+function drivingMode(sample: Sample, vehicle: Vehicle) {
+  const automatic = vehicle.drivetrain.kind === "automatic";
+  if (sample.speed_mps === 0 && sample.load === 0) return "Stopped";
   if (sample.shifting) return "Changing gear";
-  if (!sample.clutch) return "Gliding, declutched";
+  if (!sample.clutch && !automatic) return "Gliding, declutched";
   if (sample.brake > 1e-3) return "Braking";
+  if (automatic && !sample.clutch && sample.rpm <= vehicle.engine.idle_rpm) return "Rolling at idle";
   if (sample.load <= 1e-3) return sample.fuel_kg_s === 0 ? "Coasting in gear, fuel cut" : "Coasting in gear";
   return "Powered";
 }
 
 /** Merges consecutive intervals with the same driving mode into phases. */
-function phases(samples: Sample[], byTime: boolean): Phase[] {
+function phases(samples: Sample[], vehicle: Vehicle, byTime: boolean): Phase[] {
   const x = (s: Sample) => byTime ? s.time_s : s.distance_m;
   const result: Phase[] = [];
   for (let i = 0; i + 1 < samples.length; i++) {
     const [a, b] = [samples[i], samples[i + 1]];
-    const kind = drivingMode(a);
+    const kind = drivingMode(a, vehicle);
     const step = { distance: b.distance_m - a.distance_m, seconds: b.time_s - a.time_s, fuel: b.fuel_kg - a.fuel_kg };
     const last = result.at(-1);
     if (last?.kind === kind) {
@@ -233,7 +236,8 @@ export function Results({ project, run, result, error, defaults, edit }: {
     key: "gear", label: "Gear", color: chartColors[1], step: true,
     values: [[0, telemetry[0].gear], ...shifts.map(shift => [x(shift), shift.gear] as [number, number]), [length, telemetry.at(-1)!.gear]],
   };
-  const rides = phases(telemetry, byTime);
+  const automatic = request.vehicle.drivetrain.kind === "automatic";
+  const rides = phases(telemetry, request.vehicle, byTime);
   const phaseAt = (position: number) => rides.find(phase => position >= phase.start && position <= phase.end);
   const sampleAt = (position: number) => {
     let index = telemetry.findIndex(sample => x(sample) > position) - 1;
@@ -293,7 +297,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
     ["Controls", "%", [0, 50, 100], [
       data("load", "Engine load", 0, s => s.load * 100, true),
       data("brk", "Brake", 2, s => s.brake * 100, true),
-      { key: "clutch", label: "Clutch fully engaged", color: chartColors[3], step: true, dash: true,
+      { key: "clutch", label: automatic ? "Converter locked" : "Clutch fully engaged", color: chartColors[3], step: true, dash: true,
         values: rpmTrace.map(sample => [x(sample), Number(sample.clutch) * 100]) },
     ]],
     ["Fuel used", "mL", fit(fuelSeries, yTicks(summary.fuel_l * 1000)), fuelSeries],
@@ -349,11 +353,13 @@ export function Results({ project, run, result, error, defaults, edit }: {
             {summary.event_wait_s > 0 && <div><dt>Waiting at events</dt><dd>{number(summary.event_wait_s)} s</dd></div>}
             {summary.engine_off_wait_s > 0 && <div><dt>Engine off at stops</dt><dd>{number(summary.engine_off_wait_s)} s</dd></div>}
             {summary.start_stop_restarts > 0 && <div><dt>Restart fuel</dt><dd>{number(summary.restart_fuel_l * 1000, 2)} mL</dd></div>}
-            <div><dt>Declutched (gliding)</dt><dd>{number(100 * summary.declutched_time_s / summary.travel_time_s)}% of time</dd></div>
-            <div><dt>Clutch cycles</dt><dd>{summary.clutch_engagements} ({number(summary.clutch_engagements / summary.travel_time_s * 60)}/min)</dd></div>
-            <div><dt>Clutch slip time</dt><dd>{number(summary.clutch_slip_s, 2)} s</dd></div>
+            <div><dt>{automatic ? "Converter slipping" : "Declutched (gliding)"}</dt><dd>{number(100 * summary.unlocked_time_s / summary.travel_time_s)}% of time</dd></div>
+            {!automatic && <>
+              <div><dt>Clutch cycles</dt><dd>{summary.clutch_engagements} ({number(summary.clutch_engagements / summary.travel_time_s * 60)}/min)</dd></div>
+              <div><dt>Clutch slip time</dt><dd>{number(summary.clutch_slip_s, 2)} s</dd></div>
+            </>}
             {summary.launch_rpm !== null && <div><dt>Launch RPM</dt><dd>{number(summary.launch_rpm, 0)} RPM</dd></div>}
-            <div><dt>Clutch slip energy</dt><dd>{number(summary.clutch_slip_j / 1000, 2)} kJ</dd></div>
+            <div><dt>{automatic ? "Heat in the converter" : "Clutch slip energy"}</dt><dd>{number(summary.clutch_slip_j / 1000, 2)} kJ</dd></div>
             {summary.acceleration_to_50_kph_s !== null && <div><dt>First 50 km/h</dt><dd>{number(summary.acceleration_to_50_kph_s)} s</dd></div>}
           </dl>
           {trip.expected && <section className="scenario-totals">

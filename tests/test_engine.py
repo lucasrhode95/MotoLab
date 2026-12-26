@@ -12,13 +12,7 @@ from motolab.domain import (
     RouteLookup,
     Settings,
 )
-from motolab.optimizer import (
-    CORNER_GRIP_LIMIT,
-    SHIFT_COST_S,
-    RouteModel,
-    Tracking,
-    solve,
-)
+from motolab.optimizer import Tracking, solve
 from motolab.physics import (
     AIR_REFERENCE,
     EngineModel,
@@ -28,6 +22,7 @@ from motolab.physics import (
     road_loads,
     rpm_per_mps,
 )
+from motolab.route_model import CORNER_GRIP_LIMIT, SHIFT_COST_S, RouteModel
 from motolab.solver_adapter import PathProblem, solve_path
 from motolab.storage import BUILTIN, Store, read_route, read_vehicle
 
@@ -374,14 +369,14 @@ def test_glides_split_by_start_station_match_one_pass(vehicle):
 
 
 def test_oversized_grid_fails_before_the_full_glide_pass(vehicle, monkeypatch):
-    from motolab import optimizer
+    from motolab import route_model
 
     model = RouteModel(
         flat_route(), vehicle, Settings(), estimate_curve(vehicle.engine)
     )
-    monkeypatch.setattr(optimizer, "MAX_TRANSITIONS", 1)
+    monkeypatch.setattr(route_model, "MAX_TRANSITIONS", 1)
     stages = []
-    with pytest.raises(optimizer.GridTooLarge):
+    with pytest.raises(route_model.GridTooLarge):
         model.build(lambda stage, done, total: stages.append(stage))
     # Only the cheap probe ran; the slow glide stage never started.
     assert "glides" not in stages
@@ -1239,7 +1234,7 @@ def test_arrival_target_start_speed_finish_and_glides(vehicle):
     # Multi-interval glides follow the natural deceleration without braking.
     glide = [step for step in plan if not step["clutch"] and step["brake"] < 1e-6]
     assert len(glide) > 5
-    assert summary["declutched_time_s"] > 0.3 * summary["travel_time_s"]
+    assert summary["unlocked_time_s"] > 0.3 * summary["travel_time_s"]
     for left, right in zip(plan, plan[1:]):
         assert left["end_speed_mps"] == pytest.approx(right["start_speed_mps"])
 
@@ -1344,9 +1339,9 @@ def test_clutch_cycle_penalty_trades_fuel_for_fewer_cycles(vehicle):
 
 
 def test_long_routes_coarsen_the_grid(vehicle, monkeypatch):
-    import motolab.optimizer as optimizer
+    import motolab.route_model as route_model
 
-    monkeypatch.setattr(optimizer, "MAX_TRANSITIONS", 150_000)
+    monkeypatch.setattr(route_model, "MAX_TRANSITIONS", 150_000)
     route = Route.model_validate(
         {
             "schema_version": 1,

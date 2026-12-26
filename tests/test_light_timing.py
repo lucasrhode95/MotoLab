@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from motolab.domain import RouteEvent, Settings
-from motolab.optimizer import light_phases, signal_probability
+from motolab.route_model import light_phases, signal_probability
 
 
 def light(**extra):
