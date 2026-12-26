@@ -4,7 +4,9 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
 from math import ceil, floor, sqrt
 
-from .domain import Route, RouteLookup, Settings
+from ..road import RouteLookup
+from ..route import Route
+from ..settings import Settings
 
 STEP_LENGTHS = (0.5, 1, 1.5, 2, 3, 5, 8, 12, 18, 25, 37, 50, 75, 100, 150, 200, 250)
 CHANGE_RADIUS_M = 120

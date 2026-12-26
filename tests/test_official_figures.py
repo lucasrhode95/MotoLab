@@ -14,22 +14,14 @@ from official_cycle import (
     top_speed_kph,
 )
 
-from motor_lab.domain import (
-    CatalogPower,
-    CatalogTorque,
-    Fuel,
-    Route,
-    Settings,
-    Vehicle,
-)
-from motor_lab.optimizer import solve
-from motor_lab.physics import (
-    AIR_REFERENCE,
-    EngineModel,
-    estimate_curve,
-    indicated_efficiency,
-)
+from motor_lab.physics.engine import AIR_REFERENCE, EngineModel, indicated_efficiency
+from motor_lab.physics.torque_curve import estimate_curve
+from motor_lab.planning.solve import solve
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import Store
+from motor_lab.vehicles import Fuel, Vehicle
+from motor_lab.vehicles.engine import CatalogPower, CatalogTorque
 
 EUROPEAN_GASOLINE = Fuel(
     name="Test gasoline", density_kg_l=0.745, lower_heating_value_mj_kg=42.9

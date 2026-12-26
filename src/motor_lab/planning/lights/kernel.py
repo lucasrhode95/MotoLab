@@ -11,7 +11,7 @@ from typing import NamedTuple
 import numpy as np
 from numba import njit, prange
 
-from .signal_cycle import AMBER, GREEN, RED
+from .cycle import AMBER, GREEN, RED
 
 
 class Clocks(NamedTuple):

@@ -9,9 +9,10 @@ from fastapi.testclient import TestClient
 from test_route_import import END, START, fake_provider
 
 from motor_lab import api as api_module
-from motor_lab import route_import
 from motor_lab.api import create_app
-from motor_lab.route_import import ImportFailed, import_route
+from motor_lab.map_import import overpass
+from motor_lab.map_import.importer import import_route
+from motor_lab.map_import.web import ImportFailed
 
 STEPS = ["route", "map", "elevation", "weather", "assemble"]
 
@@ -32,7 +33,7 @@ def with_node_ids(fetch):
 
 def test_import_reports_each_step_in_order_with_exact_batches(monkeypatch):
     # Dense elevation samples on a short route give several batches.
-    monkeypatch.setattr("motor_lab.route_import.ELEVATION_SPACING_M", 10.0)
+    monkeypatch.setattr("motor_lab.map_import.importer.ELEVATION_SPACING_M", 10.0)
     events = []
     fetch = with_node_ids(fake_provider())
     import_route(
@@ -79,12 +80,12 @@ def test_overpass_reports_the_mirror_retry(monkeypatch):
     notes = []
 
     def open_request(request, timeout):
-        if request.full_url == route_import.OVERPASS_SERVERS[0][0]:
+        if request.full_url == overpass.OVERPASS_SERVERS[0][0]:
             raise ConnectionResetError("first attempt")
         return BytesIO(b'{"elements":[]}')
 
-    monkeypatch.setattr(route_import, "urlopen", open_request)
-    assert route_import.fetch_overpass([42], notify=notes.append) == {"elements": []}
+    monkeypatch.setattr(overpass, "urlopen", open_request)
+    assert overpass.fetch_overpass([42], notify=notes.append) == {"elements": []}
     assert len(notes) == 1 and "mirror" in notes[0].lower()
 
 

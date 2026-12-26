@@ -3,28 +3,23 @@ from math import pi
 import numpy as np
 import pytest
 
-from motor_lab.domain import (
-    RPM_TO_RAD_S,
-    FuelInjection,
-    LocalRoad,
-    Motorcycle,
-    Route,
-    RouteLookup,
-    Settings,
-)
-from motor_lab.optimizer import Tracking, solve
-from motor_lab.physics import (
-    AIR_REFERENCE,
-    EngineModel,
-    G,
-    drive_limits,
-    estimate_curve,
-    road_loads,
-    rpm_per_mps,
-)
-from motor_lab.route_model import CORNER_GRIP_LIMIT, SHIFT_COST_S, RouteModel
-from motor_lab.solver_adapter import PathProblem, solve_path
+from motor_lab.physics.driveline import rpm_per_mps
+from motor_lab.physics.engine import AIR_REFERENCE, EngineModel
+from motor_lab.physics.forces import G, drive_limits, road_loads
+from motor_lab.physics.torque_curve import estimate_curve
+from motor_lab.planning.manual import ManualModel
+from motor_lab.planning.route_model import CORNER_GRIP_LIMIT
+from motor_lab.planning.score import SHIFT_COST_S
+from motor_lab.planning.shortest_path import PathProblem, solve_path
+from motor_lab.planning.solve import solve
+from motor_lab.planning.trace import Tracking
+from motor_lab.road import LocalRoad, RouteLookup
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import BUILTIN, Store, read_route, read_vehicle
+from motor_lab.units import RPM_TO_RAD_S
+from motor_lab.vehicles import Motorcycle
+from motor_lab.vehicles.engine import FuelInjection
 
 # The flat route carries no speed targets; these tests use the 30/50/70 km/h band.
 FLAT_BAND = {
@@ -41,14 +36,14 @@ def flat_route():
 
 
 def interval(
-    model: RouteModel, v0: float, v1: float, previous_gear: int, gear: int
+    model: ManualModel, v0: float, v1: float, previous_gear: int, gear: int
 ) -> tuple[float, float, float] | None:
     """Time, fuel and cost of the first interval between two speeds.
 
     Gears are negative when declutched. None if the transition is infeasible.
     """
     edges = model._segment(
-        *model.segments[0],
+        model.intervals[0],
         pairs=(np.array([v0]), np.array([v1]), np.array([0]), np.array([0])),
         starting=v0 == 0,
     )
@@ -147,7 +142,7 @@ def test_adaptive_grid_preserves_route_points_and_resolves_launch(vehicle):
             ],
         }
     )
-    model = RouteModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
+    model = ManualModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
     # Profile samples are read across each interval, not kept as checkpoints.
     assert 12.5 not in model.stations
     assert all(s == int(s) for s in model.stations[:-1])
@@ -270,7 +265,7 @@ def test_engine_core_and_fuel_systems(vehicle):
 
 def test_clutch_engagement_energy(vehicle):
     route = flat_route()
-    model = RouteModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
+    model = ManualModel(route, vehicle, Settings(), estimate_curve(vehicle.engine))
     speed = np.array([12.0])
     delay, work, heat, sync = model.engagement(5, speed, None)
     omega = speed * model.rpm_factors[4] * RPM_TO_RAD_S
@@ -304,7 +299,7 @@ def test_launch_traction_wheelie_and_clutch_capacity(vehicle):
 
     route = flat_route()
     curve = estimate_curve(vehicle.engine)
-    baseline = RouteModel(route, vehicle, Settings(), curve)
+    baseline = ManualModel(route, vehicle, Settings(), curve)
 
     def accepts(model, speed):
         option = model.gear_count + len(model.launch_rpms)
@@ -331,12 +326,12 @@ def test_launch_traction_wheelie_and_clutch_capacity(vehicle):
             }
         ),
     ):
-        assert not accepts(RouteModel(route, limited, Settings(), curve), 3.0)
+        assert not accepts(ManualModel(route, limited, Settings(), curve), 3.0)
 
 
 def test_declutched_gear_clicks_require_time_and_add_cost(vehicle):
     route = flat_route()
-    model = RouteModel(
+    model = ManualModel(
         route,
         vehicle,
         Settings(step_min_m=25, step_max_m=25),
@@ -347,7 +342,7 @@ def test_declutched_gear_clicks_require_time_and_add_cost(vehicle):
     assert shifting[0] == staying[0]
     assert shifting[1] == staying[1]
     assert shifting[2] - staying[2] == pytest.approx(
-        4 * SHIFT_COST_S / model.time_scale
+        4 * SHIFT_COST_S / model.score.time_scale
     )
     assert interval(model, 30.0, 27.0, -1, -2) is not None
     assert interval(model, 30.0, 27.0, -1, -5) is None
@@ -355,11 +350,11 @@ def test_declutched_gear_clicks_require_time_and_add_cost(vehicle):
 
 
 def test_glides_split_by_start_station_match_one_pass(vehicle):
-    model = RouteModel(
+    model = ManualModel(
         flat_route(), vehicle, Settings(), estimate_curve(vehicle.engine)
     )
     whole = model.all_glides()
-    middle = len(model.segments) // 3
+    middle = len(model.intervals) // 3
     head, tail = model.all_glides(0, middle), model.all_glides(middle)
     for name in ("tails", "heads", "costs", "span"):
         assert np.array_equal(
@@ -369,9 +364,9 @@ def test_glides_split_by_start_station_match_one_pass(vehicle):
 
 
 def test_oversized_grid_fails_before_the_full_glide_pass(vehicle, monkeypatch):
-    from motor_lab import route_model
+    from motor_lab.planning import route_model
 
-    model = RouteModel(
+    model = ManualModel(
         flat_route(), vehicle, Settings(), estimate_curve(vehicle.engine)
     )
     monkeypatch.setattr(route_model, "MAX_TRANSITIONS", 1)
@@ -383,7 +378,7 @@ def test_oversized_grid_fails_before_the_full_glide_pass(vehicle, monkeypatch):
 
 
 def test_shift_can_finish_across_short_control_intervals(vehicle):
-    model = RouteModel(
+    model = ManualModel(
         flat_route(), vehicle, Settings(), estimate_curve(vehicle.engine)
     )
     edges = model.all_glides()
@@ -531,7 +526,7 @@ def test_fuel_is_optional_and_defaults_to_a_full_tank(vehicle):
     assert settings.fuel_in_tank_l(vehicle) == vehicle.chassis.tank_l
     empty = Settings(initial_fuel_l=None)
     route = flat_route()
-    model = RouteModel(route, vehicle, empty, estimate_curve(vehicle.engine))
+    model = ManualModel(route, vehicle, empty, estimate_curve(vehicle.engine))
     assert model.initial_fuel == float("inf")
     assert model.mass == vehicle.mass_kg(0, empty.payload_kg)
     result = solve(route, vehicle, empty)
@@ -596,12 +591,12 @@ def test_road_condition_points_and_override(vehicle):
         corner_threshold=0.35,
     )
     curve = estimate_curve(vehicle.engine)
-    model = RouteModel(route, vehicle, settings, curve)
+    model = ManualModel(route, vehicle, settings, curve)
     station = model.stations.index(500)
     assert all(model.wet_road[:station]) and not any(model.wet_road[station:])
     assert model.road["grip"][0] == pytest.approx(0.6 * model.road["grip"][station])
     assert model.road["brake_capacity"][0] < model.road["brake_capacity"][station]
-    assert (model.brake_threshold, model.corner_threshold) == (0.2, 0.35)
+    assert (model.score.brake_threshold, model.score.corner_threshold) == (0.2, 0.35)
     corrected = Route.model_validate(
         {
             **route.model_dump(),
@@ -612,12 +607,12 @@ def test_road_condition_points_and_override(vehicle):
             ],
         }
     )
-    adjusted = RouteModel(corrected, vehicle, settings, curve)
+    adjusted = ManualModel(corrected, vehicle, settings, curve)
     # Condition edges move to the nearest grid point; a tie goes to the farther.
     start, end = (adjusted.stations.index(distance) for distance in (701.0, 800.0))
     assert all(adjusted.wet_road[start:end]) and not adjusted.wet_road[end]
     for condition, wet in (("dry", False), ("wet", True)):
-        override = RouteModel(
+        override = ManualModel(
             route.model_copy(update={"road_condition_override": condition}),
             vehicle,
             settings,
@@ -648,7 +643,7 @@ def test_a_wet_road_dries_linearly_with_rain_age(vehicle):
             }
         )
         settings = Settings(wet_grip_multiplier=0.6, drying_time_hours=2)
-        model = RouteModel(route, vehicle, settings, estimate_curve(vehicle.engine))
+        model = ManualModel(route, vehicle, settings, estimate_curve(vehicle.engine))
         return model.road["grip_scale"][0]
 
     # A blank age is fully wet.
@@ -691,21 +686,21 @@ def test_braking_cost_and_known_stop_approach(vehicle, objective, threshold):
             "events": [{"distance_m": 500, "kind": "stop_sign"}],
         }
     )
-    model = RouteModel(
+    model = ManualModel(
         route, vehicle, Settings(objective=objective), estimate_curve(vehicle.engine)
     )
     capacity = 1000
-    assert model.brake_cost(threshold * capacity, capacity, 2) == 0
-    excess = model.brake_cost((threshold + 0.1) * capacity, capacity, 2)
+    assert model.score.brake_cost(threshold * capacity, capacity, 2) == 0
+    excess = model.score.brake_cost((threshold + 0.1) * capacity, capacity, 2)
     assert excess > 0
-    assert model.brake_cost((threshold + 0.2) * capacity, capacity, 2) == pytest.approx(
-        4 * excess
-    )
+    assert model.score.brake_cost(
+        (threshold + 0.2) * capacity, capacity, 2
+    ) == pytest.approx(4 * excess)
     index = model.stations.index(500)
-    lower, target, upper = model.segments[index - 1][3]
+    lower, target, upper = model.intervals[index - 1].band
     assert 0 < lower == target < 10
     assert upper == 15
-    assert model.segments[index][3] == (10, 12, 15)
+    assert model.intervals[index].band == (10, 12, 15)
     assert model.road["brake_capacity"][index - 1] == pytest.approx(
         vehicle.chassis.brake_limit_mps2 * model.mass
     )
@@ -751,7 +746,7 @@ def test_stop_sign_requires_a_stop_and_charges_wait(vehicle):
             },
         }
     )
-    model = RouteModel(
+    model = ManualModel(
         route,
         stopped_vehicle,
         Settings(use_speed_targets=False, finish="rolling"),
@@ -845,8 +840,8 @@ def test_open_signal_has_no_route_model_effect(vehicle):
         }
     )
     settings = Settings()
-    baseline = RouteModel(base, vehicle, settings, estimate_curve(vehicle.engine))
-    with_open_signal = RouteModel(
+    baseline = ManualModel(base, vehicle, settings, estimate_curve(vehicle.engine))
+    with_open_signal = ManualModel(
         opened, vehicle, settings, estimate_curve(vehicle.engine)
     )
     assert with_open_signal.stations == baseline.stations
@@ -876,8 +871,10 @@ def test_closed_signal_has_same_stop_and_wait_as_stop_sign(vehicle):
         }
     )
     settings = Settings()
-    stop_model = RouteModel(stop, vehicle, settings, estimate_curve(vehicle.engine))
-    signal_model = RouteModel(signal, vehicle, settings, estimate_curve(vehicle.engine))
+    stop_model = ManualModel(stop, vehicle, settings, estimate_curve(vehicle.engine))
+    signal_model = ManualModel(
+        signal, vehicle, settings, estimate_curve(vehicle.engine)
+    )
     assert signal_model.stations == stop_model.stations
     assert signal_model.waits == stop_model.waits
 
@@ -998,19 +995,21 @@ def test_overlapping_signal_windows_share_approach_and_average_four_outcomes(veh
 def test_average_speed_deadband_preserves_independent_speed_limits(vehicle):
     route = flat_route()
     curve = estimate_curve(vehicle.engine)
-    model = RouteModel(route, vehicle, Settings(), curve)
+    model = ManualModel(route, vehicle, Settings(), curve)
     band = (5.0, 10.0, 20.0)
     speeds = np.array([8.0, 9.0, 10.0, 11.0, 12.0, 21.0])
-    assert model.tracking_cost(speeds, speeds, 2, band) == pytest.approx(
+    assert model.score.tracking_cost(speeds, speeds, 2, band) == pytest.approx(
         [0.1, 0, 0, 0, 0.1, 9.2]
     )
-    assert model.tracking_cost(8.0, 12.0, 2, band) == pytest.approx(1 / 60)
-    assert model.tracking_cost(11.0, 11.0, 2, (5, 10, 10.5)) == pytest.approx(0.275)
-    assert model.tracking_cost(12.0, 12.0, 2, (0, 10, float("inf"))) == pytest.approx(
-        0.1
+    assert model.score.tracking_cost(8.0, 12.0, 2, band) == pytest.approx(1 / 60)
+    assert model.score.tracking_cost(11.0, 11.0, 2, (5, 10, 10.5)) == pytest.approx(
+        0.275
     )
-    exact = RouteModel(route, vehicle, Settings(reference_deadband=0), curve)
-    assert exact.tracking_cost(9.0, 9.0, 2, band) == pytest.approx(0.1)
+    assert model.score.tracking_cost(
+        12.0, 12.0, 2, (0, 10, float("inf"))
+    ) == pytest.approx(0.1)
+    exact = ManualModel(route, vehicle, Settings(reference_deadband=0), curve)
+    assert exact.score.tracking_cost(9.0, 9.0, 2, band) == pytest.approx(0.1)
 
 
 def test_penalty_duration_and_independent_time_goal(vehicle):
@@ -1339,7 +1338,7 @@ def test_clutch_cycle_penalty_trades_fuel_for_fewer_cycles(vehicle):
 
 
 def test_long_routes_coarsen_the_grid(vehicle, monkeypatch):
-    import motor_lab.route_model as route_model
+    from motor_lab.planning import route_model
 
     monkeypatch.setattr(route_model, "MAX_TRANSITIONS", 150_000)
     route = Route.model_validate(
@@ -1370,37 +1369,41 @@ def test_engine_use_penalties(vehicle):
     route = Route.model_validate({"schema_version": 1, "length_m": 500})
     curve = estimate_curve(vehicle.engine)
     settings = Settings(high_rpm_threshold=0.8, lug_load_threshold=0.25)
-    model = RouteModel(route, vehicle, settings, curve)
+    model = ManualModel(route, vehicle, settings, curve)
     engine = vehicle.engine
     assert engine.idle_rpm == 1800
     # No penalty below the threshold; rising penalty toward the redline.
     assert (
-        model.rev_cost(0.79 * engine.redline_rpm, 0.79 * engine.redline_rpm, 1.0) == 0
+        model.score.rev_cost(0.79 * engine.redline_rpm, 0.79 * engine.redline_rpm, 1.0)
+        == 0
     )
-    near = model.rev_cost(0.9 * engine.redline_rpm, 0.9 * engine.redline_rpm, 1.0)
-    at = model.rev_cost(engine.redline_rpm, engine.redline_rpm, 1.0)
+    near = model.score.rev_cost(0.9 * engine.redline_rpm, 0.9 * engine.redline_rpm, 1.0)
+    at = model.score.rev_cost(engine.redline_rpm, engine.redline_rpm, 1.0)
     assert 0 < near < at
     # The carburetor's lugging zone ends a quarter of the way from idle to
     # peak-power RPM, with full weight at idle fading to zero at the ceiling.
     idle = engine.idle_rpm
-    assert model.lug_ceiling == pytest.approx(idle + 0.25 * (8000 - idle))
-    middle = (idle + model.lug_ceiling) / 2
-    assert model.lug_cost(idle, 0.2, 1.0) == 0
-    assert model.lug_cost(model.lug_ceiling, 1.0, 1.0) == 0
-    low, mid = model.lug_cost(idle, 1.0, 1.0), model.lug_cost(middle, 1.0, 1.0)
+    assert model.score.lug_ceiling == pytest.approx(idle + 0.25 * (8000 - idle))
+    middle = (idle + model.score.lug_ceiling) / 2
+    assert model.score.lug_cost(idle, 0.2, 1.0) == 0
+    assert model.score.lug_cost(model.score.lug_ceiling, 1.0, 1.0) == 0
+    low, mid = (
+        model.score.lug_cost(idle, 1.0, 1.0),
+        model.score.lug_cost(middle, 1.0, 1.0),
+    )
     assert low == pytest.approx(4 * mid) and low > 0
-    off = RouteModel(route, vehicle, Settings(lug_ceiling_fraction=0), curve)
-    assert off.lug_cost(idle, 1.0, 1.0) == 0
+    off = ManualModel(route, vehicle, Settings(lug_ceiling_fraction=0), curve)
+    assert off.score.lug_cost(idle, 1.0, 1.0) == 0
 
 
 def test_tip_in_hesitates_longer_at_low_rpm_and_for_carburetors(vehicle):
     route = Route.model_validate({"schema_version": 1, "length_m": 500})
     curve = estimate_curve(vehicle.engine)
-    model = RouteModel(route, vehicle, Settings(), curve)
-    low, low_fuel = model.tip_in(2000.0, 1.0, 1e-3, 10.0)
-    high, high_fuel = model.tip_in(6000.0, 1.0, 1e-3, 10.0)
+    model = ManualModel(route, vehicle, Settings(), curve)
+    low, low_fuel = model.score.tip_in(2000.0, 1.0, 1e-3, 10.0)
+    high, high_fuel = model.score.tip_in(6000.0, 1.0, 1e-3, 10.0)
     assert low > high > 0 and low_fuel > high_fuel > 0
-    assert model.tip_in(2000.0, 0.0, 1e-3, 10.0)[0] == 0
+    assert model.score.tip_in(2000.0, 0.0, 1e-3, 10.0)[0] == 0
     # Full opening at 2000 RPM: 0.1 s + 10 cycles / (2000 / 120) = 0.7 s.
     assert low_fuel == pytest.approx(0.2 * 1e-3 * 0.7)
     injected = Motorcycle.model_validate(
@@ -1412,6 +1415,6 @@ def test_tip_in_hesitates_longer_at_low_rpm_and_for_carburetors(vehicle):
             },
         }
     )
-    efi = RouteModel(route, injected, Settings(), estimate_curve(injected.engine))
-    assert efi.tip_in(2000.0, 1.0, 1e-3, 10.0)[0] < low
-    assert efi.lug_ceiling < model.lug_ceiling
+    efi = ManualModel(route, injected, Settings(), estimate_curve(injected.engine))
+    assert efi.score.tip_in(2000.0, 1.0, 1e-3, 10.0)[0] < low
+    assert efi.score.lug_ceiling < model.score.lug_ceiling

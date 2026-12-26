@@ -8,7 +8,7 @@ from ortools.linear_solver import pywraplp
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
-from .progress import ProgressCallback, StageProgress
+from ..progress import ProgressCallback, StageProgress
 
 MIP_TIME_LIMIT_MS = 15_000
 MAX_MIP_TRANSITIONS = 60_000

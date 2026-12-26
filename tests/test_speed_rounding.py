@@ -2,9 +2,11 @@
 
 import pytest
 
-from motor_lab.domain import Route, Settings, Vehicle
-from motor_lab.optimizer import solve
+from motor_lab.planning.solve import solve
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import Store
+from motor_lab.vehicles import Vehicle
 
 CAR = "hyundai-hb20-1-6-at-2018"
 

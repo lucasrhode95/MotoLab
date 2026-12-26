@@ -8,8 +8,10 @@ from test_route_import import END, START, fake_provider
 
 from motor_lab import api as api_module
 from motor_lab.api import create_app
-from motor_lab.domain import Route, RouteLookup, Settings
-from motor_lab.route_import import import_route
+from motor_lab.map_import.importer import import_route
+from motor_lab.road import RouteLookup
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 
 
 def test_the_stored_share_only_reopens_the_map_page():

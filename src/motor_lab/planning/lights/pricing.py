@@ -6,10 +6,10 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .progress import ProgressCallback, StageProgress
+from ...progress import ProgressCallback, StageProgress
 
 if TYPE_CHECKING:
-    from .cycle_policy import CyclePolicy
+    from .policy import CyclePolicy
 
 PRICE_PASSES = 256
 PRICE_STEPS = 30  # most passes for one fuel price

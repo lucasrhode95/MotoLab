@@ -24,21 +24,16 @@ from zlib import compress, decompress
 
 import numpy as np
 
-from .domain import (
-    ENV_FIELDS,
-    SPEED_FIELDS,
-    Point,
-    Route,
-    RouteLookup,
-    Settings,
-    Vehicle,
-    off_field,
-)
+from ..physics.torque_curve import TorqueCurve, estimate_curve
+from ..progress import ProgressCallback, StageProgress
+from ..road import ENV_FIELDS, SPEED_FIELDS, RouteLookup, off_field
+from ..route import Point, Route
+from ..settings import Settings
+from ..vehicles import Vehicle
+from .edges import WHOLE_ROUTE, Ends, State
 from .mesh import grid_point, grid_route
-from .optimizer import draw_totals, replay_cycle_draw, signal_spread, solve
-from .physics import TorqueCurve, estimate_curve
-from .progress import ProgressCallback, StageProgress
-from .route_model import WHOLE_ROUTE, Ends, State
+from .replay import draw_totals, replay_draw, signal_spread
+from .solve import solve
 
 WHOLE_M = 25_000  # Routes up to this length are planned in one piece.
 SHORTEST_M, LONGEST_M = 10_000, 20_000  # Stretches, where the road allows it.
@@ -505,9 +500,7 @@ def replay_trip(
 ) -> Trip:
     """One of the sampled trips of a result, with every interval."""
     if "stretches" not in result:
-        return replay_cycle_draw(
-            result, index, route, vehicle, settings, curve, draws=draws
-        )
+        return replay_draw(result, index, route, vehicle, settings, curve, draws=draws)
     route = grid_route(route, settings.step_min_m)
     stretches, trips = [], []
     for piece in result["stretches"]:
@@ -519,7 +512,7 @@ def replay_trip(
         trips.append(
             _unpack(piece["trip"])
             if "trip" in piece
-            else replay_cycle_draw(
+            else replay_draw(
                 piece,
                 index,
                 cut_route(route, stretch),

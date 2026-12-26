@@ -5,11 +5,16 @@ from itertools import pairwise
 import numpy as np
 import pytest
 
-from motor_lab.domain import Route, Settings, Vehicle
-from motor_lab.optimizer import _best_path, _path_rows, solve
-from motor_lab.physics import drive_limits, estimate_curve
-from motor_lab.route_model import RouteModel
+from motor_lab.physics.forces import drive_limits
+from motor_lab.physics.torque_curve import estimate_curve
+from motor_lab.planning.manual import ManualModel
+from motor_lab.planning.refine import best_path
+from motor_lab.planning.solve import solve
+from motor_lab.planning.trace import path_rows
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import Store
+from motor_lab.vehicles import Vehicle
 
 CAR, BIKE = "hyundai-hb20-1-6-mt-2018", "haojue-chopper-road-150"
 SPRINT = Settings(objective="performance", finish="rolling", high_rpm_threshold=1.0)
@@ -28,8 +33,8 @@ def sprint_seconds(
     vehicle: Vehicle, launch_rpm: float, shift_rpm: float, dt=0.005
 ) -> np.ndarray:
     """Time and speed of a full-throttle 400 m, stepped in time instead of distance."""
-    model = RouteModel(flat(400), vehicle, SPRINT, estimate_curve(vehicle.engine))
-    loads = model.segments[0][1]
+    model = ManualModel(flat(400), vehicle, SPRINT, estimate_curve(vehicle.engine))
+    loads = model.intervals[0].loads
     drag = 0.5 * loads.density * vehicle.chassis.drag_area_m2
     efficiency = vehicle.drivetrain.efficiency
     time, _ = model.spin_up(launch_rpm, loads.density)
@@ -100,10 +105,10 @@ def test_a_sprint_matches_a_simulation_in_time_steps(
 def test_a_shift_crosses_short_intervals(store):
     vehicle = store.vehicle(CAR)
     settings = SPRINT.model_copy(update={"interval_budget": 60})
-    model = RouteModel(flat(400), vehicle, settings, estimate_curve(vehicle.engine))
+    model = ManualModel(flat(400), vehicle, settings, estimate_curve(vehicle.engine))
     edges = model.build()
-    solution = _best_path(model, edges)
-    rows = _path_rows(model, edges, solution.path)
+    solution = best_path(model, edges)
+    rows = path_rows(model, edges, solution.path)
     assert [(row.index, row.v0) for row in rows[1:]] == [
         (row.index + 1, row.v1) for row in rows[:-1]
     ]

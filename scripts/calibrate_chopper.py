@@ -23,16 +23,13 @@ from scipy.integrate import cumulative_trapezoid, solve_ivp
 from scipy.signal import butter, find_peaks, savgol_filter, sosfiltfilt
 from scipy.spatial.transform import Rotation
 
-from motor_lab.domain import RPM_TO_RAD_S, LocalRoad
-from motor_lab.physics import (
-    AIR_REFERENCE,
-    EngineModel,
-    G,
-    estimate_curve,
-    overall_ratios,
-    road_loads,
-)
+from motor_lab.physics.driveline import overall_ratios
+from motor_lab.physics.engine import AIR_REFERENCE, EngineModel
+from motor_lab.physics.forces import G, road_loads
+from motor_lab.physics.torque_curve import estimate_curve
+from motor_lab.road import LocalRoad
 from motor_lab.storage import BUILTIN, DATA, read_vehicle
+from motor_lab.units import RPM_TO_RAD_S
 
 # Elapsed recorder time. Margins exclude power changes and turning at the exits.
 COASTS = {"A coast": (737, 769), "B coast": (892, 907)}

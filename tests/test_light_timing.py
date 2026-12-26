@@ -3,8 +3,9 @@
 import pytest
 from pydantic import ValidationError
 
-from motor_lab.domain import RouteEvent, Settings
-from motor_lab.route_model import light_phases, signal_probability
+from motor_lab.planning.lights.events import light_phases, signal_probability
+from motor_lab.route import RouteEvent
+from motor_lab.settings import Settings
 
 
 def light(**extra):

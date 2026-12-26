@@ -8,12 +8,14 @@ one checkpoint off the grid.
 
 import pytest
 
-import motor_lab.domain as domain
-from motor_lab.domain import Draft, Route, RouteLookup, Settings
-from motor_lab.mesh import grid_route
-from motor_lab.optimizer import signal_events, solve
-from motor_lab.physics import estimate_curve
-from motor_lab.route_model import RouteModel
+from motor_lab.physics.torque_curve import estimate_curve
+from motor_lab.planning.lights.events import signal_events
+from motor_lab.planning.manual import ManualModel
+from motor_lab.planning.mesh import grid_route
+from motor_lab.planning.solve import solve
+from motor_lab.road import RouteLookup
+from motor_lab.route import Route
+from motor_lab.settings import Draft, Settings
 from motor_lab.storage import BUILTIN, Store, simulated_route
 
 LENGTH = 1234.56
@@ -64,7 +66,7 @@ def busy_route():
 def model(route, vehicle, **settings):
     settings = Settings(**settings)
     route = grid_route(route, settings.step_min_m)
-    return RouteModel(
+    return ManualModel(
         route,
         vehicle,
         settings,
@@ -237,7 +239,6 @@ def test_the_run_stores_the_events_where_the_solver_puts_them():
 
 
 def test_the_sliver_machinery_is_gone():
-    assert not hasattr(domain, "KNOT_SLIVER_M")
     route = Route.model_validate({"schema_version": 1, "length_m": 100})
     assert not hasattr(RouteLookup(route), "knots")
 

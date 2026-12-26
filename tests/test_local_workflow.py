@@ -4,8 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from motor_lab.api import create_app
-from motor_lab.domain import Draft, Settings
-from motor_lab.optimizer import MODEL_VERSION
+from motor_lab.planning.solve import MODEL_VERSION
+from motor_lab.settings import Draft, Settings
 from motor_lab.storage import Store, atomic_json, default_draft, read_json
 
 
@@ -179,7 +179,7 @@ def test_deleting_a_project_archives_its_data(tmp_path):
 
 
 def test_switched_off_events_are_left_out_of_the_run(tmp_path):
-    from motor_lab.domain import RouteEvent
+    from motor_lab.route import RouteEvent
     from motor_lab.storage import BUILTIN, make_request, simulated_route
 
     draft = default_draft()

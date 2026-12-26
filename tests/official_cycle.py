@@ -8,19 +8,15 @@ from collections.abc import Callable
 
 import numpy as np
 
-from motor_lab.automatic import SPEED_RATIO, AutomaticModel, Converter
-from motor_lab.domain import RPM_TO_RAD_S, Route, Settings, Vehicle
-from motor_lab.physics import (
-    AIR_REFERENCE,
-    EngineModel,
-    G,
-    cold_engine_excess,
-    drive_limits,
-    estimate_curve,
-    gearbox_drag,
-    overall_ratios,
-    rpm_per_mps,
-)
+from motor_lab.physics.driveline import gearbox_drag, overall_ratios, rpm_per_mps
+from motor_lab.physics.engine import AIR_REFERENCE, EngineModel, cold_engine_excess
+from motor_lab.physics.forces import G, drive_limits
+from motor_lab.physics.torque_curve import estimate_curve
+from motor_lab.planning.automatic import SPEED_RATIO, AutomaticModel, Converter
+from motor_lab.route import Route
+from motor_lab.settings import Settings
+from motor_lab.units import RPM_TO_RAD_S
+from motor_lab.vehicles import Vehicle
 
 # Seconds and the speed reached at their end, in km/h.
 CITY = """11 0, 4 15, 8 15, 5 0, 21 0, 5 15, 2 15, 5 32, 24 32, 11 0, 21 0, 5 15,

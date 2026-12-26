@@ -13,20 +13,16 @@ from typing import Any
 
 import numpy as np
 
-from motor_lab import stretches
-from motor_lab.domain import Route, Settings, Vehicle
-from motor_lab.optimizer import solve
-from motor_lab.physics import (
-    AIR_REFERENCE,
-    EngineModel,
-    G,
-    estimate_curve,
-    gearbox_drag,
-    indicated_efficiency,
-    overall_ratios,
-    rpm_per_mps,
-)
+from motor_lab.physics.driveline import gearbox_drag, overall_ratios, rpm_per_mps
+from motor_lab.physics.engine import AIR_REFERENCE, EngineModel, indicated_efficiency
+from motor_lab.physics.forces import G
+from motor_lab.physics.torque_curve import estimate_curve
+from motor_lab.planning import stretches
+from motor_lab.planning.solve import solve
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import Store
+from motor_lab.vehicles import Vehicle
 
 BIKE = "haojue-chopper-road-150"
 CAR = "hyundai-hb20-1-6-mt-2018"

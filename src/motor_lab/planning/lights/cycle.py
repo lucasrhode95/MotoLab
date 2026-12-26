@@ -6,7 +6,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from .domain import Numeric
+from ...units import Numeric
 
 GREEN, AMBER, RED, AMBER_GO = range(4)
 COLOURS = ("green", "amber", "red", "amber")

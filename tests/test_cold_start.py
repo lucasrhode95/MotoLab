@@ -3,12 +3,14 @@
 import numpy as np
 import pytest
 
-from motor_lab import stretches
-from motor_lab.domain import Route, Settings, Vehicle
-from motor_lab.optimizer import solve
-from motor_lab.physics import cold_engine_excess
+from motor_lab.physics.engine import cold_engine_excess
+from motor_lab.planning import stretches
+from motor_lab.planning.solve import solve
+from motor_lab.planning.stretches import solve_trip
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import Store
-from motor_lab.stretches import solve_trip
+from motor_lab.vehicles import Vehicle
 
 CELSIUS = 273.15
 VEHICLES = [

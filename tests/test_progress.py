@@ -8,8 +8,9 @@ from fastapi.testclient import TestClient
 
 from motor_lab import storage
 from motor_lab.api import create_app
-from motor_lab.domain import Route, Settings
-from motor_lab.optimizer import solve
+from motor_lab.planning.solve import solve
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import BUILTIN, Store
 
 MAX_CALLS_PER_STAGE = 250
