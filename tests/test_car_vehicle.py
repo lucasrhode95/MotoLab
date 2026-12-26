@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from motor_lab.api import create_app
 from motor_lab.physics.forces import G, drive_limits
 from motor_lab.physics.torque_curve import estimate_curve
-from motor_lab.planning.route_model import RouteModel
+from motor_lab.planning.manual import ManualModel
 from motor_lab.planning.solve import solve
 from motor_lab.route import Route
 from motor_lab.settings import Settings
@@ -168,7 +168,7 @@ def test_the_hb20_burns_more_per_kilometre_when_it_cruises_faster(hb20):
 
 
 def test_the_route_model_runs_the_car_physics(manual):
-    model = RouteModel(
+    model = ManualModel(
         flat(500, 20.0), manual, Settings(), estimate_curve(manual.engine)
     )
     assert model.mass == pytest.approx(
@@ -194,7 +194,7 @@ def test_the_clutch_engagement_time_is_part_of_every_shift(manual, bike):
         changed = vehicle.model_copy(
             update={"drivetrain": vehicle.drivetrain.model_copy(update=drivetrain)}
         )
-        model = RouteModel(
+        model = ManualModel(
             flat(500, 20.0), changed, Settings(), estimate_curve(changed.engine)
         )
         return float(model.engagement(3, 15.0, 2)[0])

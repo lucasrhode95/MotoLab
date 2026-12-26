@@ -5,6 +5,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..physics.forces import Loads
+from ..road import Band
+
 # Start and end speeds, then their positions on the speed grid.
 SpeedPairs = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
@@ -76,6 +79,22 @@ class Wait:
     seconds: float
     fuel_kg: float
     engine_off: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Interval:
+    """The road between two stations. Equal intervals share their edges."""
+
+    length_m: float
+    loads: Loads  # of the vehicle standing still
+    headwind_mps: float
+    band: Band | None  # speed targets
+    ends_route: bool
+    stops: bool  # a stop sign or a planned stop at the end
+    wait: Wait | None  # the stop at the start
+    curvature_per_m: float
+    grip_scale: float  # share of the dry grip
+    burn: float  # fuel burned for each unit a warm engine would burn
 
 
 @dataclass(frozen=True, slots=True)

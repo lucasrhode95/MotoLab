@@ -206,8 +206,8 @@ def _cycle_result(
         wait_fuel = sum(row[2] for row in waits)
         base_score = (
             edges.costs[path].sum()
-            + model.time_weight * wait_time / model.time_scale
-            + model.fuel_weight * wait_fuel / model.fuel_scale
+            + model.score.time_cost(wait_time)
+            + model.score.fuel_cost(wait_fuel)
         )
         totals[i] = (
             edges.time_s[path].sum() + wait_time,

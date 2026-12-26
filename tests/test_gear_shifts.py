@@ -7,8 +7,8 @@ import pytest
 
 from motor_lab.physics.forces import drive_limits
 from motor_lab.physics.torque_curve import estimate_curve
+from motor_lab.planning.manual import ManualModel
 from motor_lab.planning.refine import best_path
-from motor_lab.planning.route_model import RouteModel
 from motor_lab.planning.solve import solve
 from motor_lab.planning.trace import path_rows
 from motor_lab.route import Route
@@ -33,8 +33,8 @@ def sprint_seconds(
     vehicle: Vehicle, launch_rpm: float, shift_rpm: float, dt=0.005
 ) -> np.ndarray:
     """Time and speed of a full-throttle 400 m, stepped in time instead of distance."""
-    model = RouteModel(flat(400), vehicle, SPRINT, estimate_curve(vehicle.engine))
-    loads = model.segments[0][1]
+    model = ManualModel(flat(400), vehicle, SPRINT, estimate_curve(vehicle.engine))
+    loads = model.intervals[0].loads
     drag = 0.5 * loads.density * vehicle.chassis.drag_area_m2
     efficiency = vehicle.drivetrain.efficiency
     time, _ = model.spin_up(launch_rpm, loads.density)
@@ -105,7 +105,7 @@ def test_a_sprint_matches_a_simulation_in_time_steps(
 def test_a_shift_crosses_short_intervals(store):
     vehicle = store.vehicle(CAR)
     settings = SPRINT.model_copy(update={"interval_budget": 60})
-    model = RouteModel(flat(400), vehicle, settings, estimate_curve(vehicle.engine))
+    model = ManualModel(flat(400), vehicle, settings, estimate_curve(vehicle.engine))
     edges = model.build()
     solution = best_path(model, edges)
     rows = path_rows(model, edges, solution.path)

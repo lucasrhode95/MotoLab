@@ -10,8 +10,8 @@ import pytest
 
 from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.planning.lights.events import signal_events
+from motor_lab.planning.manual import ManualModel
 from motor_lab.planning.mesh import grid_route
-from motor_lab.planning.route_model import RouteModel
 from motor_lab.planning.solve import solve
 from motor_lab.road import RouteLookup
 from motor_lab.route import Route
@@ -66,7 +66,7 @@ def busy_route():
 def model(route, vehicle, **settings):
     settings = Settings(**settings)
     route = grid_route(route, settings.step_min_m)
-    return RouteModel(
+    return ManualModel(
         route,
         vehicle,
         settings,

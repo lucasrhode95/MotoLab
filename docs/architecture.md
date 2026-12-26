@@ -5,14 +5,13 @@ that edits inputs and draws results. Everything runs on your computer. Only
 building a route from the map needs the internet.
 
 ```text
-browser (src/web)  ──HTTP──▶  api.py ──▶ storage.py ──▶ stretches.py ──▶ optimizer.py
-   edits, charts                          drafts, runs     long routes      one route
-                                              │                                │
-                              route_import.py │              route_model.py, automatic.py
-                              roads, weather  ▼                     moves on the road
-                                          outputs/                             │
-                                                                          physics.py
-                                                                     engine, drag, grip
+browser (src/web)  ──HTTP──▶  api.py ──▶ storage.py ──▶ planning/  ──▶ physics/
+   edits, charts                          drafts, runs    the plan       engine, drag, grip
+                                              ▲               │               │
+                                              │               └──────┬────────┘
+                                         map_import/                 ▼
+                                         roads, weather     vehicles/, route.py, settings.py
+                                                                  the inputs
 ```
 
 ## Where things are
@@ -21,29 +20,49 @@ browser (src/web)  ──HTTP──▶  api.py ──▶ storage.py ──▶ st
 
 | File | Job |
 | --- | --- |
-| `domain.py` | Every input: vehicle, route, settings. Checks them once, on arrival |
+| `vehicles/` | A vehicle and its parts: `engine.py`, `gearbox.py`, `chassis.py` |
+| `route.py`, `road.py` | A route as saved, and the road at any distance along it |
+| `settings.py` | The settings of a run, and the draft that holds all three |
 | `data/*.yaml`, `data/*.json` | Bundled vehicles and example routes |
-| `route_import.py` | Builds a route from map services |
 
-**Simulation**
+**Building a route from the map:** `map_import/`
 
 | File | Job |
 | --- | --- |
-| `physics.py` | Torque curve, engine, road forces, grip |
-| `mesh.py` | Cuts the road into pieces |
-| `route_model.py` | Lists and prices the moves with a manual gearbox |
-| `automatic.py` | The same for an automatic: converter, shift map |
-| `optimizer.py` | Plans one route, then refines the speeds |
-| `solver_adapter.py` | Finds the cheapest path through the moves |
-| `signal_cycle.py`, `signal_policy.py` | Traffic light timing and rules |
-| `cycle_policy.py`, `cycle_kernel.py` | The compiled calculation for lights |
+| `importer.py` | Puts the route together, step by step |
+| `osrm.py` | Road path and usual speeds |
+| `overpass.py` | Lights, signs and speed limits |
+| `places.py`, `geometry.py`, `web.py` | Addresses, distances and curves, requests |
+
+**Physics:** `physics/`
+
+| File | Job |
+| --- | --- |
+| `torque_curve.py` | Full-load torque from catalog figures or measurements |
+| `engine.py` | Fuel and torque at any speed and load |
+| `forces.py`, `driveline.py` | Road, air and tyre forces. Gear ratios and losses |
+
+**Finding the plan:** `planning/`, from the outside in
+
+| File | Job |
+| --- | --- |
 | `stretches.py` | Plans long routes in parts and joins them |
-| `progress.py` | Reports how far a run has got |
+| `solve.py`, `solve_lights.py` | Plan one piece of road, without and with lights |
+| `refine.py` | Starts coarse, then gets finer near the best plan |
+| `mesh.py` | Cuts the road into pieces |
+| `route_model.py` | The speeds and moves every vehicle shares |
+| `manual.py`, `manual_motion.py` | Clutch, shifts and launches |
+| `automatic.py` | Torque converter and shift map |
+| `score.py` | What a plan is scored on |
+| `shortest_path.py` | Finds the cheapest path through the moves |
+| `lights/` | Light timing, and the compiled calculation of when to slow down |
+| `trace.py`, `replay.py` | Turn a plan into the numbers and trips you see |
 
 **App**
 
 | File | Job |
 | --- | --- |
+| `progress.py` | Reports how far a run has got |
 | `storage.py` | Saves projects, drafts, runs and vehicles, and runs one simulation at a time |
 | `api.py` | The HTTP interface |
 | `src/web/main.tsx` | Top bar, projects, autosave |
@@ -59,17 +78,19 @@ browser (src/web)  ──HTTP──▶  api.py ──▶ storage.py ──▶ st
 
 - **Units:** SI everywhere in the code and files, with the unit in the name
   (`distance_m`, `speed_mps`). Only the screens show km/h and °C.
-- **Check inputs once,** in `domain.py`. Code behind it trusts them.
+- **Check inputs once,** where they are defined. Code behind them trusts them.
 - **No code for old files.** When a format changes, old projects may stop loading.
   See [AGENTS.md](../AGENTS.md).
 - **Bump `MODEL_VERSION`** when the physics changes and **`OPTIMIZER_VERSION`** when
-  the search or the result format changes, both in `optimizer.py`. Runs saved by
+  the search or the result format changes, both in `planning/solve.py`. Runs saved by
   another version are refused.
 - **The physics knows nothing about the search,** and the search calls the engine
   only through `limits`, `operate` and `idle_fuel`. A new kind of engine needs
   only those three.
-- **A new kind of gearbox** is a subclass of `RouteModel`, chosen in
-  `optimizer.model_type`.
+- **A new kind of drivetrain** is a subclass of `RouteModel`, chosen in
+  `refine.model_type`. `RouteModel` lists what it must answer: which gear to start
+  in, how hard it can push, and what each speed change costs. That is where an
+  electric motor would go.
 
 ## A route
 

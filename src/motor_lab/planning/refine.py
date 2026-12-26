@@ -10,6 +10,7 @@ from ..settings import Settings
 from ..vehicles import Vehicle
 from .automatic import AutomaticModel
 from .edges import WHOLE_ROUTE, Corridor, Edges, Ends, GridTooLarge, Profile
+from .manual import ManualModel
 from .route_model import RouteModel
 from .shortest_path import PathProblem, PathSolution, solve_path
 
@@ -23,7 +24,7 @@ CORRIDOR_STEPS = 3  # steps of the previous grid kept on either side of its plan
 
 
 def model_type(vehicle: Vehicle) -> type[RouteModel]:
-    kinds = {"manual": RouteModel, "automatic": AutomaticModel}
+    kinds = {"manual": ManualModel, "automatic": AutomaticModel}
     return kinds[vehicle.drivetrain.kind]
 
 

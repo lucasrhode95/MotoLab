@@ -9,11 +9,11 @@ from typing import Any
 
 import numpy as np
 
-from ..physics.forces import G, Loads
-from ..physics.torque_curve import TorqueCurve
+from ..physics.forces import G
+from ..physics.torque_curve import TorqueCurve, rated_rpm
 from ..units import RPM_TO_RAD_S, Numeric
 from ..vehicles.gearbox import AutomaticGearbox
-from .edges import Edges, EngineTrace, PlanRow, SpeedPairs, Wait, join_edges
+from .edges import Edges, EngineTrace, Interval, PlanRow, SpeedPairs, join_edges
 from .route_model import GLIDE_SEGMENTS, STOP_SPEED, RouteModel
 
 # A GM 6T40 converter measured by the EPA (SAE 2015-01-1140, Fig. 7). By speed
@@ -99,12 +99,7 @@ class AutomaticModel(RouteModel):
         self.clutch_torque_limit = float("inf")
         self.launch_rpms = ()
         self.converter = Converter(self.vehicle.drivetrain, self.curve)
-        peak = self.vehicle.engine.peak_power
-        self.rated_rpm = (
-            peak.rpm
-            if peak
-            else max(self.curve.points, key=lambda p: p.torque_nm * p.rpm).rpm
-        )
+        self.rated_rpm = rated_rpm(self.vehicle.engine, self.curve)
 
     def _starting_gear(self) -> int:
         speed = self.settings.start_speed_mps
@@ -240,8 +235,7 @@ class AutomaticModel(RouteModel):
             for v, s in ((v0, first), (v1, last))
         )
         shaft, load, flow = self.engine.operate(rpm, shaft_demand, road["density"])
-        governor = np.clip((engine.redline_rpm - rpm) / 150, 0, 1)
-        full = self.engine.torque(1.0, rpm, road["density"]) * governor
+        full = self.engine.torque(1.0, rpm, road["density"]) * self._governor(rpm)
         delivered = np.where(locked, shaft - spin_up, torque) - drag
         drive = delivered * ratio
         drive = drive * np.where(delivered >= 0, efficiency, 1 / efficiency)
@@ -261,9 +255,11 @@ class AutomaticModel(RouteModel):
     def _engine_cost(self, ride: Ride, brake_capacity: Numeric) -> Numeric:
         """Fuel, hard braking and high engine speed, in score units."""
         return (
-            self.fuel_weight * ride.fuel / self.fuel_scale
-            + self.brake_cost(np.maximum(0, ride.brake), brake_capacity, ride.duration)
-            + self.rev_cost(*ride.rpm, ride.duration)
+            self.score.fuel_cost(ride.fuel)
+            + self.score.brake_cost(
+                np.maximum(0, ride.brake), brake_capacity, ride.duration
+            )
+            + self.score.rev_cost(*ride.rpm, ride.duration)
         )
 
     def _ride_cost(
@@ -271,44 +267,19 @@ class AutomaticModel(RouteModel):
     ) -> Numeric:
         band = (road["lower"], road["target"], road["upper"])
         tracking = np.where(
-            road["banded"], self.tracking_cost(v0, v1, ride.duration, band), 0.0
+            road["banded"], self.score.tracking_cost(v0, v1, ride.duration, band), 0.0
         )
-        cost = (tracking + self.time_weight * ride.duration) / self.time_scale
+        cost = self.score.time_cost(ride.duration, tracking)
         cost = cost + self._engine_cost(ride, road["brake_capacity"])
         if np.any(road["curvature"]):
             _, fraction = self.corner_load(v0, v1, road["curvature"], road["grip"])
-            cost += self._corner_cost(fraction, ride.duration)
+            cost += self.score.corner_cost(fraction, ride.duration)
         return cost
 
     def _segment(
-        self,
-        length: float,
-        loads: Loads,
-        headwind: float,
-        band: tuple | None,
-        ends_route: bool,
-        stop_at_end: bool,
-        wait: Wait | None,
-        curvature: float,
-        grip_scale: float,
-        burn: float,
-        pairs: SpeedPairs,
-        *,
-        starting: bool,
+        self, interval: Interval, pairs: SpeedPairs, *, starting: bool
     ) -> Edges:
-        """Edges of one interval between some pairs of speeds."""
-        moves = self._moves(
-            length,
-            loads,
-            headwind,
-            band,
-            ends_route,
-            stop_at_end,
-            wait,
-            curvature,
-            grip_scale,
-            pairs,
-        )
+        moves, loads = self._moves(interval, pairs), interval.loads
         keep = moves.allowed & ((moves.force <= 0) | (moves.front >= 0))
         if self.settings.launch_max_accel_mps2 is not None:
             launching = moves.v0 * self.rpm_factors[0] < self.vehicle.engine.idle_rpm
@@ -320,10 +291,10 @@ class AutomaticModel(RouteModel):
             values[k] for values in (moves.v0, moves.v1, moves.rows, moves.cols)
         )
         road = {
-            "length": length,
-            "headwind": headwind,
+            "length": interval.length_m,
+            "headwind": interval.headwind_mps,
             "density": loads.density,
-            "burn": burn,
+            "burn": interval.burn,
             "resist": loads.grade_n + loads.rolling_n,
             "drag": 0.5 * loads.density * self.vehicle.chassis.drag_area_m2,
         }
@@ -360,7 +331,7 @@ class AutomaticModel(RouteModel):
                     np.ones(len(held)),
                 )
             )
-        return self._after_wait(join_edges(blocks), wait)
+        return self._after_wait(join_edges(blocks), interval.wait)
 
     def _redline(self) -> float:
         # A shift lands at the end of its interval, so allow a small overshoot.
@@ -405,13 +376,9 @@ class AutomaticModel(RouteModel):
         speed = end(acceleration)
         return np.where(converged & (speed > 1e-6), speed - 1e-7, np.nan)
 
-    def _shift_edges(self, *_: Any) -> list[Edges]:
-        """A shift here keeps the drive, so it needs no time of its own."""
-        return []
-
     def _held_edges(self, first: int, last: int, pull: bool) -> list[Edges]:
         """Closed or full throttle over several intervals, through the gears."""
-        count, size = len(self.segments), self.layer_size
+        count, size = len(self.intervals), self.layer_size
         # Skip the gears that would shift at once: the next interval starts
         # from the one they lead to.
         rpm = self.speeds * np.array(self.rpm_factors)[:, None]

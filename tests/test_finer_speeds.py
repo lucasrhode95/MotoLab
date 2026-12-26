@@ -6,7 +6,7 @@ import pytest
 from motor_lab.physics.torque_curve import estimate_curve
 from motor_lab.planning import refine, route_model
 from motor_lab.planning.edges import Corridor, Edges
-from motor_lab.planning.route_model import RouteModel
+from motor_lab.planning.manual import ManualModel
 from motor_lab.planning.solve import solve
 from motor_lab.route import Route
 from motor_lab.settings import Settings
@@ -63,10 +63,10 @@ def test_the_starting_grid_barely_changes_the_plan(vehicle):
 
 def test_a_corridor_that_does_not_fit_gets_narrower(vehicle, monkeypatch):
     route, settings = hilly([]), Settings(speed_step_mps=1)
-    model = RouteModel(route, vehicle, settings, estimate_curve(vehicle.engine))
+    model = ManualModel(route, vehicle, settings, estimate_curve(vehicle.engine))
     plan = np.array([0.0, 100.0, 600.0, 700.0]), np.array([0.0, 12.0, 12.0, 0.35])
 
-    def build() -> tuple[RouteModel, Edges]:
+    def build() -> tuple[ManualModel, Edges]:
         return refine.build_near(model, route, (), 0.25, 3.0, [plan])
 
     whole, edges = build()

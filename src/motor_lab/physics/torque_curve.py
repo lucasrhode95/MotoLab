@@ -141,3 +141,10 @@ def estimate_curve(engine: Engine) -> TorqueCurve:
                 )
                 max_power = max(max_power, power_at_apex)
     return TorqueCurve(ordered, max_torque, max_power)
+
+
+def rated_rpm(engine: Engine, curve: TorqueCurve) -> float:
+    """Engine speed of peak power, from the catalog or else the curve."""
+    if engine.peak_power:
+        return engine.peak_power.rpm
+    return max(curve.points, key=lambda point: point.torque_nm * point.rpm).rpm

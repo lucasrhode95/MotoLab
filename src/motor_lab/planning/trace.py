@@ -139,7 +139,7 @@ def plan_result(
     )
     plan, telemetry, rpm_trace, shifts = [], [], [], []
     peak_speed = model.settings.start_speed_mps
-    if [row.index for row in rows] != list(range(len(model.segments))):
+    if [row.index for row in rows] != list(range(len(model.intervals))):
         raise RuntimeError("The solver did not cover every route interval once.")
     for row in rows:
         index, v0, v1 = row.index, row.v0, row.v1
