@@ -8,6 +8,9 @@ export type PartProps<Area extends keyof Vehicle> = {
   vehicle: Vehicle; readOnly: boolean; starters: Starters; patch: (values: Partial<Vehicle[Area]>) => void;
 };
 
+/** Eight digits hide the noise of a conversion, such as 28.999999999999996. */
+export const rounded = (value: number) => Number(value.toPrecision(8));
+
 type Options = { scale?: number; optional?: boolean };
 type Row<Key> = readonly [key: Key, label: string, min: number, max: number, options?: Options];
 
@@ -18,9 +21,8 @@ export function Numbers<Key extends keyof typeof parameterHelp>({ rows, values, 
 }) {
   return <>{rows.map(([key, label, min, max, { scale = 1, optional } = {}]) => {
     const value = values[key];
-    // Eight digits hide the noise of the scaling, such as 28.999999999999996.
     return <Numeric key={key} label={label} help={parameterHelp[key]} min={min} max={max} dismiss={optional} disabled={readOnly}
-      value={value === null ? null : Number((value * scale).toPrecision(8))}
+      value={value === null ? null : rounded(value * scale)}
       change={next => { if (next !== null || optional) change({ [key]: next === null ? null : next / scale } as { [key in Key]?: number }); }} />;
   })}</>;
 }

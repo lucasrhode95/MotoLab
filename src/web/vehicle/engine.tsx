@@ -1,6 +1,6 @@
 import { Check, Field, Numeric } from "../inputs";
 import type { FuelSystem, Vehicle } from "../model";
-import { Numbers } from "./fields";
+import { Numbers, rounded } from "./fields";
 import type { PartProps } from "./fields";
 
 const powerUnits = { cv: 735.49875, kW: 1000, hp: 745.699872 };
@@ -23,7 +23,7 @@ function Peak<Unit extends keyof typeof unitNames>({ name, units, unitHelp, peak
     <Field label={`${name === "power" ? "Power" : "Torque"} unit`} help={unitHelp}>
       <select disabled={readOnly && !peak} value={current.unit} onChange={event => {
         const unit = event.target.value as Unit;
-        (readOnly ? preview : change)({ ...current, unit, value: current.value * units[current.unit] / units[unit] });
+        (readOnly ? preview : change)({ ...current, unit, value: rounded(current.value * units[current.unit] / units[unit]) });
       }}>{(Object.keys(units) as Unit[]).map(unit => <option key={unit} value={unit}>{unitNames[unit]}</option>)}</select></Field>
     <Numeric label={`${title} RPM`} help={`Engine speed at which peak ${name} is reached. Use the RPM listed next to the published ${name}.`}
       value={peak?.rpm ?? null} min={1} disabled={readOnly} change={rpm => { if (rpm !== null) change({ ...current, rpm }); }} />

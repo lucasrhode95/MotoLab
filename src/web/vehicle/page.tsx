@@ -124,7 +124,7 @@ export function Vehicles({ profiles, selected, snapshot, choose, saved, edit, di
             <div className="sources-link">{sources}</div>
           </div>}
           {area === "engine" && <EnginePart {...part} patch={values => patch("engine", values)} patchVehicle={change} preview={setForm} />}
-          {area === "drivetrain" && <DrivetrainPart {...part} patch={values => patch("drivetrain", values)}
+          {area === "drivetrain" && <DrivetrainPart {...part} patch={values => patch("drivetrain", values)} replace={drivetrain => change({ drivetrain })}
             ratios={ratios} setRatios={text => { setRatios(text); edit(true); }} />}
           {area === "chassis" && <ChassisPart {...part} patch={values => patch("chassis", values)} />}
           {!readOnly && <div className="actions"><button className="primary" disabled={!dirty || busy || !vehicle.name.trim()} onClick={() => void save()}>Save changes</button>

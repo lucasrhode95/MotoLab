@@ -10,14 +10,16 @@ function withGearbox(former: Gearbox, starters: Starters, kind: string): Gearbox
   return { ...part, primary_ratio, final_ratio, gears, efficiency, drag_nm, drag_nm_per_krpm };
 }
 
-export function DrivetrainPart({ vehicle, readOnly, starters, patch, ratios, setRatios }: PartProps<"drivetrain"> & {
+export function DrivetrainPart({ vehicle, readOnly, starters, patch, replace, ratios, setRatios }: PartProps<"drivetrain"> & {
+  /** Put in another gearbox: the kinds have different fields, so nothing may be merged. */
+  replace: (gearbox: Gearbox) => void;
   /** Gear ratios as typed. They are read when the profile is saved. */
   ratios: string; setRatios: (ratios: string) => void;
 }) {
   const gearbox = vehicle.drivetrain;
   return <>
     {vehicle.kind === "car" && <Field label="Gearbox" help="Manual: the plan picks gears and works the clutch. Automatic: the gearbox picks its own gears from the accelerator and the speed, and a torque converter replaces the clutch.">
-      <select value={gearbox.kind} disabled={readOnly} onChange={event => patch(withGearbox(gearbox, starters, event.target.value))}>
+      <select value={gearbox.kind} disabled={readOnly} onChange={event => replace(withGearbox(gearbox, starters, event.target.value))}>
         <option value="manual">Manual</option><option value="automatic">Automatic with torque converter</option>
       </select></Field>}
     <Field label="Gear ratios (first to highest)" help="Reduction ratios inside the gearbox, separated by commas. Enter them in order from first gear to the highest gear.">
