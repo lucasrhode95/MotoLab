@@ -481,7 +481,8 @@ amber and the red phase.
 The backward pass branches only inside visibility windows. Close
 probabilistic signals within 30 m use the first control at the intersection.
 Overlapping observations are evaluated jointly, including colour changes
-during another light's wait. When the configurable joint state budget is
+during another light's wait. The lights' clocks run independently, so the
+solver advances one at a time instead of listing every combination. When the configurable joint state budget is
 exceeded, farther lights use the binary observation and fixed-wait model.
 The result identifies those lights. Pooled-label search and SCIP are
 skipped for probabilistic routes. When no

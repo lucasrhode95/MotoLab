@@ -59,13 +59,13 @@ class Cycle:
         )
 
     def observations(self) -> Iterator[Clock]:
+        """Every clock state, in the order ``cycle_kernel`` stores them."""
         for colour, length in enumerate(self.ticks):
             modes = (AMBER, AMBER_GO) if colour == AMBER else (colour,)
             for mode in modes:
-                for remaining in range(1, length + 1):
-                    yield Clock(mode, remaining, True)
-                    if not self.countdown:
-                        yield Clock(mode, remaining, False)
+                for known in (True,) if self.countdown else (True, False):
+                    for remaining in range(1, length + 1):
+                        yield Clock(mode, remaining, known)
 
     def initial(self) -> Iterator[tuple[Clock, float]]:
         cycle_time = sum(self.seconds)

@@ -17,13 +17,13 @@ PRICE_PRECISION = 1e-3  # share of the price
 MIN_PRICE_GAP = 1e-4  # score per second
 
 # The edges from one station to another: ids, tail and head states sorted by
-# tail, the distinct tails and where each one starts.
+# tail, the distinct tails and where each one starts and the last one ends.
 EdgeGroup = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
 
 def group_edges(ids: np.ndarray, tail: np.ndarray, head: np.ndarray) -> EdgeGroup:
     unique, start = np.unique(tail, return_index=True)
-    return ids, tail, head, unique, start
+    return ids, tail, head, unique, np.append(start, len(ids))
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,38 +71,6 @@ class PolicyGraph:
         return self.sink // self.size
 
 
-def improve(
-    group: EdgeGroup,
-    onward: np.ndarray,
-    price: np.ndarray,
-    totals: np.ndarray,
-    chosen: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray] | None:
-    """Keep the cheapest edge of each tail state where it beats the best so far.
-
-    ``onward`` holds the continuation of each edge of the group. Returns the
-    improved states and their edges, or None when nothing improved.
-    """
-    ids, tail, _, unique, start = group
-    candidate = price[ids] + onward[0]
-    minima = np.minimum.reduceat(candidate, start)
-    improving = minima < totals[0, unique]
-    if not improving.any():
-        return None
-    origin = unique[improving]
-    threshold = np.full(totals.shape[1], np.inf)
-    threshold[origin] = minima[improving]
-    keep = np.isfinite(candidate) & (candidate == threshold[tail])
-    # The first of several equally cheap edges wins.
-    best = np.full(totals.shape[1], np.iinfo(np.int32).max, dtype=np.int32)
-    np.minimum.at(best, tail[keep], np.flatnonzero(keep))
-    selected = best[origin]
-    totals[:, origin] = onward[:, selected]
-    totals[0, origin] = candidate[selected]
-    chosen[origin] = ids[selected]
-    return origin, ids[selected]
-
-
 def price_policy(
     policy: "CyclePolicy",
     limit: float,
@@ -139,7 +107,8 @@ def price_policy(
     def price_time(fuel_price: float, price=0.0) -> tuple | None:
         """The time price that equals the marginal lateness cost it leads to.
 
-        A higher price gives a faster trip and so a lower marginal cost.
+        A higher price gives a faster trip and so a lower marginal cost. The
+        answer therefore lies between any price and the cost it leads to.
         """
         low, high = 0.0, np.inf
         for _ in range(PRICE_STEPS):
@@ -151,6 +120,8 @@ def price_policy(
                 low, high = max(low, marginal), price
             else:
                 low = price
+                if elapsed <= limit:
+                    high = min(high, marginal)
             if np.isinf(high):
                 price = max(marginal, 2 * price, 1e-3)
             elif high - low <= max(PRICE_PRECISION * high, MIN_PRICE_GAP):
