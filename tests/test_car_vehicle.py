@@ -6,11 +6,14 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from motor_lab.api import create_app
-from motor_lab.domain import Car, Motorcycle, Route, Settings, parse_vehicle
-from motor_lab.optimizer import solve
-from motor_lab.physics import G, drive_limits, estimate_curve
-from motor_lab.route_model import RouteModel
+from motor_lab.physics.forces import G, drive_limits
+from motor_lab.physics.torque_curve import estimate_curve
+from motor_lab.planning.route_model import RouteModel
+from motor_lab.planning.solve import solve
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import BUILTIN, BUILTIN_VEHICLES, Store
+from motor_lab.vehicles import Car, Motorcycle, parse_vehicle
 
 HB20 = "hyundai-hb20-1-6-at-2018"
 
@@ -236,7 +239,7 @@ def test_a_coarse_speed_grid_can_launch_from_rest_downhill(hb20):
 def test_automatic_speed_coarsening_keeps_a_standing_start(manual, monkeypatch):
     # The same start through build_graph's own coarsening ladder, which is
     # what long routes actually hit.
-    import motor_lab.route_model as route_model
+    from motor_lab.planning import route_model
 
     monkeypatch.setattr(route_model, "MAX_TRANSITIONS", 100_000)
     result = solve(

@@ -14,17 +14,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, Field, StringConstraints, ValidationError
 from starlette.middleware.base import RequestResponseEndpoint
 
-from .domain import Draft, Fraction, Input, Name, Route, Settings, Vehicle
-from .route_import import (
-    ImportProgress,
-    Place,
-    Stop,
-    import_route,
-    preview_route,
-    search_places,
-)
+from .map_import.importer import import_route
+from .map_import.osrm import preview_route
+from .map_import.places import Place, Stop, search_places
+from .map_import.web import ImportProgress
+from .planning.stretches import replay_trip
+from .route import Route
+from .settings import Draft, Settings
 from .storage import Store, Worker, read_json, resolved_inputs, route_data
-from .stretches import replay_trip
+from .units import Fraction, Input, Name
+from .vehicles import Vehicle
 
 
 class ProjectName(Input):

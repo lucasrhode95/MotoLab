@@ -3,13 +3,15 @@
 import numpy as np
 import pytest
 
-import motor_lab.optimizer as optimizer
-import motor_lab.route_model as route_model
-from motor_lab.domain import Route, Settings, Vehicle
-from motor_lab.optimizer import solve
-from motor_lab.physics import estimate_curve
-from motor_lab.route_model import Corridor, Edges, RouteModel
+from motor_lab.physics.torque_curve import estimate_curve
+from motor_lab.planning import refine, route_model
+from motor_lab.planning.edges import Corridor, Edges
+from motor_lab.planning.route_model import RouteModel
+from motor_lab.planning.solve import solve
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import Store
+from motor_lab.vehicles import Vehicle
 
 
 @pytest.fixture(scope="module")
@@ -53,7 +55,7 @@ def test_the_starting_grid_barely_changes_the_plan(vehicle):
     for step in (0.5, 2.0):
         settings = Settings(speed_step_mps=step)
         solver = solve(route, vehicle, settings)["solver"]
-        assert solver["finest_speed_step_mps"] == optimizer.FINEST_SPEED_STEP
+        assert solver["finest_speed_step_mps"] == refine.FINEST_SPEED_STEP
         assert solver["objective"] < solver["grid_objective"]
         scores.append(solver["objective"])
     assert scores[0] == pytest.approx(scores[1], rel=0.005)
@@ -65,7 +67,7 @@ def test_a_corridor_that_does_not_fit_gets_narrower(vehicle, monkeypatch):
     plan = np.array([0.0, 100.0, 600.0, 700.0]), np.array([0.0, 12.0, 12.0, 0.35])
 
     def build() -> tuple[RouteModel, Edges]:
-        return optimizer._build_near(model, route, (), 0.25, 3.0, [plan])
+        return refine.build_near(model, route, (), 0.25, 3.0, [plan])
 
     whole, edges = build()
     assert whole.corridor.margin == 3
@@ -94,7 +96,7 @@ def test_lights_in_a_wave_replay_on_the_finer_grid(vehicle):
     result = solve(route, vehicle, settings)
     assert result["feasible"], result.get("reason")
     solver = result["solver"]
-    assert solver["finest_speed_step_mps"] == optimizer.FINEST_LIGHT_STEP
+    assert solver["finest_speed_step_mps"] == refine.FINEST_LIGHT_STEP
     assert result["expected"]["score"] < solver["grid_objective"]
     for key, value in result["signal_spread"]["mean"].items():
         assert value == pytest.approx(result["expected"][key], rel=0.02)

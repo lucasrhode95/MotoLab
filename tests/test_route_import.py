@@ -7,26 +7,28 @@ import pytest
 from fastapi.testclient import TestClient
 
 from motor_lab.api import create_app
-from motor_lab.domain import RouteLookup, Settings
-from motor_lab.optimizer import solve
-from motor_lab.route_import import (
-    ELEVATION_SPACING_M,
+from motor_lab.map_import.geometry import (
     MAX_GRADE,
-    RATE_LIMIT_RETRIES,
-    RATE_LIMIT_WAIT_S,
     WIND_HEIGHT_FACTOR,
-    ImportFailed,
-    Place,
-    RateLimited,
     bearing,
     estimate_curvature,
     haversine,
     headwind,
-    import_route,
     resample,
     route_track,
     smooth_elevation,
 )
+from motor_lab.map_import.importer import ELEVATION_SPACING_M, import_route
+from motor_lab.map_import.places import Place
+from motor_lab.map_import.web import (
+    RATE_LIMIT_RETRIES,
+    RATE_LIMIT_WAIT_S,
+    ImportFailed,
+    RateLimited,
+)
+from motor_lab.planning.solve import solve
+from motor_lab.road import RouteLookup
+from motor_lab.settings import Settings
 from motor_lab.storage import BUILTIN, Store
 
 START, END = Place(-23.5000, -46.6000), Place(-23.5000, -46.5800)  # ~2 km east
@@ -62,7 +64,7 @@ def test_address_search_maps_full_label_and_coordinates(tmp_path, monkeypatch):
             ]
         }
 
-    monkeypatch.setattr("motor_lab.route_import.fetch_json", fetch)
+    monkeypatch.setattr("motor_lab.map_import.places.fetch_json", fetch)
     with TestClient(create_app(tmp_path)) as client:
         response = client.post(
             "/api/routes/search",
@@ -177,7 +179,7 @@ def test_elevation_smoothing_removes_spikes_and_caps_grade():
 
 
 def test_route_events_use_osm_node_order_merge_signals_and_filter_direction():
-    from motor_lab.route_import import route_events
+    from motor_lab.map_import.overpass import route_events
 
     annotation = {
         "distance": [50.0, 20.0, 100.0, 100.0, 200.0],
@@ -205,7 +207,7 @@ def test_route_events_use_osm_node_order_merge_signals_and_filter_direction():
 
 
 def test_signalized_crossing_uses_short_cycle_estimate():
-    from motor_lab.route_import import route_events
+    from motor_lab.map_import.overpass import route_events
 
     events = route_events(
         {"distance": [100.0, 100.0], "nodes": [1, 2, 3]},
@@ -227,7 +229,7 @@ def test_signalized_crossing_uses_short_cycle_estimate():
 
 
 def test_route_events_are_stored_to_the_centimetre_like_points():
-    from motor_lab.route_import import route_events
+    from motor_lab.map_import.overpass import route_events
 
     def imported(tags):
         return route_events(
@@ -241,7 +243,8 @@ def test_route_events_are_stored_to_the_centimetre_like_points():
 
 
 def test_mapped_limits_keep_boundaries_and_travel_direction():
-    from motor_lab.route_import import mapped_speed_limits, speed_bands, usual_pace
+    from motor_lab.map_import.osrm import usual_pace
+    from motor_lab.map_import.overpass import mapped_speed_limits, speed_bands
 
     annotation = {"nodes": [1, 2, 3, 4, 5], "distance": [120.25, 90, 40, 31]}
     overpass = {
@@ -307,7 +310,7 @@ def test_mapped_limits_keep_boundaries_and_travel_direction():
 
 
 def test_mapped_limits_become_minimum_and_maximum_points():
-    from motor_lab.route_import import limit_targets
+    from motor_lab.map_import.overpass import limit_targets
 
     assert limit_targets(
         [
@@ -335,7 +338,7 @@ def test_mapped_limits_become_minimum_and_maximum_points():
 
 
 def test_imported_pace_outside_band_does_not_move_limit():
-    from motor_lab.domain import Route
+    from motor_lab.route import Route
     from motor_lab.storage import route_data
 
     route = Route.model_validate(
@@ -394,7 +397,7 @@ def test_overpass_failure_keeps_route_and_reports_warning():
 
 
 def test_overpass_retries_node_query_on_mirror(monkeypatch):
-    from motor_lab import route_import
+    from motor_lab.map_import import overpass
 
     attempts = []
 
@@ -406,9 +409,9 @@ def test_overpass_retries_node_query_on_mirror(monkeypatch):
             raise ConnectionResetError("first attempt")
         return BytesIO(b'{"elements":[]}')
 
-    monkeypatch.setattr(route_import, "urlopen", open_request)
-    assert route_import.fetch_overpass([42, 43]) == {"elements": []}
-    servers = route_import.OVERPASS_SERVERS
+    monkeypatch.setattr(overpass, "urlopen", open_request)
+    assert overpass.fetch_overpass([42, 43]) == {"elements": []}
+    servers = overpass.OVERPASS_SERVERS
     assert [(url, timeout) for url, timeout, _ in attempts] == [
         (servers[0][0], servers[0][1] + 10),
         (servers[1][0], servers[1][1] + 10),
@@ -426,9 +429,9 @@ file or directory /opt/osm/db//osm3s_osm_base Unix_Socket::7 </p>
 def test_overpass_names_every_failed_server(monkeypatch):
     from urllib.error import HTTPError, URLError
 
-    from motor_lab import route_import
+    from motor_lab.map_import import overpass
 
-    servers = [url for url, _ in route_import.OVERPASS_SERVERS]
+    servers = [url for url, _ in overpass.OVERPASS_SERVERS]
     notes = []
 
     def open_request(request, timeout):
@@ -447,9 +450,9 @@ def test_overpass_names_every_failed_server(monkeypatch):
         # A broken mirror answers 200 with an HTML error page.
         return BytesIO(ERROR_PAGE)
 
-    monkeypatch.setattr(route_import, "urlopen", open_request)
+    monkeypatch.setattr(overpass, "urlopen", open_request)
     with pytest.raises(ImportFailed) as failure:
-        route_import.fetch_overpass([42], notify=notes.append)
+        overpass.fetch_overpass([42], notify=notes.append)
     message = str(failure.value)
     assert "overpass-api.de: timed out" in message
     assert "maps.mail.ru: HTTP 504, 504 Gateway Time-out" in message
@@ -461,7 +464,7 @@ def test_overpass_names_every_failed_server(monkeypatch):
 def test_overpass_stops_when_the_query_is_rejected(monkeypatch):
     from urllib.error import HTTPError
 
-    from motor_lab import route_import
+    from motor_lab.map_import import overpass
 
     attempts = []
 
@@ -469,10 +472,10 @@ def test_overpass_stops_when_the_query_is_rejected(monkeypatch):
         attempts.append(request.full_url)
         raise HTTPError(request.full_url, 400, "Bad Request", {}, BytesIO(b""))
 
-    monkeypatch.setattr(route_import, "urlopen", open_request)
+    monkeypatch.setattr(overpass, "urlopen", open_request)
     with pytest.raises(ImportFailed, match="HTTP 400, empty response"):
-        route_import.fetch_overpass([42])
-    assert attempts == [route_import.OVERPASS_SERVERS[0][0]]
+        overpass.fetch_overpass([42])
+    assert attempts == [overpass.OVERPASS_SERVERS[0][0]]
 
 
 def test_overpass_failure_recovers_an_exact_saved_route(tmp_path):
@@ -598,7 +601,7 @@ def test_elevation_is_sampled_at_dem_resolution_and_interpolated():
 
 def test_long_route_elevation_is_capped_and_spread_evenly(monkeypatch):
     # A 2 km route with a 5-point cap stands in for a route over 54 km.
-    monkeypatch.setattr("motor_lab.route_import.ELEVATION_MAX_POINTS", 5)
+    monkeypatch.setattr("motor_lab.map_import.importer.ELEVATION_MAX_POINTS", 5)
     route, asked, gaps = elevation_requests()
     assert len(asked) == 5
     assert gaps == pytest.approx(route.length_m / 4, rel=0.03)
@@ -616,19 +619,20 @@ def test_import_without_departure_skips_weather():
 
 
 def test_map_preview_reuses_road_path_for_import(monkeypatch):
-    from motor_lab import route_import
+    from motor_lab.map_import import importer, osrm
 
     fake = fake_provider()
-    monkeypatch.setattr(route_import, "fetch_json", fake)
-    route_import.requested_path.cache_clear()
+    for module in (importer, osrm):
+        monkeypatch.setattr(module, "fetch_json", fake)
+    osrm.requested_path.cache_clear()
     try:
-        preview = route_import.preview_route(START, END)
+        preview = osrm.preview_route(START, END)
         assert len(fake.calls) == 1
-        route, _ = route_import.import_route(START, END, fetch=fake)
+        route, _ = importer.import_route(START, END, fetch=fake)
         assert route.track == preview
         assert len([url for url in fake.calls if "router" in url]) == 1
     finally:
-        route_import.requested_path.cache_clear()
+        osrm.requested_path.cache_clear()
 
 
 def test_provider_errors_are_reported():
@@ -648,7 +652,7 @@ MINUTELY = (
 
 def test_rate_limited_elevation_waits_a_minute_and_retries(monkeypatch):
     waits, notes = [], []
-    monkeypatch.setattr("motor_lab.route_import.sleep", waits.append)
+    monkeypatch.setattr("motor_lab.map_import.web.sleep", waits.append)
     provider, refused = fake_provider(), []
 
     def throttled(url, params):
@@ -673,7 +677,7 @@ def test_rate_limited_elevation_waits_a_minute_and_retries(monkeypatch):
 
 def test_rate_limit_that_persists_fails_the_import(monkeypatch):
     waits = []
-    monkeypatch.setattr("motor_lab.route_import.sleep", waits.append)
+    monkeypatch.setattr("motor_lab.map_import.web.sleep", waits.append)
     provider = fake_provider()
 
     def throttled(url, params):
@@ -689,7 +693,7 @@ def test_rate_limit_that_persists_fails_the_import(monkeypatch):
 @pytest.mark.parametrize("quota", ["Hourly", "Daily"])
 def test_a_spent_quota_fails_at_once(monkeypatch, quota):
     waits = []
-    monkeypatch.setattr("motor_lab.route_import.sleep", waits.append)
+    monkeypatch.setattr("motor_lab.map_import.web.sleep", waits.append)
     provider = fake_provider()
 
     def spent(url, params):
@@ -705,7 +709,8 @@ def test_a_spent_quota_fails_at_once(monkeypatch, quota):
 def test_http_429_is_reported_as_a_rate_limit(monkeypatch):
     from urllib.error import HTTPError
 
-    from motor_lab.route_import import ELEVATION_URL, fetch_json
+    from motor_lab.map_import.importer import ELEVATION_URL
+    from motor_lab.map_import.web import fetch_json
 
     def refuse(request, timeout):
         raise HTTPError(
@@ -718,7 +723,7 @@ def test_http_429_is_reported_as_a_rate_limit(monkeypatch):
             ),
         )
 
-    monkeypatch.setattr("motor_lab.route_import.urlopen", refuse)
+    monkeypatch.setattr("motor_lab.map_import.web.urlopen", refuse)
     with pytest.raises(RateLimited, match=MINUTELY):
         fetch_json(ELEVATION_URL, {"latitude": "0", "longitude": "0"})
 
@@ -739,7 +744,7 @@ def test_address_search_accepts_pasted_coordinates_without_a_lookup(
     def fetch(url, params):
         raise AssertionError("A coordinate pair needs no geocoder")
 
-    monkeypatch.setattr("motor_lab.route_import.fetch_json", fetch)
+    monkeypatch.setattr("motor_lab.map_import.places.fetch_json", fetch)
     with TestClient(create_app(tmp_path)) as client:
         response = client.post("/api/routes/search", json={"query": pasted})
     assert response.status_code == 200
@@ -767,7 +772,7 @@ def test_address_search_still_looks_up_text_that_is_not_a_coordinate_pair(
         asked.append(params["q"])
         return {"features": []}
 
-    monkeypatch.setattr("motor_lab.route_import.fetch_json", fetch)
+    monkeypatch.setattr("motor_lab.map_import.places.fetch_json", fetch)
     with TestClient(create_app(tmp_path)) as client:
         response = client.post("/api/routes/search", json={"query": text})
     assert response.json()["matches"] == []
@@ -790,7 +795,7 @@ def test_address_search_accepts_pasted_degrees_minutes_seconds(
     def fetch(url, params):
         raise AssertionError("A coordinate pair needs no geocoder")
 
-    monkeypatch.setattr("motor_lab.route_import.fetch_json", fetch)
+    monkeypatch.setattr("motor_lab.map_import.places.fetch_json", fetch)
     with TestClient(create_app(tmp_path)) as client:
         response = client.post("/api/routes/search", json={"query": pasted})
     (match,) = response.json()["matches"]
@@ -818,7 +823,7 @@ def test_address_search_still_looks_up_unusable_degrees_text(
         asked.append(params["q"])
         return {"features": []}
 
-    monkeypatch.setattr("motor_lab.route_import.fetch_json", fetch)
+    monkeypatch.setattr("motor_lab.map_import.places.fetch_json", fetch)
     with TestClient(create_app(tmp_path)) as client:
         response = client.post("/api/routes/search", json={"query": text})
     assert response.json()["matches"] == []

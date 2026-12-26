@@ -1,203 +1,16 @@
-"""Warm engine, fuel-system and longitudinal road-load models."""
+"""Fuel, torque and losses of an engine at any speed and load."""
 
-from dataclasses import dataclass
-from math import pi, sqrt
+from math import pi
 from typing import Any
 
 import numpy as np
 
-from .domain import (
-    POWER_UNITS,
-    RPM_TO_RAD_S,
-    TORQUE_UNITS,
-    CarChassis,
-    Engine,
-    Fuel,
-    FuelInjection,
-    Gearing,
-    LocalRoad,
-    MotorcycleChassis,
-    Numeric,
-    Vehicle,
-)
+from ..units import RPM_TO_RAD_S, Numeric
+from ..vehicles import Fuel
+from ..vehicles.engine import Engine, FuelInjection
+from .torque_curve import TorqueCurve, clamp
 
-G = 9.80665
 AIR_REFERENCE = 101325 / (287.05 * 288.15)
-CURVE_METHOD = "catalog-parabola-v1"
-CURVE_POINTS = 24
-
-
-def clamp(value: float, lower: float, upper: float) -> float:
-    return min(max(value, lower), upper)
-
-
-@dataclass(frozen=True, slots=True)
-class CurvePoint:
-    rpm: float
-    torque_nm: float
-    source: str
-
-
-@dataclass(frozen=True, slots=True)
-class TorqueCurve:
-    points: tuple[CurvePoint, ...]
-    max_torque_nm: float
-    max_power_w: float
-    method: str = CURVE_METHOD
-
-    def at(self, rpm: Numeric) -> Numeric:
-        """Full-load torque, held at the end values outside the curve."""
-        rpms, torques = zip(*((point.rpm, point.torque_nm) for point in self.points))
-        rpm = np.clip(rpm, rpms[0], rpms[-1])
-        return np.minimum(
-            np.minimum(np.interp(rpm, rpms, torques), self.max_torque_nm),
-            self.max_power_w / (rpm * RPM_TO_RAD_S),
-        )
-
-
-def _below_peak_power(
-    rpm: float, engine: Engine, peak_rpm: float, peak_torque: float, torque: float
-) -> float:
-    """Full-load torque between idle and peak power, from the catalog peaks.
-
-    A parabola with its top at peak torque passes through the torque at peak
-    power. Far below its peak a tuned engine holds up better than that, so the
-    curve stays above a line from 60% of the peak torque at idle. A 2.5 L engine
-    that EPA measured (SAE 2015-01-1140, Fig. 4 and 15) follows the higher of
-    the two within 10%.
-    """
-    parabola = peak_torque
-    if engine.peak_power.rpm > peak_rpm:
-        away = (rpm - peak_rpm) / (engine.peak_power.rpm - peak_rpm)
-        parabola -= (peak_torque - torque) * away**2
-    if rpm >= peak_rpm:
-        return parabola
-    line = peak_torque * (
-        1 - 0.4 * (peak_rpm - rpm) / max(peak_rpm - engine.idle_rpm, 1)
-    )
-    return max(parabola, line)
-
-
-def estimate_curve(engine: Engine) -> TorqueCurve:
-    if engine.redline_rpm <= engine.idle_rpm:
-        raise ValueError("Maximum RPM must exceed idle RPM")
-    power, peak = engine.peak_power, engine.peak_torque
-    if (power is None) != (peak is None):
-        raise ValueError(
-            "Enter both catalog peaks or a full-range crankshaft sample series"
-        )
-    points = {}
-
-    def add(rpm: float, torque: float, source: str) -> None:
-        if not engine.idle_rpm <= rpm <= engine.redline_rpm:
-            raise ValueError(
-                f"Crankshaft sample at {rpm:g} RPM is outside the operating range"
-            )
-        if rpm in points:
-            if abs(torque / points[rpm].torque_nm - 1) > 0.01:
-                raise ValueError(f"Conflicting crankshaft samples at {rpm:g} RPM")
-            return
-        points[rpm] = CurvePoint(rpm, torque, source)
-
-    if peak and power:
-        catalog_power = power.value * POWER_UNITS[power.unit]
-        catalog_torque = peak.value * TORQUE_UNITS[peak.unit]
-        at_peak_power = catalog_power / (power.rpm * RPM_TO_RAD_S)
-        add(peak.rpm, catalog_torque, "catalog torque")
-        add(power.rpm, at_peak_power, "catalog power")
-    for sample in engine.samples:
-        add(sample.rpm, sample.torque, "supplied crankshaft sample")
-    if peak and power:
-        for point in points.values():
-            if point.torque_nm > catalog_torque * 1.01 or (
-                point.torque_nm * point.rpm * RPM_TO_RAD_S > catalog_power * 1.01
-            ):
-                raise ValueError(
-                    f"Crankshaft data at {point.rpm:g} RPM exceeds a catalog peak"
-                )
-        points.setdefault(
-            engine.redline_rpm,
-            CurvePoint(
-                engine.redline_rpm,
-                min(
-                    0.68 * catalog_torque,
-                    0.86 * catalog_power / (engine.redline_rpm * RPM_TO_RAD_S),
-                ),
-                "inferred",
-            ),
-        )
-        # Samples replace the estimate over the range they cover.
-        measured = [sample.rpm for sample in engine.samples]
-        for rpm in np.linspace(engine.idle_rpm, power.rpm, CURVE_POINTS):
-            if not measured or not min(measured) <= rpm <= max(measured):
-                torque = min(
-                    _below_peak_power(
-                        float(rpm), engine, peak.rpm, catalog_torque, at_peak_power
-                    ),
-                    catalog_power / (rpm * RPM_TO_RAD_S),
-                )
-                points.setdefault(
-                    float(rpm), CurvePoint(float(rpm), torque, "inferred")
-                )
-    elif engine.idle_rpm not in points or engine.redline_rpm not in points:
-        raise ValueError(
-            "A sample-only curve needs measurements at idle RPM and maximum RPM"
-        )
-    ordered = tuple(points[rpm] for rpm in sorted(points))
-    max_torque = max(point.torque_nm for point in ordered)
-    max_power = max(point.torque_nm * point.rpm * RPM_TO_RAD_S for point in ordered)
-    if not peak:
-        # Linear torque makes power quadratic. Preserve its interior peak for sample-only maps.
-        for a, b in zip(ordered, ordered[1:]):
-            slope = (b.torque_nm - a.torque_nm) / (b.rpm - a.rpm)
-            if slope < 0:
-                apex = clamp((a.rpm - a.torque_nm / slope) / 2, a.rpm, b.rpm)
-                power_at_apex = (
-                    apex * (a.torque_nm + slope * (apex - a.rpm)) * RPM_TO_RAD_S
-                )
-                max_power = max(max_power, power_at_apex)
-    return TorqueCurve(ordered, max_torque, max_power)
-
-
-@dataclass(frozen=True, slots=True)
-class Loads:
-    density: float
-    aero_n: float
-    rolling_n: float
-    grade_n: float
-    normal_n: float
-
-
-def drive_limits(
-    chassis: MotorcycleChassis | CarChassis,
-    normal_n: Numeric,
-    grade_n: Numeric,
-    mass: float,
-    acceleration: Numeric,
-) -> tuple[Numeric, Numeric]:
-    """Traction of the driven wheels and the remaining front normal force, in newtons."""
-    transfer = (
-        (mass * acceleration + grade_n) * chassis.cg_height_m / chassis.wheelbase_m
-    )
-    driven = np.clip(chassis.driven_load_n(normal_n, transfer), 0, normal_n)
-    front = normal_n * (1 - chassis.rear_share) - transfer
-    return chassis.grip_coefficient * driven, front
-
-
-def road_loads(road: LocalRoad, vehicle: Vehicle, speed: float, mass: float) -> Loads:
-    pressure = road.pressure_pa
-    if pressure is None:
-        pressure = 101325 * (1 - 0.0065 * road.elevation_m / 288.15) ** 5.25588
-    density = pressure / (287.05 * road.temperature_k)
-    relative = speed + road.headwind_mps
-    normal = mass * G * sqrt(1 - road.grade_sin**2)
-    return Loads(
-        density,
-        0.5 * density * vehicle.chassis.drag_area_m2 * relative * abs(relative),
-        vehicle.chassis.rolling_coefficient * normal,
-        mass * G * road.grade_sin,
-        normal,
-    )
 
 
 def indicated_efficiency(engine: Engine) -> float:
@@ -232,11 +45,6 @@ def cold_engine_excess(distance_m: float, temperature_k: float) -> float:
     km = distance_m / 1000
     coldness = 0.6474 - 0.0509 * km - (0.00974 - 0.00077 * km) * celsius
     return (0.47 - 0.009 * celsius) * max(0.0, coldness)
-
-
-def gearbox_drag(drivetrain: Gearing, rpm: Numeric) -> Numeric:
-    """Torque lost at the gearbox input whatever the load, in newton metres."""
-    return drivetrain.drag_nm + drivetrain.drag_nm_per_krpm * rpm / 1000
 
 
 class EngineModel:
@@ -393,15 +201,3 @@ class EngineModel:
             where=closed < 1,
         )
         return shaft, np.where(cut, 0.0, load), np.where(cut, 0.0, fuel)
-
-
-def overall_ratios(vehicle: Vehicle) -> tuple[float, ...]:
-    drive = vehicle.drivetrain
-    return tuple(drive.primary_ratio * gear * drive.final_ratio for gear in drive.gears)
-
-
-def rpm_per_mps(vehicle: Vehicle) -> tuple[float, ...]:
-    return tuple(
-        ratio / (vehicle.chassis.wheel_radius_m * RPM_TO_RAD_S)
-        for ratio in overall_ratios(vehicle)
-    )

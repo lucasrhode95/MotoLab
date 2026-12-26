@@ -6,11 +6,14 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from motor_lab.automatic import AutomaticModel, Converter
-from motor_lab.domain import RPM_TO_RAD_S, Route, Settings, Vehicle, parse_vehicle
-from motor_lab.optimizer import solve
-from motor_lab.physics import estimate_curve
+from motor_lab.physics.torque_curve import estimate_curve
+from motor_lab.planning.automatic import AutomaticModel, Converter
+from motor_lab.planning.solve import solve
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import Store
+from motor_lab.units import RPM_TO_RAD_S
+from motor_lab.vehicles import Vehicle, parse_vehicle
 
 
 @pytest.fixture(scope="module")

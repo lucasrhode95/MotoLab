@@ -2,41 +2,43 @@
 
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import lru_cache
 from math import ceil, sqrt
 from typing import Any
 
 import numpy as np
 
-from .cycle_policy import TimedSignal, choose_cycles
-from .domain import (
-    RPM_TO_RAD_S,
-    Band,
-    LocalRoad,
-    Numeric,
-    Route,
-    RouteEvent,
-    RouteLookup,
-    Settings,
-    Vehicle,
+from ..physics.driveline import gearbox_drag, overall_ratios, rpm_per_mps
+from ..physics.engine import EngineModel, cold_engine_excess
+from ..physics.forces import G, Loads, drive_limits, road_loads
+from ..physics.torque_curve import TorqueCurve
+from ..progress import ProgressCallback, StageProgress
+from ..road import Band, LocalRoad, RouteLookup
+from ..route import Route, RouteEvent
+from ..settings import Settings
+from ..units import RPM_TO_RAD_S, Numeric
+from ..vehicles import Vehicle
+from .edges import (
+    WHOLE_ROUTE,
+    Corridor,
+    Edges,
+    Ends,
+    EngineTrace,
+    GridTooLarge,
+    Moves,
+    PlanRow,
+    ShiftPhase,
+    SpeedPairs,
+    Wait,
+    free_edges,
+    join_edges,
 )
+from .lights.cycle import Cycle
+from .lights.events import fixed_wait, light_phases, signal_probability, signal_wait
+from .lights.policy import TimedSignal, choose_cycles
+from .lights.pricing import Signal
 from .mesh import REFERENCE_SPEED_STEP, distance_mesh
-from .physics import (
-    EngineModel,
-    G,
-    Loads,
-    TorqueCurve,
-    cold_engine_excess,
-    drive_limits,
-    gearbox_drag,
-    overall_ratios,
-    road_loads,
-    rpm_per_mps,
-)
-from .progress import ProgressCallback, StageProgress
-from .signal_cycle import Cycle, amber_seconds
-from .signal_policy import Signal
 
 SHIFT_COST_S = 0.25
 MIN_ENGAGED_S = 0.35  # drive left in an interval that holds a whole gear shift
@@ -59,191 +61,6 @@ GLIDE_SEGMENTS = 12
 GLIDE_BATCH = 128
 
 
-def signal_probability(event: RouteEvent, settings: Settings) -> float:
-    if event.probability_closed is not None:
-        return event.probability_closed
-    return 1 - (event.green_share or settings.traffic_light_green_share)
-
-
-def _signal_wait(event: RouteEvent, settings: Settings) -> float:
-    if event.wait_s is not None:
-        return event.wait_s
-    if event.cycle_s is not None:
-        share = event.green_share or settings.traffic_light_green_share
-        return event.cycle_s * (1 - share) / 2
-    return settings.traffic_light_wait_s
-
-
-def _fixed_wait(event: RouteEvent, settings: Settings) -> float:
-    """Seconds stopped at an event that always stops the vehicle."""
-    if event.kind == "traffic_light":
-        return _signal_wait(event, settings)
-    return settings.stop_sign_wait_s if event.wait_s is None else event.wait_s
-
-
-def light_phases(
-    event: RouteEvent, settings: Settings, limit_mps: float | None
-) -> tuple[float, float, float]:
-    """Green, amber and red seconds of a light's cycle."""
-    cycle = event.cycle_s or settings.traffic_light_cycle_s
-    share = event.green_share or settings.traffic_light_green_share
-    amber = event.amber_s or amber_seconds(limit_mps)
-    green = share * cycle
-    red = cycle - green - amber
-    if green < 5 or red < 5:
-        raise ValueError(
-            f"The light at {event.distance_m:g} m needs at least 5 s of green and "
-            f"5 s of red; it has {green:.1f} s and {red:.1f} s"
-        )
-    return green, amber, red
-
-
-# Start and end speeds, then their positions on the speed grid.
-SpeedPairs = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
-
-
-class GridTooLarge(ValueError):
-    """The route graph would exceed the transition limit."""
-
-
-@dataclass(frozen=True, slots=True)
-class Edges:
-    tails: np.ndarray
-    heads: np.ndarray
-    costs: np.ndarray
-    time_s: np.ndarray
-    fuel_kg: np.ndarray
-    load: np.ndarray
-    brake_n: np.ndarray
-    drive_n: np.ndarray
-    span: np.ndarray
-
-    def take(self, selection: np.ndarray | slice) -> "Edges":
-        return Edges(*(getattr(self, name)[selection] for name in EDGE_TYPES))
-
-
-# Distances along a plan and the speeds there.
-Profile = tuple[np.ndarray, np.ndarray]
-
-
-@dataclass(frozen=True, slots=True)
-class Corridor:
-    """Speeds near plans already found, the only ones a finer grid looks at."""
-
-    plans: Sequence[Profile]
-    margin: float  # m/s either side of each plan
-
-    def allows(self, stations: Sequence[float], speeds: np.ndarray) -> np.ndarray:
-        """Which speeds are inside, by station."""
-        inside = np.zeros((len(stations), len(speeds)), dtype=bool)
-        for distances, planned in self.plans:
-            # Speed squared is linear in distance at constant acceleration.
-            centre = np.sqrt(np.interp(stations, distances, planned**2))
-            inside |= abs(speeds - centre[:, None]) <= self.margin + 1e-9
-        return inside
-
-
-def _free_edges(tails: np.ndarray, heads: np.ndarray, span: int = 0) -> Edges:
-    """Changes of state that take no time and no fuel."""
-    zeros = np.zeros(len(tails))
-    return Edges(tails, heads, zeros, zeros, zeros, zeros, zeros, zeros, zeros + span)
-
-
-@dataclass(frozen=True, slots=True)
-class State:
-    """Speed and gear at one end of a stretch. A negative gear means declutched."""
-
-    speed_mps: float
-    gear: int
-
-
-# Where a stretch of a longer route must begin and end. None leaves it free.
-Ends = tuple[State | None, State | None]
-WHOLE_ROUTE: Ends = (None, None)
-
-
-@dataclass(frozen=True, slots=True)
-class Wait:
-    """Time stopped at an event, and the fuel it burns."""
-
-    seconds: float
-    fuel_kg: float
-    engine_off: bool
-
-
-@dataclass(frozen=True, slots=True)
-class ShiftPhase:
-    """One interval of a gear change that crosses several of them."""
-
-    click_at_s: float | None = None
-    sync_s: float = 0.0
-    heat_j: float = 0.0
-    locks_at_s: float | None = None  # when the clutch closes, if it does here
-    # Free engine speed over the open part. Only for shifts from gear to gear:
-    # a glide idles instead.
-    crank_rpm: tuple[float, float] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class PlanRow:
-    """One control interval of a plan. A negative gear means declutched.
-
-    ``time_s`` and ``fuel_kg`` include the wait at the start of the interval.
-    """
-
-    index: int
-    v0: float
-    v1: float
-    previous_gear: int
-    gear: int
-    time_s: float
-    fuel_kg: float
-    load: float
-    brake_n: float
-    drive_n: float
-    phase: ShiftPhase | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class EngineTrace:
-    """What the engine, clutch and gears do over one interval of a plan."""
-
-    gear: int
-    clutch: bool  # engine locked to the gearbox by the clutch or the converter
-    shifting: bool  # clutch open, on the way to another gear
-    rpm: float
-    points: list[tuple[float, float, bool]]  # time, engine speed, locked
-    shifts: list[tuple[float, int]]  # time and new gear
-    slip_s: float  # clutch or converter slipping
-    slip_j: float
-    hold_s: float = 0.0  # the vehicle still stands while the engine spins up
-    launch_rpm: float | None = None
-
-
-EDGE_TYPES = {
-    "tails": np.int32,
-    "heads": np.int32,
-    "costs": np.float64,
-    "time_s": np.float64,
-    "fuel_kg": np.float64,
-    "load": np.float32,
-    "brake_n": np.float64,
-    "drive_n": np.float64,
-    "span": np.int16,
-}
-
-
-def _join_edges(blocks: Sequence[Edges]) -> Edges:
-    return Edges(
-        *[
-            np.concatenate([getattr(block, name) for block in blocks]).astype(
-                kind, copy=False
-            )
-            for name, kind in EDGE_TYPES.items()
-        ]
-    )
-
-
 def _positive_moments(a: Numeric, b: Numeric) -> tuple[Numeric, Numeric]:
     """Mean and mean square of the positive part of a linear interval."""
     low, high = np.minimum(a, b), np.maximum(a, b)
@@ -254,25 +71,6 @@ def _positive_moments(a: Numeric, b: Numeric) -> tuple[Numeric, Numeric]:
     return portion * (first + last) / 2, portion * (
         first**2 + first * last + last**2
     ) / 3
-
-
-@dataclass(frozen=True, slots=True)
-class Moves:
-    """Speed changes over one interval, and what the road asks of each."""
-
-    v0: np.ndarray
-    v1: np.ndarray
-    rows: np.ndarray  # positions of v0 and v1 on the speed grid
-    cols: np.ndarray
-    acceleration: np.ndarray
-    force: np.ndarray  # push the wheels must give, negative to slow down
-    traction: np.ndarray
-    front: np.ndarray
-    duration: np.ndarray
-    allowed: np.ndarray
-    base_cost: np.ndarray  # everything but fuel, brakes and engine use
-    brake_capacity: float
-    capacity: np.ndarray  # grip left in a curve; infinite on a straight
 
 
 class RouteModel:
@@ -472,13 +270,13 @@ class RouteModel:
             90
             + self.route.length / 2
             + sum(
-                _fixed_wait(event, settings)
+                fixed_wait(event, settings)
                 for event in self.route.events
                 if event.always_stops
             )
             + sum(
                 max(
-                    _signal_wait(event, settings),
+                    signal_wait(event, settings),
                     event.cycle_s or settings.traffic_light_cycle_s,
                 )
                 for event in signals
@@ -527,7 +325,7 @@ class RouteModel:
             wait = None
             if departure is not None and departure.always_stops:
                 wait = self._stop_fuel(
-                    _fixed_wait(departure, settings), loads.density, burn
+                    fixed_wait(departure, settings), loads.density, burn
                 )
                 self.waits[index] = wait
             self.segments.append(
@@ -612,7 +410,7 @@ class RouteModel:
                 bisect_left(self.stations, reveal),
                 station,
                 signal_probability(timing, settings),
-                _signal_wait(timing, settings),
+                signal_wait(timing, settings),
             )
             limit = self.route.authored_band_at(np.nextafter(timing.distance_m, 0.0))[2]
             follows = None
@@ -1072,7 +870,7 @@ class RouteModel:
         stage.finish()
         if not blocks:
             return None
-        glides = _join_edges(blocks)
+        glides = join_edges(blocks)
         order = np.argsort(glides.tails // self.layer_size, kind="stable")
         return glides.take(order)
 
@@ -2198,7 +1996,7 @@ class RouteModel:
                 starting,
             )
         )
-        return self._after_wait(_join_edges(blocks), wait)
+        return self._after_wait(join_edges(blocks), wait)
 
     def _after_wait(self, edges: Edges, wait: Wait | None) -> Edges:
         """Edges that leave a stop, with the time and fuel of the wait."""
@@ -2241,7 +2039,7 @@ class RouteModel:
                 np.arange(len(self.launch_rpms)), self.source % self.speed_count
             )
             reachable[0, starts] = True
-            blocks.append(_free_edges(np.full(len(starts), self.source), starts))
+            blocks.append(free_edges(np.full(len(starts), self.source), starts))
         # Steady stretches repeat the same interval.
         shared_segment = lru_cache(maxsize=12)(self._grid_segment)
         # The size projection needs only the glides that start in its first
@@ -2262,7 +2060,7 @@ class RouteModel:
                     rest = self.all_glides(projected, progress=progress)
                     if rest is not None:
                         # Later glides start later, so the tails stay in order.
-                        glides = rest if glides is None else _join_edges([glides, rest])
+                        glides = rest if glides is None else join_edges([glides, rest])
                         glide_layers = glides.tails // size
                 graph.advance(index)
             active_nodes = np.flatnonzero(reachable[index, : self.physical_nodes])
@@ -2281,7 +2079,7 @@ class RouteModel:
                 if len(sources):
                     tails = np.repeat(sources, len(targets)) + index * size
                     heads = np.tile(targets, len(sources)) + index * size
-                    blocks.append(_free_edges(tails, heads))
+                    blocks.append(free_edges(tails, heads))
                     reachable[index, targets] = True
             if self.launch_nodes > self.physical_nodes:
                 # Share each unpowered edge between coupled and already-open
@@ -2291,7 +2089,7 @@ class RouteModel:
                 )
                 reachable[index, coast_nodes] = True
                 blocks.append(
-                    _free_edges(active_nodes + index * size, coast_nodes + index * size)
+                    free_edges(active_nodes + index * size, coast_nodes + index * size)
                 )
                 transition_count += len(active_nodes)
             block = shared_segment(
@@ -2355,8 +2153,8 @@ class RouteModel:
             self.unreachable_reason = self.describe_gap(final - 1)
             return None
         terminal = np.flatnonzero(arrivals) + final * size
-        blocks.append(_free_edges(terminal, np.full(len(terminal), self.sink), span=1))
-        return _join_edges(blocks)
+        blocks.append(free_edges(terminal, np.full(len(terminal), self.sink), span=1))
+        return join_edges(blocks)
 
     def describe_gap(self, index: int) -> str:
         left, right = self.stations[index : index + 2]

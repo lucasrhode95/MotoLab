@@ -5,12 +5,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from motor_lab.cycle_kernel import NO_HANDOVER, Clocks, relax
-from motor_lab.cycle_policy import CyclePolicy, TimedSignal, choose_cycles
-from motor_lab.domain import Route, Settings
-from motor_lab.optimizer import replay_cycle_draw, solve
-from motor_lab.physics import estimate_curve
-from motor_lab.signal_cycle import (
+from motor_lab.physics.torque_curve import estimate_curve
+from motor_lab.planning.lights.cycle import (
     AMBER,
     AMBER_GO,
     GREEN,
@@ -20,7 +16,13 @@ from motor_lab.signal_cycle import (
     advance,
     amber_decision,
 )
-from motor_lab.signal_policy import PolicyGraph, Signal
+from motor_lab.planning.lights.kernel import NO_HANDOVER, Clocks, relax
+from motor_lab.planning.lights.policy import CyclePolicy, TimedSignal, choose_cycles
+from motor_lab.planning.lights.pricing import PolicyGraph, Signal
+from motor_lab.planning.replay import replay_draw
+from motor_lab.planning.solve import solve
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import BUILTIN, Store
 
 
@@ -174,11 +176,9 @@ def test_cycle_replay_calibration_and_red_to_green(tmp_path):
     for key, value in result["signal_spread"]["mean"].items():
         assert value == pytest.approx(result["expected"][key], rel=0.01)
     curve = estimate_curve(vehicle.engine)
-    traces = [
-        replay_cycle_draw(result, i, route, vehicle, settings, curve) for i in range(8)
-    ]
+    traces = [replay_draw(result, i, route, vehicle, settings, curve) for i in range(8)]
     assert [trace["signal_seed"] for trace in traces] == list(range(8))
-    subset = replay_cycle_draw(result, 2, route, vehicle, settings, curve, draws=3)
+    subset = replay_draw(result, 2, route, vehicle, settings, curve, draws=3)
     assert subset["signal_seed"] == 2
     assert subset["signal_spread"]["draws"] == 3
     assert subset["signal_spread"]["mean"]["travel_time_s"] == pytest.approx(

@@ -22,13 +22,16 @@ import yaml
 from filelock import FileLock
 from pydantic import ValidationError
 
-from .domain import Draft, Route, RouteLookup, Vehicle, parse_vehicle
-from .mesh import grid_route
-from .optimizer import MODEL_VERSION, OPTIMIZER_VERSION
-from .physics import CURVE_METHOD, CurvePoint, TorqueCurve, estimate_curve
+from .map_import.osrm import join_legs
+from .physics.torque_curve import CURVE_METHOD, CurvePoint, TorqueCurve, estimate_curve
+from .planning.mesh import grid_route
+from .planning.solve import MODEL_VERSION, OPTIMIZER_VERSION
+from .planning.stretches import solve_trip
 from .progress import ProgressCallback
-from .route_import import join_legs
-from .stretches import solve_trip
+from .road import RouteLookup
+from .route import Route
+from .settings import Draft
+from .vehicles import Vehicle, parse_vehicle
 
 BUILTIN = "haojue-chopper-road-150"
 BUILTIN_VEHICLES = (

@@ -7,12 +7,21 @@ from json import dumps
 import numpy as np
 import pytest
 
-from motor_lab import stretches
-from motor_lab.domain import Route, RouteLookup, Settings, Vehicle
-from motor_lab.optimizer import solve
-from motor_lab.physics import estimate_curve
+from motor_lab.physics.torque_curve import estimate_curve
+from motor_lab.planning import stretches
+from motor_lab.planning.solve import solve
+from motor_lab.planning.stretches import (
+    Stretch,
+    cut_route,
+    find_cuts,
+    replay_trip,
+    solve_trip,
+)
+from motor_lab.road import RouteLookup
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import Store
-from motor_lab.stretches import Stretch, cut_route, find_cuts, replay_trip, solve_trip
+from motor_lab.vehicles import Vehicle
 
 QUICK = Settings(speed_step_mps=1, signal_draws=200, initial_fuel_l=5)
 

@@ -9,19 +9,12 @@ from typing import Any
 
 import numpy as np
 
-from .domain import RPM_TO_RAD_S, AutomaticGearbox, Numeric
-from .physics import G, Loads, TorqueCurve
-from .route_model import (
-    GLIDE_SEGMENTS,
-    STOP_SPEED,
-    Edges,
-    EngineTrace,
-    PlanRow,
-    RouteModel,
-    SpeedPairs,
-    Wait,
-    _join_edges,
-)
+from ..physics.forces import G, Loads
+from ..physics.torque_curve import TorqueCurve
+from ..units import RPM_TO_RAD_S, Numeric
+from ..vehicles.gearbox import AutomaticGearbox
+from .edges import Edges, EngineTrace, PlanRow, SpeedPairs, Wait, join_edges
+from .route_model import GLIDE_SEGMENTS, STOP_SPEED, RouteModel
 
 # A GM 6T40 converter measured by the EPA (SAE 2015-01-1140, Fig. 7). By speed
 # ratio (gearbox over engine speed): torque multiplication, then engine speed for
@@ -367,7 +360,7 @@ class AutomaticModel(RouteModel):
                     np.ones(len(held)),
                 )
             )
-        return self._after_wait(_join_edges(blocks), wait)
+        return self._after_wait(join_edges(blocks), wait)
 
     def _redline(self) -> float:
         # A shift lands at the end of its interval, so allow a small overshoot.

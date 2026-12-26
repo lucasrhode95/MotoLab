@@ -6,11 +6,12 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from motor_lab.cycle_policy import CyclePolicy, TimedSignal, choose_cycles
-from motor_lab.domain import Route, Settings
-from motor_lab.optimizer import solve
-from motor_lab.signal_cycle import Cycle
-from motor_lab.signal_policy import PolicyGraph, Signal
+from motor_lab.planning.lights.cycle import Cycle
+from motor_lab.planning.lights.policy import CyclePolicy, TimedSignal, choose_cycles
+from motor_lab.planning.lights.pricing import PolicyGraph, Signal
+from motor_lab.planning.solve import solve
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import BUILTIN, Store, default_draft, simulated_route
 
 

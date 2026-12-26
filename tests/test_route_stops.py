@@ -7,18 +7,15 @@ from test_route_import import END, START, fake_provider
 from test_speed_band import finished
 
 from motor_lab import api as api_module
-from motor_lab import route_import
 from motor_lab.api import create_app
-from motor_lab.domain import Settings
-from motor_lab.optimizer import solve
-from motor_lab.route_import import (
-    ImportFailed,
-    Stop,
-    haversine,
-    import_route,
-    join_legs,
-    preview_route,
-)
+from motor_lab.map_import import importer, osrm
+from motor_lab.map_import.geometry import haversine
+from motor_lab.map_import.importer import import_route
+from motor_lab.map_import.osrm import join_legs, preview_route
+from motor_lab.map_import.places import Stop
+from motor_lab.map_import.web import ImportFailed
+from motor_lab.planning.solve import solve
+from motor_lab.settings import Settings
 from motor_lab.storage import BUILTIN, Store
 
 # The fake road has 41 points 0.0005° apart. Stops sit on road points.
@@ -216,8 +213,9 @@ def test_stops_need_room_from_each_other_and_from_the_ends(stops):
 
 def test_the_preview_goes_through_the_stops_and_matches_the_import(monkeypatch):
     fake = multi_leg(fake_provider())
-    monkeypatch.setattr(route_import, "fetch_json", fake)
-    route_import.requested_path.cache_clear()
+    for module in (importer, osrm):
+        monkeypatch.setattr(module, "fetch_json", fake)
+    osrm.requested_path.cache_clear()
     try:
         preview = preview_route(START, END, STOPS)
         assert fake.waypoints == [4]
@@ -228,7 +226,7 @@ def test_the_preview_goes_through_the_stops_and_matches_the_import(monkeypatch):
         # The import reuses the preview's road path.
         assert fake.waypoints == [4]
     finally:
-        route_import.requested_path.cache_clear()
+        osrm.requested_path.cache_clear()
 
 
 def test_the_planned_trip_halts_at_each_stop_for_its_wait(tmp_path):

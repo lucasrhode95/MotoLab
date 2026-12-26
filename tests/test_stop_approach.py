@@ -9,8 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from motor_lab.domain import Route, Settings
-from motor_lab.optimizer import solve
+from motor_lab.planning.solve import solve
+from motor_lab.route import Route
+from motor_lab.settings import Settings
 from motor_lab.storage import BUILTIN, Store
 
 DATA = Path(__file__).parent / "data" / "light_on_limit_change.json"
