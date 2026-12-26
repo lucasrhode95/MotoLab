@@ -16,42 +16,23 @@ from ..vehicles.gearbox import AutomaticGearbox
 from .edges import Edges, EngineTrace, Interval, PlanRow, SpeedPairs, join_edges
 from .route_model import GLIDE_SEGMENTS, STOP_SPEED, RouteModel
 
-# A GM 6T40 converter measured by the EPA (SAE 2015-01-1140, Fig. 7). By speed
-# ratio (gearbox over engine speed): torque multiplication, then engine speed for
-# a given engine torque relative to a car held still.
-SPEED_RATIO = np.array(
-    [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.925, 0.95, 0.96, 0.98]
-)
-MULTIPLICATION = np.array(
-    [1.81, 1.72, 1.63, 1.54, 1.45, 1.36, 1.27, 1.19, 1.1, 1.03, 1, 1, 1, 1, 1]
-)
-RELATIVE_SPEED = np.array(
-    [1, 1, 1, 0.98, 0.98, 0.965, 0.96, 0.96, 0.975, 1.01, 1.12, 1.24, 1.63, 1.89, 3.5]
-)
-# The same gearbox's shift map (Fig. 2) with road speed turned into gearbox input
-# speed, as a share of the engine speed at peak power. Shifts up at or above the
-# first line and down below the second.
-PEDAL = np.array([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
-SHIFT_UP = np.array([0.27, 0.29, 0.47, 0.77, 0.93, 1.0])
-SHIFT_DOWN = np.array([0.175, 0.175, 0.26, 0.44, 0.55, 0.60])
-# Pedal position against engine power (Fig. 17): 8% to get going, then linear.
-PEDAL_AT_NO_LOAD = 0.08
-
 
 class Converter:
     """Fluid coupling that multiplies torque while the engine turns faster."""
 
     def __init__(self, gearbox: AutomaticGearbox, curve: TorqueCurve):
-        extra = (MULTIPLICATION - 1) / (MULTIPLICATION[0] - 1)
-        self.multiplication = 1 + (gearbox.stall_torque_ratio - 1) * extra
+        self.ratios, gain, relative_speed = np.array(
+            [(p.speed_ratio, p.gain_share, p.engine_speed) for p in gearbox.converter]
+        ).T
+        self.multiplication = 1 + (gearbox.stall_torque_ratio - 1) * gain
         # Held still at full throttle, the engine settles at the stall speed.
         stall = gearbox.stall_rpm * RPM_TO_RAD_S
         self.capacity = (
-            float(curve.at(gearbox.stall_rpm)) / stall**2 / RELATIVE_SPEED**2
+            float(curve.at(gearbox.stall_rpm)) / stall**2 / relative_speed**2
         )
         # Engine and gearbox speed for one unit of gearbox torque.
         self._engine = 1 / np.sqrt(self.multiplication * self.capacity)
-        self._gearbox = SPEED_RATIO * self._engine
+        self._gearbox = self.ratios * self._engine
 
     def drive(self, speed: Numeric, torque: Numeric) -> tuple[Numeric, Numeric]:
         """Engine speed and torque that give this gearbox speed and torque.
@@ -61,18 +42,18 @@ class Converter:
         root = np.sqrt(np.maximum(torque, 1e-9))
         engine = np.maximum(
             root * np.interp(speed / root, self._gearbox, self._engine),
-            speed / SPEED_RATIO[-1],
+            speed / self.ratios[-1],
         )
         ratio = speed / engine
-        return engine, torque / np.interp(ratio, SPEED_RATIO, self.multiplication)
+        return engine, torque / np.interp(ratio, self.ratios, self.multiplication)
 
     def creep(self, speed: Numeric, engine: float) -> tuple[Numeric, Numeric]:
         """Gearbox and engine torque while the engine holds its idle speed."""
         ratio = np.clip(speed / engine, 0, 1)
         # The last measured point carries almost nothing; it fades to zero at 1.
-        capacity = np.interp(ratio, np.r_[SPEED_RATIO, 1], np.r_[self.capacity, 0])
+        capacity = np.interp(ratio, np.r_[self.ratios, 1], np.r_[self.capacity, 0])
         load = capacity * engine**2
-        return load * np.interp(ratio, SPEED_RATIO, self.multiplication), load
+        return load * np.interp(ratio, self.ratios, self.multiplication), load
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +79,10 @@ class AutomaticModel(RouteModel):
     def _set_gearbox(self) -> None:
         self.clutch_torque_limit = float("inf")
         self.launch_rpms = ()
-        self.converter = Converter(self.vehicle.drivetrain, self.curve)
+        gearbox = self.vehicle.drivetrain
+        self.converter = Converter(gearbox, self.curve)
+        shifts = [(point.pedal, point.up, point.down) for point in gearbox.shift_map]
+        self.pedals, self.shift_up, self.shift_down = np.array(shifts).T
         self.rated_rpm = rated_rpm(self.vehicle.engine, self.curve)
 
     def _starting_gear(self) -> int:
@@ -136,9 +120,10 @@ class AutomaticModel(RouteModel):
         factors = np.array(self.rpm_factors)
         rpm = speed * factors[:, None]
         each = np.arange(len(speed))
-        up = np.interp(pedal, PEDAL, SHIFT_UP) * self.rated_rpm
-        up = np.minimum(up, 0.97 * self.vehicle.engine.redline_rpm)
-        down = np.interp(pedal, PEDAL, SHIFT_DOWN) * self.rated_rpm
+        up = np.interp(pedal, self.pedals, self.shift_up) * self.rated_rpm
+        limit = self.vehicle.drivetrain.upshift_redline_share
+        up = np.minimum(up, limit * self.vehicle.engine.redline_rpm)
+        down = np.interp(pedal, self.pedals, self.shift_down) * self.rated_rpm
         chosen = gear.copy()
         for _ in range(len(factors) - 1):
             chosen += (chosen < len(factors)) & (rpm[chosen - 1, each] >= up)
@@ -163,9 +148,8 @@ class AutomaticModel(RouteModel):
         """Accelerator position, which follows the power asked for."""
         limit = self.curve.max_power_w * self.vehicle.drivetrain.efficiency
         share = np.clip(force * speed / limit, 0, 1)
-        return np.where(
-            force > 0, PEDAL_AT_NO_LOAD + (1 - PEDAL_AT_NO_LOAD) * share, 0.0
-        )
+        least = self.vehicle.drivetrain.pedal_at_no_load
+        return np.where(force > 0, least + (1 - least) * share, 0.0)
 
     def _force(
         self, road: dict[str, Any], v0: Numeric, v1: Numeric
@@ -224,7 +208,9 @@ class AutomaticModel(RouteModel):
 
         # Locked, both turn together.
         gearbox = self.vehicle.drivetrain
-        locked = (np.asarray(gear) > 1) & (v0 * factor >= gearbox.lockup_rpm)
+        locked = (np.asarray(gear) >= gearbox.lockup_from_gear) & (
+            v0 * factor >= gearbox.lockup_rpm
+        )
         spin_up = inertia * ratio * acceleration
         shaft_demand = np.where(locked, demand + spin_up, load_torque)
         rpm = np.where(
@@ -383,7 +369,7 @@ class AutomaticModel(RouteModel):
         # from the one they lead to.
         rpm = self.speeds * np.array(self.rpm_factors)[:, None]
         settled = rpm <= self._redline()
-        settled[1:] &= rpm[1:] >= SHIFT_DOWN[0] * self.rated_rpm
+        settled[1:] &= rpm[1:] >= self.shift_down[0] * self.rated_rpm
         prior, column = np.nonzero(settled & (self.speeds >= 1))
         offset, chosen = np.nonzero(self.allowed[first:last, column])
         start, prior, column = first + offset, prior[chosen] + 1, column[chosen]

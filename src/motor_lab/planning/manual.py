@@ -123,7 +123,7 @@ class ManualModel(ManualMotion):
             (v0 * factor <= engine.redline_rpm)
             & (v1 * factor <= engine.redline_rpm)
             & ((v0 * factor >= engine.idle_rpm) | (force <= 0))
-            & ((rpm >= 1.15 * engine.idle_rpm) | (force <= 0) | (gear == 1))
+            & ((rpm >= engine.pull_rpm) | (force <= 0) | (gear == 1))
         )
         if not usable_rpm.any():
             return
@@ -147,7 +147,7 @@ class ManualModel(ManualMotion):
             if shifting:
                 # Leave a complete engagement interval before another
                 # spatial control boundary, especially near a standing start.
-                valid &= v0 * factor >= 1.15 * engine.idle_rpm
+                valid &= v0 * factor >= engine.pull_rpm
                 valid &= engaged >= MIN_ENGAGED_S
             required = np.divide(
                 force + work / length, share, out=np.zeros_like(force), where=share > 0
@@ -311,7 +311,7 @@ class ManualModel(ManualMotion):
         """Glides or, with ``pull``, full-throttle runs. See ``all_glides``."""
         engine = self.vehicle.engine
         count, size = len(self.intervals), self.layer_size
-        lowest_rpm = engine.idle_rpm * (1.15 if pull else 1)
+        lowest_rpm = engine.pull_rpm if pull else engine.idle_rpm
 
         def rpm_ok(speed: np.ndarray, mode: np.ndarray) -> np.ndarray:
             rpm = speed * self.mode_factor[mode]
@@ -458,7 +458,7 @@ class ManualModel(ManualMotion):
                 delay, work, _, _ = self.engagement(gear, speed, prior)
                 k = np.flatnonzero(
                     (speed >= 1)
-                    & (np.minimum(before, after) >= 1.15 * engine.idle_rpm)
+                    & (np.minimum(before, after) >= engine.pull_rpm)
                     & (np.maximum(before, after) <= engine.redline_rpm)
                     # A longer interval holds the whole shift: see _segment.
                     & (
@@ -622,7 +622,7 @@ class ManualModel(ManualMotion):
         for gear in range(1, self.gear_count + 1):
             delay, work, _, _ = self.engagement(gear, end_speed, None)
             rpm = end_speed * self.rpm_factors[gear - 1]
-            valid = (rpm >= vehicle.engine.idle_rpm * 1.15) & (
+            valid = (rpm >= vehicle.engine.pull_rpm) & (
                 rpm <= vehicle.engine.redline_rpm
             )
             # The wheel supplies the synchronization work in the final interval.

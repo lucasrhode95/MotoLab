@@ -1,0 +1,74 @@
+# Where a new vehicle starts in the form: rounded figures of a small one. Parts of
+# the drivetrain and the fuel system also come from here when you switch to them.
+- schema_version: 4
+  kind: motorcycle
+  name: New motorcycle
+  engine:
+    displacement_cc: 150
+    cylinders: 1
+    compression_ratio: 9.5
+    idle_rpm: 1500
+    redline_rpm: 9500
+    peak_power: {value: 12, unit: cv, rpm: 8000}
+    peak_torque: {value: 1.2, unit: kgf_m, rpm: 6000}
+    fuel_system: {kind: carburetor}
+    crank_inertia_kg_m2: 0.006
+    accessory_power_w: 100
+  drivetrain:
+    kind: manual
+    primary_ratio: 3.3
+    final_ratio: 3
+    gears: [3, 1.9, 1.45, 1.17, 0.96]
+    efficiency: 0.91
+    clutch_capacity_nm: 16
+  chassis:
+    reference_mass_kg: 125
+    tank_l: 10
+    wheel_inertia_kg_m2: 0.7
+    wheel_radius_m: 0.28
+    rear_share: 0.55
+    cg_height_m: 0.6
+    wheelbase_m: 1.3
+    drag_area_m2: 0.6
+    rolling_coefficient: 0.015
+    grip_coefficient: 0.75
+    brake_limit_mps2: 6
+- schema_version: 4
+  kind: car
+  name: New car
+  engine:
+    displacement_cc: 1600
+    cylinders: 4
+    compression_ratio: 11
+    idle_rpm: 750
+    redline_rpm: 6500
+    peak_power: {value: 120, unit: cv, rpm: 6000}
+    peak_torque: {value: 16, unit: kgf_m, rpm: 4500}
+    fuel_system: {kind: injection, fuel_cut_rpm: 1400}
+    crank_inertia_kg_m2: 0.12
+    accessory_power_w: 450
+  drivetrain:
+    kind: manual
+    primary_ratio: 1
+    final_ratio: 3.8
+    gears: [3.8, 2.05, 1.4, 1.03, 0.84]
+    efficiency: 0.95
+    drag_nm: 1
+    drag_nm_per_krpm: 0.3
+    shift_time_s: 0.4
+    clutch_capacity_nm: 240
+    clutch_engage_s: 0.1
+  chassis:
+    reference_mass_kg: 1050
+    reference_fuel_l: 45
+    tank_l: 50
+    wheel_inertia_kg_m2: 3.6
+    wheel_radius_m: 0.3
+    rear_share: 0.4
+    cg_height_m: 0.5
+    wheelbase_m: 2.5
+    drag_area_m2: 0.7
+    rolling_coefficient: 0.011
+    grip_coefficient: 0.85
+    brake_limit_mps2: 8
+    drive_axle: front

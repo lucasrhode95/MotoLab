@@ -32,6 +32,8 @@ from .road import RouteLookup
 from .route import Route
 from .settings import Draft
 from .vehicles import Vehicle, parse_vehicle
+from .vehicles.engine import Carburetor, FuelInjection
+from .vehicles.gearbox import AutomaticGearbox, Gearing
 
 BUILTIN = "haojue-chopper-road-150"
 BUILTIN_VEHICLES = (
@@ -428,6 +430,18 @@ class Store:
             except (ValidationError, ValueError, FileNotFoundError) as exc:
                 records.append({"id": path.stem, "error": str(exc)})
         return records
+
+    def starters(self) -> dict[str, list[Any]]:
+        """Vehicles and parts a new profile starts from."""
+        rows = yaml.safe_load(DATA.joinpath("starters.yaml").read_text("utf-8"))
+        vehicles = [parse_vehicle(row) for row in rows]
+        car = vehicles[-1].drivetrain
+        shared = car.model_dump(include=set(Gearing.model_fields))
+        return {
+            "vehicles": vehicles,
+            "fuel_systems": [Carburetor(), FuelInjection()],
+            "gearboxes": [car, AutomaticGearbox(kind="automatic", **shared)],
+        }
 
     def save_vehicle(self, vehicle: Vehicle, key: str | None = None) -> dict[str, Any]:
         estimate_curve(vehicle.engine)

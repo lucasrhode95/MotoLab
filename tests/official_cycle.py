@@ -12,7 +12,7 @@ from motor_lab.physics.driveline import gearbox_drag, overall_ratios, rpm_per_mp
 from motor_lab.physics.engine import AIR_REFERENCE, EngineModel, cold_engine_excess
 from motor_lab.physics.forces import G, drive_limits
 from motor_lab.physics.torque_curve import estimate_curve
-from motor_lab.planning.automatic import SPEED_RATIO, AutomaticModel, Converter
+from motor_lab.planning.automatic import AutomaticModel, Converter
 from motor_lab.route import Route
 from motor_lab.settings import Settings
 from motor_lab.units import RPM_TO_RAD_S
@@ -99,7 +99,10 @@ def _consumption(
         steps = np.cumsum((trace[1:] + trace[:-1]) / 2)
         fuel = 0.0
         for _ in range(repeats):
-            extra = [cold_engine_excess(driven + d, 296.15) for d in steps]
+            extra = [
+                cold_engine_excess(vehicle.engine.cold_start, driven + d, 296.15)
+                for d in steps
+            ]
             fuel += float(warm @ (1 + cold * np.array(extra)))
             driven += steps[-1]
         totals.append((fuel, repeats * steps[-1]))
@@ -210,9 +213,9 @@ def automatic_sprint(vehicle: Vehicle, mass: float, target_kph: float) -> float:
             torque = curve.at(engine / RPM_TO_RAD_S)
             inertia += crank * lever * ratios[gear] / vehicle.chassis.wheel_radius_m
         else:
-            ratio = min(turbine / engine, SPEED_RATIO[-1])
-            load = np.interp(ratio, SPEED_RATIO, converter.capacity) * engine**2
-            torque = load * np.interp(ratio, SPEED_RATIO, converter.multiplication)
+            ratio = min(turbine / engine, converter.ratios[-1])
+            load = np.interp(ratio, converter.ratios, converter.capacity) * engine**2
+            torque = load * np.interp(ratio, converter.ratios, converter.multiplication)
             full = curve.at(engine / RPM_TO_RAD_S)
             engine = max(turbine, engine + (full - load) / crank * step)
         grip, _ = drive_limits(vehicle.chassis, mass * G, 0.0, mass, acceleration)

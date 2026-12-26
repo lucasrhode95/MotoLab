@@ -46,9 +46,7 @@ def _below_peak_power(
 
     A parabola with its top at peak torque passes through the torque at peak
     power. Far below its peak a tuned engine holds up better than that, so the
-    curve stays above a line from 60% of the peak torque at idle. A 2.5 L engine
-    that EPA measured (SAE 2015-01-1140, Fig. 4 and 15) follows the higher of
-    the two within 10%.
+    curve stays above a line from ``idle_torque_share`` of the peak at idle.
     """
     parabola = peak_torque
     if engine.peak_power.rpm > peak_rpm:
@@ -57,7 +55,10 @@ def _below_peak_power(
     if rpm >= peak_rpm:
         return parabola
     line = peak_torque * (
-        1 - 0.4 * (peak_rpm - rpm) / max(peak_rpm - engine.idle_rpm, 1)
+        1
+        - (1 - engine.catalog_curve.idle_torque_share)
+        * (peak_rpm - rpm)
+        / max(peak_rpm - engine.idle_rpm, 1)
     )
     return max(parabola, line)
 
@@ -70,7 +71,7 @@ def estimate_curve(engine: Engine) -> TorqueCurve:
         raise ValueError(
             "Enter both catalog peaks or a full-range crankshaft sample series"
         )
-    points = {}
+    points, shape = {}, engine.catalog_curve
 
     def add(rpm: float, torque: float, source: str) -> None:
         if not engine.idle_rpm <= rpm <= engine.redline_rpm:
@@ -104,8 +105,10 @@ def estimate_curve(engine: Engine) -> TorqueCurve:
             CurvePoint(
                 engine.redline_rpm,
                 min(
-                    0.68 * catalog_torque,
-                    0.86 * catalog_power / (engine.redline_rpm * RPM_TO_RAD_S),
+                    shape.redline_torque_share * catalog_torque,
+                    shape.redline_power_share
+                    * catalog_power
+                    / (engine.redline_rpm * RPM_TO_RAD_S),
                 ),
                 "inferred",
             ),
