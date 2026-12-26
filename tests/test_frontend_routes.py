@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from motolab.api import create_app
+from motor_lab.api import create_app
 
 PROJECT = "0123456789abcdef0123456789abcdef"
 

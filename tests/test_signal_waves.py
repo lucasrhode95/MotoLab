@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from motolab.cycle_policy import CyclePolicy, TimedSignal, choose_cycles
-from motolab.domain import Route, Settings
-from motolab.optimizer import solve
-from motolab.signal_cycle import Cycle
-from motolab.signal_policy import PolicyGraph, Signal
-from motolab.storage import BUILTIN, Store, default_draft, simulated_route
+from motor_lab.cycle_policy import CyclePolicy, TimedSignal, choose_cycles
+from motor_lab.domain import Route, Settings
+from motor_lab.optimizer import solve
+from motor_lab.signal_cycle import Cycle
+from motor_lab.signal_policy import PolicyGraph, Signal
+from motor_lab.storage import BUILTIN, Store, default_draft, simulated_route
 
 
 def light(distance, **extra):

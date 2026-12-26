@@ -126,7 +126,7 @@ this study is tractive work at the wheel interface, inclusive of wheel spin-up.
 Reported wheel torque is mean tractive force times rolling radius. Crank
 torque estimates add the crank spin-up term after dividing transmitted torque
 by the assumed loaded efficiency and overall gear ratio. Use the net catalog
-brake curve and MotoLab's existing atmospheric law. Solving that law backwards
+brake curve and Motor Lab's existing atmospheric law. Solving that law backwards
 adds engine friction and accessory torque before scaling by density, then
 subtracts those losses at the reference density. A second friction deduction
 from the net output would bias the comparison.
@@ -195,7 +195,7 @@ the actual headwind differed between runs.
 ## Forward validation and adoption
 
 Starting from measured initial speed, the offline replay integrates speed and
-distance with MotoLab's road-load, crank-inertia and full-load torque kernels.
+distance with Motor Lab's road-load, crank-inertia and full-load torque kernels.
 It uses the measured elevation by distance and holds the chosen gear and
 shift schedule fixed. Each shift has a short zero-drive window. Measured
 speed is never fed back after initialization. This isolates vehicle

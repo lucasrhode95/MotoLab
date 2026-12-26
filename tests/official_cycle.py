@@ -8,9 +8,9 @@ from collections.abc import Callable
 
 import numpy as np
 
-from motolab.automatic import SPEED_RATIO, AutomaticModel, Converter
-from motolab.domain import RPM_TO_RAD_S, Route, Settings, Vehicle
-from motolab.physics import (
+from motor_lab.automatic import SPEED_RATIO, AutomaticModel, Converter
+from motor_lab.domain import RPM_TO_RAD_S, Route, Settings, Vehicle
+from motor_lab.physics import (
     AIR_REFERENCE,
     EngineModel,
     G,

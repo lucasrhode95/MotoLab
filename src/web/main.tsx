@@ -59,7 +59,7 @@ function ProjectSwitcher({ project, navigate }: { project: Project; navigate: Na
 
 function Layout({ children, navigate, tab, setTab, action, project }: {
   children: React.ReactNode; navigate: Navigate; tab?: Tab; setTab?: (tab: Tab) => void; action?: React.ReactNode;
-  /** Inside a project, its name replaces the MotoLab title and switches projects. */
+  /** Inside a project, its name replaces the Motor Lab title and switches projects. */
   project?: Project;
 }) {
   const home = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -67,9 +67,9 @@ function Layout({ children, navigate, tab, setTab, action, project }: {
   };
   return <div className="shell">
     <header className="site-header">
-      <a className="brand" href="/" onClick={home} aria-label={project ? "MotoLab projects" : undefined}><span aria-hidden="true" className="brand-mark">
+      <a className="brand" href="/" onClick={home} aria-label={project ? "Motor Lab projects" : undefined}><span aria-hidden="true" className="brand-mark">
         <Gauge />
-      </span>{!project && "MotoLab"}</a>
+      </span>{!project && "Motor Lab"}</a>
       {project && <ProjectSwitcher project={project} navigate={navigate} />}
       {tab && <nav aria-label="Project workspace" className="tabs">
         {tabs.map(next => {

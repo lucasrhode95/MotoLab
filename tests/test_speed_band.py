@@ -6,10 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 from test_route_import import END, START, fake_provider
 
-from motolab import api as api_module
-from motolab.api import create_app
-from motolab.domain import Route, RouteLookup, Settings
-from motolab.route_import import import_route
+from motor_lab import api as api_module
+from motor_lab.api import create_app
+from motor_lab.domain import Route, RouteLookup, Settings
+from motor_lab.route_import import import_route
 
 
 def test_the_stored_share_only_reopens_the_map_page():

@@ -8,8 +8,8 @@ import type { ImportJob, ImportStepKey, ImportStepState, Route, RouteEvent, Trac
 import { PointBadge, RouteMap, pointKind, valueOnTrack } from "./routemap";
 import type { MapClick, MapView, PointRef, Spot, StopSpot } from "./routemap";
 
-const locationKey = "motolab.recentRouteArea";
-const autoDrawKey = "motolab.autoDrawRoute";
+const locationKey = "motor-lab.recentRouteArea";
+const autoDrawKey = "motor-lab.autoDrawRoute";
 const maxStops = 10;
 const defaultWait = 60;
 

@@ -1,6 +1,6 @@
 # How the simulation works
 
-MotoLab answers one question: **what is the best way to ride or drive this
+Motor Lab answers one question: **what is the best way to ride or drive this
 road?** You give it a road, a vehicle and a goal. It returns a plan: the speed,
 gear, throttle and brakes along the whole road, with the time and fuel they take.
 

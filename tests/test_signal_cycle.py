@@ -5,12 +5,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from motolab.cycle_kernel import NO_HANDOVER, Clocks, relax
-from motolab.cycle_policy import CyclePolicy, TimedSignal, choose_cycles
-from motolab.domain import Route, Settings
-from motolab.optimizer import replay_cycle_draw, solve
-from motolab.physics import estimate_curve
-from motolab.signal_cycle import (
+from motor_lab.cycle_kernel import NO_HANDOVER, Clocks, relax
+from motor_lab.cycle_policy import CyclePolicy, TimedSignal, choose_cycles
+from motor_lab.domain import Route, Settings
+from motor_lab.optimizer import replay_cycle_draw, solve
+from motor_lab.physics import estimate_curve
+from motor_lab.signal_cycle import (
     AMBER,
     AMBER_GO,
     GREEN,
@@ -20,8 +20,8 @@ from motolab.signal_cycle import (
     advance,
     amber_decision,
 )
-from motolab.signal_policy import PolicyGraph, Signal
-from motolab.storage import BUILTIN, Store
+from motor_lab.signal_policy import PolicyGraph, Signal
+from motor_lab.storage import BUILTIN, Store
 
 
 def test_uniform_remaining_time_and_known_phase():

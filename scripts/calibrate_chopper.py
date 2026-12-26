@@ -23,8 +23,8 @@ from scipy.integrate import cumulative_trapezoid, solve_ivp
 from scipy.signal import butter, find_peaks, savgol_filter, sosfiltfilt
 from scipy.spatial.transform import Rotation
 
-from motolab.domain import RPM_TO_RAD_S, LocalRoad
-from motolab.physics import (
+from motor_lab.domain import RPM_TO_RAD_S, LocalRoad
+from motor_lab.physics import (
     AIR_REFERENCE,
     EngineModel,
     G,
@@ -32,7 +32,7 @@ from motolab.physics import (
     overall_ratios,
     road_loads,
 )
-from motolab.storage import BUILTIN, DATA, read_vehicle
+from motor_lab.storage import BUILTIN, DATA, read_vehicle
 
 # Elapsed recorder time. Margins exclude power changes and turning at the exits.
 COASTS = {"A coast": (737, 769), "B coast": (892, 907)}
@@ -423,7 +423,7 @@ def configured(vehicle, assumptions, road_fit=None):
 
 
 def forward(trace, interval, assumptions, vehicle, gear_at):
-    """Integrate free speed/distance with the MotoLab force and torque kernels."""
+    """Integrate free speed/distance with the Motor Lab force and torque kernels."""
     start, end = interval
     v0, s0, _, _ = trace.sample(start)
     x = trace.distance - s0

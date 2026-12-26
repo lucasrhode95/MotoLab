@@ -197,7 +197,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
   if (run.status !== "completed") return <div className="workspace empty-state"><div className="panel">
     <h2>{run.status === "infeasible" ? "No feasible driving plan" : run.status === "interrupted" ? "Simulation interrupted" : "Simulation failed"}</h2>
     <p>{run.message}</p>
-    <div className="actions"><a href={`${href}/route`}>Export as JSON</a>{result && <a href={`${href}/result`} download="motolab-result.json">Download result</a>}</div>
+    <div className="actions"><a href={`${href}/route`}>Export as JSON</a>{result && <a href={`${href}/result`} download="motor-lab-result.json">Download result</a>}</div>
   </div></div>;
   if (!trip || !selected) return <div className="workspace empty-state"><div className="panel" role="status"><h2>Loading saved result</h2></div></div>;
   const { request } = trip;
@@ -407,7 +407,7 @@ export function Results({ project, run, result, error, defaults, edit }: {
                 <td>{number(shift.time_s)} s</td><td>{shift.gear}</td></tr>)}</tbody></table></div> : <p>No shifts in this plan.</p>}
           </Balloon>
           <Balloon label="Model assumptions" trigger="Model assumptions"><ul>{request.assumptions.map(item => <li key={item}>{item}</li>)}</ul></Balloon>
-          <div className="actions"><a href={`${href}/route`}>Export as JSON</a><a href={`${href}/result`} download="motolab-result.json">Download result</a></div>
+          <div className="actions"><a href={`${href}/route`}>Export as JSON</a><a href={`${href}/result`} download="motor-lab-result.json">Download result</a></div>
         </div>
       </details>
     </aside>

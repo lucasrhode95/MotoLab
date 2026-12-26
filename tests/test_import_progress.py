@@ -8,10 +8,10 @@ from io import BytesIO
 from fastapi.testclient import TestClient
 from test_route_import import END, START, fake_provider
 
-from motolab import api as api_module
-from motolab import route_import
-from motolab.api import create_app
-from motolab.route_import import ImportFailed, import_route
+from motor_lab import api as api_module
+from motor_lab import route_import
+from motor_lab.api import create_app
+from motor_lab.route_import import ImportFailed, import_route
 
 STEPS = ["route", "map", "elevation", "weather", "assemble"]
 
@@ -32,7 +32,7 @@ def with_node_ids(fetch):
 
 def test_import_reports_each_step_in_order_with_exact_batches(monkeypatch):
     # Dense elevation samples on a short route give several batches.
-    monkeypatch.setattr("motolab.route_import.ELEVATION_SPACING_M", 10.0)
+    monkeypatch.setattr("motor_lab.route_import.ELEVATION_SPACING_M", 10.0)
     events = []
     fetch = with_node_ids(fake_provider())
     import_route(

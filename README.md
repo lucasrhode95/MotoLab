@@ -1,6 +1,6 @@
-# MotoLab
+# Motor Lab
 
-MotoLab finds the best way to ride or drive a road. Pick a route on the map, a
+Motor Lab finds the best way to ride or drive a road. Pick a route on the map, a
 vehicle and a goal. It plans the speed, gears, throttle and brakes for the whole
 trip and shows the time and fuel they take.
 
@@ -28,7 +28,7 @@ and opens it. Anywhere else:
 
 ```shell
 npm ci
-uv run --locked python -m motolab
+uv run --locked python -m motor_lab
 ```
 
 Then open <http://127.0.0.1:8000>.
@@ -121,7 +121,7 @@ uv run --locked python scripts/benchmarks.py
 ```
 
 The last one prints the tables of the documentation. In PyCharm, run
-`uv sync --locked` once, choose `.venv` as the interpreter and press **MotoLab** in
+`uv sync --locked` once, choose `.venv` as the interpreter and press **Motor Lab** in
 the Run widget.
 
 [MIT License](LICENSE)

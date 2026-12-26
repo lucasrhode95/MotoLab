@@ -4,9 +4,9 @@ from threading import Event, Thread
 
 import pytest
 
-from motolab.domain import Route, Settings
-from motolab.optimizer import solve
-from motolab.storage import BUILTIN_VEHICLES, Store, atomic_json, read_json
+from motor_lab.domain import Route, Settings
+from motor_lab.optimizer import solve
+from motor_lab.storage import BUILTIN_VEHICLES, Store, atomic_json, read_json
 
 
 @pytest.mark.parametrize("vehicle_id", BUILTIN_VEHICLES)

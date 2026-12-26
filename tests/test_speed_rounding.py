@@ -2,9 +2,9 @@
 
 import pytest
 
-from motolab.domain import Route, Settings, Vehicle
-from motolab.optimizer import solve
-from motolab.storage import Store
+from motor_lab.domain import Route, Settings, Vehicle
+from motor_lab.optimizer import solve
+from motor_lab.storage import Store
 
 CAR = "hyundai-hb20-1-6-at-2018"
 

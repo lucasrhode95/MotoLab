@@ -5,12 +5,12 @@ from itertools import pairwise
 import numpy as np
 import pytest
 
-from motolab import stretches
-from motolab.domain import Route, RouteLookup, Settings, Vehicle
-from motolab.optimizer import solve
-from motolab.physics import estimate_curve
-from motolab.storage import Store
-from motolab.stretches import Stretch, cut_route, find_cuts, replay_trip, solve_trip
+from motor_lab import stretches
+from motor_lab.domain import Route, RouteLookup, Settings, Vehicle
+from motor_lab.optimizer import solve
+from motor_lab.physics import estimate_curve
+from motor_lab.storage import Store
+from motor_lab.stretches import Stretch, cut_route, find_cuts, replay_trip, solve_trip
 
 QUICK = Settings(speed_step_mps=1, signal_draws=200, initial_fuel_l=5)
 

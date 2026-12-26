@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from motolab.cycle_policy import CyclePolicy, TimedSignal
-from motolab.signal_policy import PolicyGraph, Signal, price_policy
+from motor_lab.cycle_policy import CyclePolicy, TimedSignal
+from motor_lab.signal_policy import PolicyGraph, Signal, price_policy
 
 
 def binary_policy(edges, source, sink, signals, second_cost=1.0):

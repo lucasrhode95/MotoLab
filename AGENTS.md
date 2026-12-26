@@ -2,7 +2,7 @@
 
 ## No legacy code
 
-MotoLab is a personal project. Losing saved work when the model changes is
+Motor Lab is a personal project. Losing saved work when the model changes is
 accepted. Carrying legacy code is not.
 
 - Do not add compatibility shims, migrations, deprecated aliases or fallbacks

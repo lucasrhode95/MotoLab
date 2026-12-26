@@ -48,7 +48,7 @@ const parameterHelp = {
   wheelbase_m: "Distance between the front and rear tire contact patches.",
   reference_mass_kg: "Vehicle mass from a specification or measurement. Choose the matching mass basis and account for any included fuel.",
   tank_l: "Maximum volume of fuel the tank can hold.",
-  reference_fuel_l: "Volume of fuel already included in the reference mass. MotoLab subtracts it before adding the starting fuel for the run.",
+  reference_fuel_l: "Volume of fuel already included in the reference mass. Motor Lab subtracts it before adding the starting fuel for the run.",
   operating_fluids_kg: "Mass of oil, coolant, and other operating fluids to add to the dry vehicle mass. Enter starting fuel in Simulation → Trip.",
   wheel_radius_m: "Effective rolling radius of the driven wheel. It converts wheel rotation to road speed and wheel torque to driving force.",
   drag_area_m2: "Frontal area multiplied by the drag coefficient. Higher values increase aerodynamic resistance at the same speed.",
