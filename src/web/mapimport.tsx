@@ -90,10 +90,11 @@ function nearestDistance(track: Track, spot: Spot) {
  * Full-page picker: choose a start, stops and a destination, then build a route from them.
  * It starts from the current route's endpoints and stops when the route has a map path.
  */
-export function MapPage({ track, waypoints = [], minSpeedFraction, leave, imported, building }: {
+export function MapPage({ track, waypoints = [], minSpeedFraction, usualSpeedFraction, leave, imported, building }: {
   track?: Track; waypoints?: Waypoint[];
   /** The minimum speed share the current route was built with. */
   minSpeedFraction?: number | null;
+  usualSpeedFraction?: number | null;
   /** Go back to the route editor. */
   leave: () => void;
   imported: (route: Route) => void;
@@ -126,6 +127,7 @@ export function MapPage({ track, waypoints = [], minSpeedFraction, leave, import
   const [departure, setDeparture] = useState(localNow);
   const [weather, setWeather] = useState(true);
   const [minShare, setMinShare] = useState(() => Math.round((minSpeedFraction ?? 0.5) * 100));
+  const [usualShare, setUsualShare] = useState(() => Math.round((usualSpeedFraction ?? 0.85) * 100));
   // The current route stands in for the preview until the router answers for the same points.
   const [preview, setPreview] = useState<Track | undefined>(track);
   const firstPreview = useRef(true);
@@ -252,7 +254,7 @@ export function MapPage({ track, waypoints = [], minSpeedFraction, leave, import
     try {
       const reply = await api<{ id: string }>("/routes/imports", "POST", {
         ...endpoints, departure: withWeather ? new Date(departure).toISOString() : null,
-        min_speed_fraction: minShare / 100,
+        min_speed_fraction: minShare / 100, usual_speed_fraction: usualShare / 100,
       }, request.signal);
       if (!request.signal.aborted) setJob(previous => previous && { ...previous, id: reply.id });
     } catch (problem) {
@@ -427,6 +429,9 @@ export function MapPage({ track, waypoints = [], minSpeedFraction, leave, import
               <Numeric label="Minimum speed (% of the limit)" min={0} max={100} step={1} value={minShare} disabled={busy}
                 help="Slowest pace you expect in traffic, as a share of each road's speed limit. The route uses it as the minimum speed wherever the map gives a limit."
                 change={value => { if (value !== null) changeOption(() => setMinShare(value)); }} />
+              <Numeric label="Average speed (% of the limit)" min={30} max={100} step={1} value={usualShare} disabled={busy}
+                help="How fast traffic usually drives, as a share of each road's speed limit. About 90 fits an empty road, 85 a good day and 80 a busy one. Roads without a mapped limit keep an estimate by type of road."
+                change={value => { if (value !== null) changeOption(() => setUsualShare(value)); }} />
             </div>
           </details>
         </div>
@@ -456,7 +461,8 @@ export function MapPage({ track, waypoints = [], minSpeedFraction, leave, import
           <Balloon label="Data sources" trigger="Sources" className="link-button">
             <p>Address search: <a href="https://github.com/komoot/photon" target="_blank" rel="noreferrer">Photon</a> with OpenStreetMap data.
               Road path and typical speeds: OpenStreetMap via OSRM. Elevation and weather: Open-Meteo (CC BY 4.0).
-              Average speeds use routing estimates. Speed limits and traffic controls come from OpenStreetMap.</p>
+              Average speeds are a share of the speed limit, or an estimate by type of road where the map has no limit.
+              Speed limits and traffic controls come from OpenStreetMap.</p>
           </Balloon>
           <button type="button" onClick={leave}>Cancel</button>
           {built && <button type="button" onClick={() => void build()}>Rebuild route</button>}

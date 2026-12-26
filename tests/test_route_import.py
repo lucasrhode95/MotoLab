@@ -241,7 +241,7 @@ def test_route_events_are_stored_to_the_centimetre_like_points():
 
 
 def test_mapped_limits_keep_boundaries_and_travel_direction():
-    from motolab.route_import import mapped_speed_limits, speed_bands
+    from motolab.route_import import mapped_speed_limits, speed_bands, usual_pace
 
     annotation = {"nodes": [1, 2, 3, 4, 5], "distance": [120.25, 90, 40, 31]}
     overpass = {
@@ -299,8 +299,11 @@ def test_mapped_limits_keep_boundaries_and_travel_direction():
         {"distance_m": 120.25, "max_speed_mps": 30 * 0.44704},
         {"distance_m": 210.25, "max_speed_mps": None},
     ]
-    pace = speed_bands(np.array([0.0, 100.0, 300.0]), np.array([10.13, 11.28]))
-    assert pace[0][1] == pytest.approx((10.13 + 2 * 11.28) / 3)
+    # OSRM's 80% of a limit becomes 90%. Its guesses for other roads stay.
+    ends = np.r_[0.0, np.cumsum(annotation["distance"])]
+    assert usual_pace(ends, limits, 0.9) == pytest.approx([1.125, 1.125, 1, 1])
+    bands = speed_bands(np.array([0.0, 100.0, 300.0]), np.array([10.13, 11.28]))
+    assert bands[0][1] == pytest.approx((10.13 + 2 * 11.28) / 3)
 
 
 def test_mapped_limits_become_minimum_and_maximum_points():

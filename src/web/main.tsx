@@ -366,7 +366,7 @@ function Workspace({ location, navigate, unsavedRef }: {
 
   if (detail && draft && location.map) return <Layout navigate={navigate} project={detail.project}>
     <MapPage track={draft.route.track} waypoints={draft.route.waypoints}
-      minSpeedFraction={draft.route.min_speed_fraction}
+      minSpeedFraction={draft.route.min_speed_fraction} usualSpeedFraction={draft.route.usual_speed_fraction}
       building={pending => { unsavedRef.current.map = pending; }}
       leave={() => navigate(draftUrl)}
       imported={route => {

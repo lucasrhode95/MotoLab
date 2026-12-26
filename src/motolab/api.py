@@ -67,6 +67,7 @@ class RouteImport(RouteEndpoints):
     departure: AwareDatetime | None = None
     name: Name | None = None
     min_speed_fraction: Fraction = 0.5
+    usual_speed_fraction: Annotated[float, Field(ge=0.3, le=1)] = 0.85
 
 
 IMPORT_STEPS = ("route", "map", "elevation", "weather", "assemble")
@@ -161,6 +162,7 @@ class ImportJobs:
                 departure=request.departure,
                 name=request.name,
                 min_speed_fraction=request.min_speed_fraction,
+                usual_speed_fraction=request.usual_speed_fraction,
                 cached_overpass=self.store.cached_overpass,
                 progress=self._report(key),
             )
