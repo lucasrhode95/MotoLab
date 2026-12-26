@@ -50,13 +50,22 @@ browser (src/web)  ──HTTP──▶  api.py ──▶ storage.py ──▶ pl
 | `solve.py`, `solve_lights.py` | Plan one piece of road, without and with lights |
 | `refine.py` | Starts coarse, then gets finer near the best plan |
 | `mesh.py` | Cuts the road into pieces |
-| `route_model.py` | The speeds and moves every vehicle shares |
-| `manual.py`, `manual_motion.py` | Clutch, shifts and launches |
-| `automatic.py` | Torque converter and shift map |
+| `route_model.py` | The stations, speeds and nodes every vehicle shares |
+| `motion.py` | What road and tyres allow between two stations |
+| `manual.py`, `manual_motion.py`, `manual_edges.py` | Clutch, shifts and launches: the model, its formulas, every move |
+| `automatic.py`, `automatic_motion.py` | Torque converter and shift map: the model, its formulas and moves |
 | `score.py` | What a plan is scored on |
 | `shortest_path.py` | Finds the cheapest path through the moves |
 | `lights/` | Light timing, and the compiled calculation of when to slow down |
 | `trace.py`, `replay.py` | Turn a plan into the numbers and trips you see |
+
+**Compiled code:** `compiled.py`. Formulas that run millions of times are compiled
+to machine code by [Numba](https://numba.readthedocs.io/).
+
+- **`@formula`** marks a function on single numbers. It may read arrays but never makes one.
+- **`@compiled`** marks a loop over many cases. It may make arrays.
+- **Write them like plain Python.** One case at a time with `if`, no array tricks.
+- **Changes are picked up.** The first run after one compiles again.
 
 **App**
 
