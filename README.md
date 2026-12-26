@@ -63,6 +63,8 @@ The first run after an update takes about 12 seconds longer.
 - **Order:** drag a point's handle to reorder.
 - **Departure time** picks the weather forecast. It does not change the path or
   add traffic.
+- **Average speed** is 85% of the speed limit. Under **Advanced**, choose 90% for an
+  empty road or 80% for a busy day.
 - **Missing data:** if speed limits or lights could not be fetched, a yellow
   warning says so. **Rebuild route** tries again.
 

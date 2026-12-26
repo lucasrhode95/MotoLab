@@ -32,7 +32,8 @@ engine equals the losses plus the change in speed and height.
 
 Read results as the best case for a skilled driver on an empty road.
 
-- **No other traffic.** Only the usual speed of the road counts, not today's jam.
+- **No other traffic.** Only the [usual speed](#the-usual-speed) of the road counts, not
+  today's jam.
 - **Always a warm engine.** The first kilometres of a real trip burn more.
 - **No extras.** No air conditioning, no roof rack, no soft tyres.
 - **Straight-line physics.** Curves limit speed and grip. Leaning is not simulated.
@@ -76,30 +77,27 @@ comparison on every test run.
 
 ### Real trips from Curitiba
 
-Roads, speed limits and lights come from OpenStreetMap. Elevation and weather
-come from Open-Meteo, except on the São Paulo trip. The goal is **Balanced**.
+Roads, speed limits and lights come from OpenStreetMap, elevation and weather from
+Open-Meteo. The goal is **Balanced** and the engine starts warm.
 
 | Trip | Vehicle | Distance | Lights | Time | Average | Fuel | Economy |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Santa Felicidade to Batel | HB20 automatic | 7.9 km | 13 | 15 min | 32 km/h | 0.42 L | 18.7 km/L |
-| Rodoferroviária to Barigui | HB20 automatic | 8.5 km | 37 | 22 min | 23 km/h | 0.60 L | 14.1 km/L |
-| Politécnico to Ópera de Arame | HB20 automatic | 11.0 km | 23 | 21 min | 32 km/h | 0.71 L | 15.5 km/L |
-| Praça Tiradentes to the airport | HB20 automatic | 17.7 km | 36 | 30 min | 36 km/h | 0.95 L | 18.6 km/L |
-| Praça Tiradentes to the airport | Chopper Road 150 | 17.7 km | 36 | 30 min | 35 km/h | 0.42 L | 42.3 km/L |
-| Florianópolis | HB20 automatic | 302 km | 43 | 4 h 34 min | 66 km/h | 12.1 L | 24.9 km/L |
-| Florianópolis | Chopper Road 150 | 302 km | 43 | 4 h 42 min | 64 km/h | 7.9 L | 38.2 km/L |
-| São Paulo | HB20 automatic | 401 km | 63 | 6 h 10 min | 65 km/h | 17.6 L | 22.8 km/L |
-| Foz do Iguaçu | HB20 automatic | 636 km | 24 | 9 h 36 min | 66 km/h | 27.3 L | 23.2 km/L |
+| Santa Felicidade to Batel | HB20 automatic | 7.9 km | 13 | 15 min | 32 km/h | 0.43 L | 18.6 km/L |
+| Rodoferroviária to Barigui | HB20 automatic | 8.5 km | 37 | 22 min | 23 km/h | 0.61 L | 14.0 km/L |
+| Politécnico to Ópera de Arame | HB20 automatic | 11.0 km | 23 | 20 min | 32 km/h | 0.71 L | 15.4 km/L |
+| Praça Tiradentes to the airport | HB20 automatic | 17.7 km | 36 | 29 min | 36 km/h | 0.97 L | 18.3 km/L |
+| Praça Tiradentes to the airport | Chopper Road 150 | 17.7 km | 36 | 30 min | 36 km/h | 0.43 L | 41.0 km/L |
+| Florianópolis | HB20 automatic | 302 km | 43 | 4 h 23 min | 69 km/h | 12.4 L | 24.3 km/L |
+| Florianópolis | Chopper Road 150 | 302 km | 43 | 4 h 30 min | 67 km/h | 8.5 L | 35.6 km/L |
+| São Paulo | HB20 automatic | 401 km | 63 | 5 h 55 min | 68 km/h | 18.2 L | 22.0 km/L |
+| Foz do Iguaçu | HB20 automatic | 636 km | 24 | 9 h 15 min | 69 km/h | 27.9 L | 22.8 km/L |
 
-- **Why so slow on the highway?** The plan follows the usual speed of the road. The
-  map service sets it to 80% of the limit, so 64 km/h on an 80 km/h road. Published
-  times are 15 to 20% shorter: about
-  [3 h 47 min to Florianópolis](https://valorfinal.com.br/tempo-de-viagem/curitiba-para-florianopolis)
-  and [5 h 18 min to São Paulo](https://valorfinal.com.br/tempo-de-viagem/sao-paulo-para-curitiba).
-  For a faster plan, set an **Arrival target** or raise the average speed in **Route**.
-- **Why so economical?** Lower speeds on the highway, as above. The plan also coasts
-  to every red light it can see, never meets traffic and starts warm. Brazil's official figures for the automatic HB20
-  are 9.9 km/L in the city and 12.5 km/L on the road.
+- **Do the times make sense?** Google Maps expects about 9 h 10 min to Foz, 5 h 50 min
+  to São Paulo and 4 h 20 min to Florianópolis on a Tuesday at 10:00. See
+  [the usual speed](#the-usual-speed).
+- **Why so economical?** The plan coasts to every red light it can see, never meets
+  traffic and starts warm. Brazil's official figures for the automatic HB20 are
+  9.9 km/L in the city and 12.5 km/L on the road.
 - **Use the comparison, not the absolute number.** Two plans or two vehicles on
   the same road share the same optimism.
 
@@ -165,6 +163,28 @@ Four forces act on the vehicle. The engine or the brakes make up the difference.
 Within a piece of road, acceleration is constant and forces use the middle speed.
 Air pressure follows the
 [standard atmosphere](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/earth-atmosphere-equation-metric/).
+
+### The usual speed
+
+The plan follows the average speed of each road. On a route from the map, that is
+**85% of the speed limit**. Change it under **Advanced** when building the route:
+
+| Share of the limit | Fits |
+| --- | --- |
+| 90% | An empty road |
+| 85% | A good day |
+| 80% | A busy day |
+
+- **Where it comes from:** the driving times Google Maps showed in December 2026 for
+  ten trips of 90 to 640 km. Its shortest times match about 88% of the limit. Its
+  typical times on a Tuesday at 10:00 match 73%, or 78% on the three longest trips.
+- **Why 85% then?** Google's times include lights, hills and speeding up. The plan adds
+  those on top of the usual speed, about 6% to 10% on long trips.
+- **Kind of road matters less than traffic.** Divided and undivided highways came out
+  about the same, so one number serves both.
+- **City streets are slower in real life.** Queues are not simulated. Google expects
+  20 to 35 minutes for the city trips above, against 15 to 29.
+- **Roads without a mapped limit** keep an estimate by type of road, whatever you choose.
 
 ## The engine
 

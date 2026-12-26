@@ -108,12 +108,14 @@ metres from the start.
 
 | Step | Service | Result |
 | --- | --- | --- |
-| `route` | OSRM | Road path, usual speeds |
+| `route` | OSRM | Road path, and a speed for each road |
 | `map` | Overpass (OpenStreetMap) | Speed limits, lights, stop and give-way signs |
 | `elevation` | Open-Meteo | Height every 90 m, or 3,000 points on routes over 270 km |
 | `weather` | Open-Meteo | Temperature, wind, pressure and rain every 3 km, at the hour you get there |
 | `assemble` | none | One route file |
 
+- **Average speeds** start from OSRM, which drives at 80% of a mapped limit. They are
+  scaled to the share you choose, 85% by default.
 - **Heights** are smoothed over 200 m and slopes capped at 15%, because terrain
   data spikes at bridges and cuttings.
 - **Wind** is turned into headwind and reduced from 10 m to rider height.

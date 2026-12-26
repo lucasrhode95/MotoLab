@@ -6,14 +6,13 @@ Ordered by how much each item would improve the answers.
 
 - **Cold start.** The model is always warm. That is the main reason city
   consumption comes out low, 8% to 16% in the European test.
-- **Realistic highway speeds.** The map service assumes 80% of the speed limit, so long
-  trips take 15 to 25% longer than published times. A share nearer the limit would match them better.
 - **Measured fuel use for the bundled vehicles.** Fill-to-fill averages, or fuel flow
   at two or three steady speeds, would settle engine efficiency and friction. Those
   are the largest unknowns.
 - **Torque limits of automatics.** Real gearboxes hold the engine back in first gear
   and while shifting. Without them, 0 to 100 km/h is 16% too quick.
-- **Other traffic.** Speeds come from typical road speeds, not from queues.
+- **Traffic by time of day.** One share of the limit serves the whole route. City streets
+  at rush hour are slower than highways at night.
 - **Give-way signs.** They are imported and have no effect yet.
 - **Banked curves and leaning,** if a trip ever needs them.
 

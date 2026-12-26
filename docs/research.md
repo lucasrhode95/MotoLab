@@ -47,6 +47,14 @@ Each vehicle file lists its own sources and says which values are guesses.
 - **Speed limits as strong preferences:** [Hamednia and others](https://research.chalmers.se/en/publication/527007).
   The weights here are our own.
 
+## Usual speeds
+
+- **Road path and speeds:** [OSRM's car profile](https://github.com/Project-OSRM/osrm-backend/blob/master/profiles/car.lua)
+  drives at 80% of a mapped limit.
+- **What drivers do:** times shown by [Google Maps](https://www.google.com/maps/dir/Curitiba,+PR/Foz+do+Igua%C3%A7u,+PR/)
+  for ten trips. [How they compare](simulation.md#the-usual-speed). They are estimates
+  too, and change with the day.
+
 ## Traffic lights
 
 - **Planning with an unknown switch time:** [Gaspard and Vladimirsky](https://arxiv.org/abs/2201.04521).
