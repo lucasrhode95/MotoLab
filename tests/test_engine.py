@@ -45,6 +45,34 @@ def flat_route():
     return Route.model_validate({**data, "points": [FLAT_BAND]})
 
 
+def interval(
+    model: RouteModel, v0: float, v1: float, previous_gear: int, gear: int
+) -> tuple[float, float, float] | None:
+    """Time, fuel and cost of the first interval between two speeds.
+
+    Gears are negative when declutched. None if the transition is infeasible.
+    """
+    edges = model._segment(
+        *model.segments[0],
+        pairs=(np.array([v0]), np.array([v1]), np.array([0]), np.array([0])),
+        starting=v0 == 0,
+    )
+
+    def node(mode: int) -> int:
+        option = model.launch_option(mode)
+        return model._node(mode, 0) if option is None else model._launch_node(option, 0)
+
+    if gear < 0 and model.launch_option(previous_gear) is None:
+        tail = model._coast_node(abs(previous_gear), 0)
+    else:
+        tail = node(previous_gear)
+    match = np.flatnonzero((edges.tails == tail) & (edges.heads == node(gear)))
+    if not len(match):
+        return None
+    best = match[np.argmin(edges.costs[match])]
+    return edges.time_s[best], edges.fuel_kg[best], edges.costs[best]
+
+
 @pytest.fixture(scope="module")
 def vehicle(tmp_path_factory):
     return Store(tmp_path_factory.mktemp("moto")).vehicle(BUILTIN)
@@ -286,7 +314,7 @@ def test_launch_traction_wheelie_and_clutch_capacity(vehicle):
     def accepts(model, speed):
         option = model.gear_count + len(model.launch_rpms)
         landing = option if speed * model.rpm_factors[0] < model.launch_rpms[-1] else 1
-        return model.replay(0, 0, speed, option, landing) is not None
+        return interval(model, 0, speed, option, landing) is not None
 
     assert accepts(baseline, 3.0)
     for limited in (
@@ -319,16 +347,16 @@ def test_declutched_gear_clicks_require_time_and_add_cost(vehicle):
         Settings(step_min_m=25, step_max_m=25),
         estimate_curve(vehicle.engine),
     )
-    staying = model.replay(0, 9.0, 8.0, 1, -1)
-    shifting = model.replay(0, 9.0, 8.0, 1, -5)
-    assert shifting[0].time_s == staying[0].time_s
-    assert shifting[0].fuel_kg == staying[0].fuel_kg
-    assert shifting[1] - staying[1] == pytest.approx(
+    staying = interval(model, 9.0, 8.0, 1, -1)
+    shifting = interval(model, 9.0, 8.0, 1, -5)
+    assert shifting[0] == staying[0]
+    assert shifting[1] == staying[1]
+    assert shifting[2] - staying[2] == pytest.approx(
         4 * SHIFT_COST_S / model.time_scale
     )
-    assert model.replay(0, 30.0, 27.0, -1, -2) is not None
-    assert model.replay(0, 30.0, 27.0, -1, -5) is None
-    assert model.replay(0, 8.0, 7.0, -1, 5) is None
+    assert interval(model, 30.0, 27.0, -1, -2) is not None
+    assert interval(model, 30.0, 27.0, -1, -5) is None
+    assert interval(model, 8.0, 7.0, -1, 5) is None
 
 
 def test_glides_split_by_start_station_match_one_pass(vehicle):
@@ -539,9 +567,7 @@ def test_curve_reduces_longitudinal_grip_in_the_solved_plan(vehicle):
             ],
         }
     )
-    settings = Settings(
-        objective="performance", finish="rolling", continuous_speeds="on"
-    )
+    settings = Settings(objective="performance", finish="rolling")
     result = solve(route, vehicle, settings)
     assert result["feasible"]
     corners = [row for row in result["plan"] if row["lateral_accel_mps2"] > 0]
@@ -705,7 +731,7 @@ def test_stop_sign_requires_a_stop_and_charges_wait(vehicle):
     result = solve(
         route,
         vehicle,
-        Settings(use_speed_targets=False, finish="rolling", continuous_speeds="off"),
+        Settings(use_speed_targets=False, finish="rolling"),
     )
     assert result["feasible"]
     inbound = next(row for row in result["plan"] if row["end_distance_m"] == 500)
@@ -735,7 +761,7 @@ def test_stop_sign_requires_a_stop_and_charges_wait(vehicle):
     model = RouteModel(
         route,
         stopped_vehicle,
-        Settings(use_speed_targets=False, finish="rolling", continuous_speeds="off"),
+        Settings(use_speed_targets=False, finish="rolling"),
         estimate_curve(stopped_vehicle.engine),
     )
     station = model.stations.index(500)
@@ -803,9 +829,7 @@ def test_coarse_grid_relaunch_from_an_uphill_stop(vehicle):
             "events": [{"distance_m": 100, "kind": "stop_sign"}],
         }
     )
-    settings = Settings(
-        start_speed_mps=5, speed_step_mps=5 / 3, continuous_speeds="off"
-    )
+    settings = Settings(start_speed_mps=5, speed_step_mps=5 / 3)
     result = solve(route, vehicle, settings)
     assert result["feasible"], result.get("reason")
     assert abs(result["summary"]["energy_residual_j"]) < 1e-6
@@ -827,7 +851,7 @@ def test_open_signal_has_no_route_model_effect(vehicle):
             ],
         }
     )
-    settings = Settings(continuous_speeds="off")
+    settings = Settings()
     baseline = RouteModel(base, vehicle, settings, estimate_curve(vehicle.engine))
     with_open_signal = RouteModel(
         opened, vehicle, settings, estimate_curve(vehicle.engine)
@@ -858,7 +882,7 @@ def test_closed_signal_has_same_stop_and_wait_as_stop_sign(vehicle):
             ],
         }
     )
-    settings = Settings(continuous_speeds="off")
+    settings = Settings()
     stop_model = RouteModel(stop, vehicle, settings, estimate_curve(vehicle.engine))
     signal_model = RouteModel(signal, vehicle, settings, estimate_curve(vehicle.engine))
     assert signal_model.stations == stop_model.stations
@@ -885,7 +909,6 @@ def test_probabilistic_signal_reports_expected_open_closed_mix(vehicle):
     settings = Settings(
         use_speed_targets=False,
         finish="rolling",
-        continuous_speeds="off",
         event_visibility_m=500,
         signal_state_limit=16,
     )
@@ -1093,7 +1116,6 @@ def test_arrival_target_prices_expected_time_with_signals(vehicle):
         objective="balanced",
         use_speed_targets=False,
         finish="rolling",
-        continuous_speeds="off",
         event_visibility_m=500,
     )
     free = solve(Route.model_validate(route), vehicle, settings)
@@ -1323,46 +1345,7 @@ def test_clutch_cycle_penalty_trades_fuel_for_fewer_cycles(vehicle):
     assert fuel[0] < fuel[2] and fuel[1] < fuel[2]
 
 
-def test_continuous_speeds_refine_the_grid_plan(vehicle, monkeypatch):
-    # The finer speed steps leave it nothing to improve here.
-    monkeypatch.setattr("motolab.optimizer._finer_steps", lambda step, finest: [])
-    route = Route.model_validate(
-        {
-            "schema_version": 1,
-            "name": "Flat",
-            "length_m": 1000,
-            "time_goal_s": 90,
-            "defaults": {},
-        }
-    )
-    common = dict(
-        objective="economy",
-        use_speed_targets=False,
-        start_speed_mps=40 / 3.6,
-        finish="start_speed",
-        speed_step_mps=1.0,
-        initial_fuel_l=4,
-        clutch_penalty_ml=0,
-        step_min_m=25,
-        step_max_m=25,
-    )
-    grid = solve(route, vehicle, Settings(continuous_speeds="off", **common))
-    refined = solve(route, vehicle, Settings(continuous_speeds="on", **common))
-    assert refined["solver"]["objective"] <= grid["solver"]["objective"]
-    assert "GLOP" in refined["solver"]["name"]
-    summary = refined["summary"]
-    assert summary["travel_time_s"] <= 1.05 * 90
-    assert summary["finish_speed_mps"] >= 40 / 3.6 - 1e-6
-    assert abs(summary["energy_residual_j"]) < 1e-6
-
-    # The refined plan keeps the grid plan's gear and clutch sequence.
-    def sequence(result):
-        return [(s["gear"], s["clutch"]) for s in result["plan"]]
-
-    assert sequence(refined) == sequence(grid)
-
-
-def test_long_routes_coarsen_the_grid_and_refine(vehicle, monkeypatch):
+def test_long_routes_coarsen_the_grid(vehicle, monkeypatch):
     import motolab.optimizer as optimizer
 
     monkeypatch.setattr(optimizer, "MAX_TRANSITIONS", 150_000)
@@ -1388,7 +1371,6 @@ def test_long_routes_coarsen_the_grid_and_refine(vehicle, monkeypatch):
     assert result["feasible"]
     assert result["solver"]["speed_step_mps"] > 0.5
     assert "coarser" in result["solver"]["detail"]
-    assert "refinement" in result["solver"]
 
 
 def test_engine_use_penalties(vehicle):

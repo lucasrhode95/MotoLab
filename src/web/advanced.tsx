@@ -10,7 +10,7 @@ export const simulationGroups = {
   Driver: ["launch_release_time_s", "launch_max_accel_mps2", "clutch_penalty_ml", "brake_threshold", "corner_threshold", "high_rpm_threshold", "lug_ceiling_fraction", "lug_load_threshold", "below_weight", "above_weight", "reference_weight", "reference_deadband"],
   "Road & weather": ["wet_grip_multiplier", "drying_time_hours"],
   "Traffic signals": ["event_visibility_m", "stop_deceleration_mps2", "traffic_light_cycle_s", "traffic_light_green_share", "traffic_light_wait_s", "stop_sign_wait_s"],
-  Solver: ["step_min_m", "step_max_m", "interval_budget", "speed_step_mps", "continuous_speeds", "signal_bucket_s", "signal_state_limit", "signal_draws"],
+  Solver: ["step_min_m", "step_max_m", "interval_budget", "speed_step_mps", "signal_bucket_s", "signal_state_limit", "signal_draws"],
 } as const satisfies Record<string, readonly (keyof Settings)[]>;
 
 export function customized(settings: Settings, defaults: Settings, keys: readonly (keyof Settings)[]) {
@@ -111,9 +111,6 @@ export function Advanced({ settings, defaults, tankCapacity, update }: {
           {numeric("step_max_m", "Maximum distance step (m)", Math.max(2, settings.step_min_m), 250, { step: 0.5, help: "The longest interval, used on long steady stretches. Longer solves faster but can miss short speed changes." })}
           {numeric("interval_budget", "Interval budget", 20, 20000, { step: 1, optional: true, help: "Most intervals the route may be split into. The solver spreads them along the route: shorter where speed changes quickly, longer where it is steady, always between the minimum and maximum step. More intervals give a finer plan and a longer solve. Blank uses about one interval per 25 m, fewer when the solver would run out of room." })}
           {numeric("speed_step_mps", "Speed step (km/h)", 0.36, 18, { scale: 3.6, help: "Gap between the speeds the solver tries at each interval boundary. 1.8 km/h tries 0, 1.8, 3.6 km/h and so on. The solver then tries steps of 0.23 km/h near the best plan (0.45 km/h with traffic lights), so this mostly decides how widely it looks at first. Smaller is slower to solve." })}
-          {field("continuous_speeds", "Continuous speeds", <Field label="Continuous speeds" help="A second pass that frees speeds from the speed step. With gears and clutch use already chosen, it fine-tunes the speeds, and keeps the result only if it scores better in the full physics. Automatic runs it when a long route needed a coarser speed step."><select value={settings.continuous_speeds} onChange={e => set("continuous_speeds", e.target.value as Settings["continuous_speeds"])}>
-            <option value="auto">Automatic (long routes)</option><option value="on">Always</option><option value="off">Off</option>
-          </select></Field>)}
           {numeric("signal_bucket_s", "Signal time bucket (s)", 0.25, 5, { help: "Time step of the traffic-light clock. The solver tracks how much of the current green, amber or red is left in steps of this size. Smaller is more precise and slower to solve." })}
           {numeric("signal_state_limit", "Maximum joint signal states", 16, 8192, { step: 1, help: "Cap on the light combinations the solver tracks when several lights are in sight at once: each light's colour and time left, combined. Past the cap, farther lights use the simpler green-or-red model. Higher handles busy streets better and solves slower." })}
           {numeric("signal_draws", "Default sampled trips", 100, 5000, { step: 1, help: "After solving, the plan is replayed on this many simulated trips, each with random light timings. They give the fuel and time spread (P10–P90) and the sample trips in Results. More trips give a steadier spread and take longer." })}

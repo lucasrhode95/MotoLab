@@ -20,7 +20,6 @@ const stageLabels: Record<string, string> = {
   finer: "Trying finer speeds",
   pricing: "Fitting time and fuel limits",
   policy: "Planning for traffic lights",
-  refine: "Refining speeds",
   draws: "Sampling trips",
 };
 

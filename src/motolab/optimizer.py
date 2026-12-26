@@ -41,10 +41,9 @@ from .progress import ProgressCallback, StageProgress
 from .signal_cycle import Cycle, amber_seconds
 from .signal_policy import PolicyGraph, Signal, price_policy
 from .solver_adapter import PathProblem, PathSolution, solve_path
-from .speed_lp import refine
 
 MODEL_VERSION = "spatial-physics-v8"
-OPTIMIZER_VERSION = "spatial-path-v17"
+OPTIMIZER_VERSION = "spatial-path-v18"
 SHIFT_COST_S = 0.25
 BRAKE_THRESHOLDS = {"economy": 0.25, "balanced": 0.30, "performance": 0.50}
 BRAKE_PENALTY_WEIGHT = 20.0
@@ -1745,42 +1744,6 @@ class RouteModel:
         pairs = self.speeds[rows], self.speeds[cols], rows, cols
         return self._segment(*segment, pairs, starting=starting)
 
-    def replay(
-        self, index: int, v0: float, v1: float, previous_gear: int, gear: int
-    ) -> tuple[PlanRow, float] | None:
-        """Exact physics of one interval between any two speeds.
-
-        Gears are negative when declutched. Returns a plan row followed by the
-        interval's objective cost, or None if the transition is infeasible.
-        """
-        edges = self._segment(
-            *self.segments[index],
-            pairs=(np.array([v0]), np.array([v1]), np.array([0]), np.array([0])),
-            starting=index == 0 and self.settings.start_speed_mps == 0,
-        )
-        option = self.launch_option(gear)
-        previous_option = self.launch_option(previous_gear)
-        state = (
-            self._node(gear, 0) if option is None else self._launch_node(option, 0)
-        ) // self.speed_count
-        if previous_option is not None:
-            tail = self._launch_node(previous_option, 0)
-        elif gear > 0:
-            tail = self._node(previous_gear, 0)
-        else:
-            tail = self._coast_node(abs(previous_gear), 0)
-        prior = tail // self.speed_count
-        size = self.speed_count
-        match = np.flatnonzero(
-            (edges.tails // size == prior) & (edges.heads // size == state)
-        )
-        if not len(match):
-            return None
-        k = match[np.argmin(edges.costs[match])]
-        return _edge_row(edges, k, index, float(v0), float(v1), previous_gear, gear), (
-            float(edges.costs[k])
-        )
-
     def build(self, progress: ProgressCallback | None = None) -> Edges | None:
         size = self.layer_size
         blocks = []
@@ -2369,23 +2332,6 @@ def _plan_result(
     return result
 
 
-def _refinement_detail(
-    info: dict[str, Any], gain: float, coarsened_to: float | None
-) -> str:
-    """Plain description of the continuous refinement that produced a plan."""
-    text = ""
-    if coarsened_to is not None:
-        text = (
-            f"The route needed a coarser {coarsened_to:g} m/s speed grid to fit in "
-            "memory. "
-        )
-    return text + (
-        f"Continuous speeds for the grid plan's gear and clutch sequence "
-        f"({info['solve_s']} s) scored {gain:.1%} better after the exact physics "
-        "check."
-    )
-
-
 def build_graph(
     route: Route,
     vehicle: Vehicle,
@@ -2394,8 +2340,7 @@ def build_graph(
     signals: Sequence[RouteEvent] = (),
     progress: ProgressCallback | None = None,
 ) -> tuple[RouteModel, Edges | None, dict[str, Any], float | None]:
-    # Long routes coarsen the speed grid until the graph fits in memory, and
-    # then recover precision with continuous speeds (see speed_lp).
+    # Long routes coarsen the speed grid until the graph fits in memory.
     step, coarsened_to = settings.speed_step_mps, None
     grid_scale = 1.0
     while True:
@@ -2551,37 +2496,13 @@ def _solve_single(
             finest_speed_step_mps=step,
         )
     finer_stage.finish()
-    mode = settings.continuous_speeds
-    has_events = any(event.may_stop for event in route.events)
-    if not has_events and (mode == "on" or mode == "auto" and coarsened_to is not None):
-        refine_stage = StageProgress(progress, "refine", 1)
-        refine_stage.advance(0)
-        refinement, info = refine(
-            model, rows, solver["objective"], model.time_penalty()
-        )
-        refine_stage.finish()
-        solver["refinement"] = info
-        if refinement is not None:
-            rows = refinement.rows
-            gain = 1 - refinement.cost / solver["objective"]
-            solver.update(
-                name=f"{solution.method} + GLOP linear program",
-                status="feasible",
-                objective=refinement.cost,
-                best_bound=None,
-                grid_objective=solution.objective,
-                detail=_refinement_detail(info, gain, coarsened_to),
-            )
-    if coarsened_to is not None and "GLOP" not in solver["name"]:
+    if coarsened_to is not None:
         note = (
             f"The route needed a coarser {coarsened_to:g} m/s speed grid to fit in "
             "memory."
         )
         solver["detail"] = " ".join(filter(None, [note, solver.get("detail")]))
     result = _plan_result(model, rows)
-    if has_events:
-        note = "Continuous-speed LP refinement was skipped to preserve exact event stops and waits."
-        solver["detail"] = " ".join(filter(None, [solver.get("detail"), note]))
     summary = result["summary"]
     if (
         summary["fuel_kg"] > model.initial_fuel + 1e-8
@@ -2691,7 +2612,7 @@ def _solve_signals(
         "name": "Backward signal cycle policy",
         "detail": (
             "Signal states can affect controls at the first station within visibility. "
-            "Pooled-label search, SCIP and continuous-speed LP refinement are skipped."
+            "Pooled-label search and SCIP are skipped."
         ),
     }
     if edges is None:
