@@ -39,7 +39,19 @@ class TorqueSample(Input):
         )
 
 
-class Carburetor(Input):
+class FuelMetering(Input):
+    """What every fuel system shares.
+
+    A share of the air is measured from the closed throttle (0) to full load (1).
+    """
+
+    # The mixture blends from idle to part load over this much air above the
+    # closed throttle, and grows richer towards full load above the second share.
+    idle_blend_air: Annotated[float, Field(ge=0.01, le=1)] = 0.2
+    enrich_above_air: Annotated[float, Field(ge=0, le=0.99)] = 0.8
+
+
+class Carburetor(FuelMetering):
     """Fixed-jet metering: fuel follows air volume, so mixture richens as air thins."""
 
     kind: Literal["carburetor"] = "carburetor"
@@ -57,7 +69,7 @@ class Carburetor(Input):
     tip_in_enrichment: Annotated[float, Field(ge=0, le=1)] = 0.2
 
 
-class FuelInjection(Input):
+class FuelInjection(FuelMetering):
     """Closed-loop metering with altitude compensation and overrun fuel cut-off."""
 
     kind: Literal["injection"] = "injection"
@@ -86,6 +98,33 @@ class FrictionMep(Input):
     per_krpm2_bar: Annotated[float, Field(ge=0, le=0.2)] = 0.012
 
 
+class CatalogCurve(Input):
+    """Full-load torque away from the two catalog peaks, where nothing was measured.
+
+    The share at idle fits a 2.5 L engine that EPA measured (SAE 2015-01-1140,
+    Fig. 4 and 15) within 10%. The shares at the redline are estimates; the lower
+    of the two counts.
+    """
+
+    idle_torque_share: Annotated[float, Field(ge=0.05, le=1)] = 0.6
+    redline_torque_share: Annotated[float, Field(ge=0.05, le=1)] = 0.68
+    redline_power_share: Annotated[float, Field(ge=0.05, le=1)] = 0.86
+
+
+class ColdStart(Input):
+    """Extra fuel until the engine is warm.
+
+    The defaults follow the EMEP/EEA guidebook for petrol cars (COPERT, 1.A.3.b)
+    within 0.2 percentage points between -10 and 30 °C.
+    """
+
+    # Extra share of fuel when setting off at 0 °C.
+    extra_fuel_at_0c: Annotated[float, Field(ge=0, le=2)] = 0.304
+    # The extra falls with the square of the distance to this air temperature.
+    no_extra_at_c: Annotated[float, Field(ge=30, le=200)] = 58.5
+    warm_after_km: Annotated[float, Field(gt=0, le=100)] = 12.7
+
+
 class Engine(Input):
     displacement_cc: Annotated[float, Field(ge=20, le=8500)]
     cylinders: Annotated[int, Field(ge=1, le=16)]
@@ -100,6 +139,21 @@ class Engine(Input):
     indicated_efficiency: Annotated[float, Field(ge=0.15, le=0.5)] | None = None
     friction: FrictionMep = Field(default_factory=FrictionMep)
     closed_pumping_mep_bar: Annotated[float, Field(ge=0, le=1.0)] = 0.8
-    crank_inertia_kg_m2: Annotated[float, Field(gt=0, le=1)] = 0.006
+    crank_inertia_kg_m2: Annotated[float, Field(gt=0, le=1)]
     # Alternator, ignition and lights drawn from the crankshaft whenever it turns.
-    accessory_power_w: Annotated[float, Field(ge=0, le=5000)] = 100
+    accessory_power_w: Annotated[float, Field(ge=0, le=5000)]
+    catalog_curve: CatalogCurve = Field(default_factory=CatalogCurve)
+    # Heat lost to the walls of a half-litre cylinder. Smaller ones lose more. The
+    # default fits EPA's fuel map of a 2.5 L engine (SAE 2015-01-1140, Fig. 10).
+    wall_heat_share: Annotated[float, Field(ge=0, le=0.5)] = 0.17
+    # The rev limiter takes the torque away over this range below the redline.
+    limiter_range_rpm: Annotated[float, Field(ge=1, le=3000)] = 150
+    # Slowest engine speed that pulls in gear. Blank means 15% above idle.
+    lowest_pull_rpm: Annotated[float, Field(ge=400, le=8000)] | None = None
+    cold_start: ColdStart = Field(default_factory=ColdStart)
+
+    @property
+    def pull_rpm(self) -> float:
+        if self.lowest_pull_rpm is not None:
+            return self.lowest_pull_rpm
+        return 1.15 * self.idle_rpm

@@ -11,11 +11,11 @@ class ChassisBase(Input):
     """Fields and checks shared by every road vehicle."""
 
     mass_basis: Literal["running_order", "dry"] = "running_order"
-    wheel_inertia_kg_m2: Annotated[float, Field(ge=0, le=10)] = 0.7
-    rear_share: Annotated[float, Field(ge=0.1, le=0.9)] = 0.55
+    wheel_inertia_kg_m2: Annotated[float, Field(ge=0, le=10)]
+    rear_share: Annotated[float, Field(ge=0.1, le=0.9)]
     rolling_coefficient: Annotated[float, Field(ge=0.003, le=0.2)]
-    grip_coefficient: Annotated[float, Field(ge=0.1, le=1.5)] = 0.75
-    brake_limit_mps2: Annotated[float, Field(gt=0, le=15)] = 6
+    grip_coefficient: Annotated[float, Field(ge=0.1, le=1.5)]
+    brake_limit_mps2: Annotated[float, Field(gt=0, le=15)]
 
     @model_validator(mode="after")
     def mass_reference(self) -> Self:
@@ -34,8 +34,8 @@ class MotorcycleChassis(ChassisBase):
     operating_fluids_kg: Annotated[float, Field(ge=0, le=20)] = 0
     tank_l: Annotated[float, Field(gt=0, le=80)]
     wheel_radius_m: Annotated[float, Field(ge=0.12, le=0.6)]
-    cg_height_m: Annotated[float, Field(ge=0.1, le=2.5)] = 0.59
-    wheelbase_m: Annotated[float, Field(ge=0.5, le=3)] = 1.285
+    cg_height_m: Annotated[float, Field(ge=0.1, le=2.5)]
+    wheelbase_m: Annotated[float, Field(ge=0.5, le=3)]
     drag_area_m2: Annotated[float, Field(ge=0.1, le=2)]
 
     def driven_load_n(self, normal_n: Numeric, transfer_n: Numeric) -> Numeric:
@@ -49,8 +49,8 @@ class CarChassis(ChassisBase):
     operating_fluids_kg: Annotated[float, Field(ge=0, le=100)] = 0
     tank_l: Annotated[float, Field(gt=0, le=200)]
     wheel_radius_m: Annotated[float, Field(ge=0.25, le=0.5)]
-    cg_height_m: Annotated[float, Field(ge=0.3, le=1.2)] = 0.5
-    wheelbase_m: Annotated[float, Field(ge=1.8, le=4)] = 2.6
+    cg_height_m: Annotated[float, Field(ge=0.3, le=1.2)]
+    wheelbase_m: Annotated[float, Field(ge=1.8, le=4)]
     drag_area_m2: Annotated[float, Field(ge=0.4, le=3)]
     drive_axle: Literal["front", "rear", "all"]
 

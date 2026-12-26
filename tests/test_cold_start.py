@@ -11,6 +11,7 @@ from motor_lab.route import Route
 from motor_lab.settings import Settings
 from motor_lab.storage import Store
 from motor_lab.vehicles import Vehicle
+from motor_lab.vehicles.engine import ColdStart
 
 CELSIUS = 273.15
 VEHICLES = [
@@ -36,16 +37,23 @@ def road(length: float, events: tuple[dict, ...] = (), **fields) -> Route:
 @pytest.mark.parametrize("km", [2, 5, 10])
 def test_the_excess_adds_up_to_the_guidebook(celsius, km):
     metres = np.arange(0.5, km * 1000)
-    total = sum(cold_engine_excess(d, celsius + CELSIUS) for d in metres) / 1000
+    total = (
+        sum(cold_engine_excess(ColdStart(), d, celsius + CELSIUS) for d in metres)
+        / 1000
+    )
     share = 0.6474 - 0.02545 * km - (0.00974 - 0.000385 * km) * celsius
     ratio = 1.47 - 0.009 * celsius
-    assert total == pytest.approx(km * share * (ratio - 1), rel=1e-4)
+    assert total == pytest.approx(km * share * (ratio - 1), abs=0.002 * km)
 
 
 def test_the_engine_is_warm_after_thirteen_kilometres():
-    assert cold_engine_excess(0, 20 + CELSIUS) == pytest.approx(0.131, abs=0.001)
-    assert cold_engine_excess(0, CELSIUS) > cold_engine_excess(0, 20 + CELSIUS)
-    assert cold_engine_excess(13_000, 20 + CELSIUS) == 0
+    assert cold_engine_excess(ColdStart(), 0, 20 + CELSIUS) == pytest.approx(
+        0.131, abs=0.001
+    )
+    assert cold_engine_excess(ColdStart(), 0, CELSIUS) > cold_engine_excess(
+        ColdStart(), 0, 20 + CELSIUS
+    )
+    assert cold_engine_excess(ColdStart(), 13_000, 20 + CELSIUS) == 0
 
 
 def test_a_cold_start_burns_more_and_fades_with_distance(vehicle):

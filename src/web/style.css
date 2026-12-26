@@ -421,3 +421,9 @@ dialog.sources-dialog { width: min(44rem, 94vw); max-height: 85dvh; overflow: au
   .draft-state::before { width: .6rem; height: .6rem; }
   .wide-only { display: none; }
 }
+.number-table { display: grid; gap: .45rem; justify-items: start; margin-top: .9rem; }
+.number-table-title { display: flex; align-items: center; gap: .4rem; font-size: .9rem; }
+.number-table th { padding: 0 .5rem .3rem 0; text-align: left; font-size: .8rem; font-weight: 500; color: var(--muted); }
+.number-table td { padding: 0 .5rem .3rem 0; }
+.number-table input { width: 100%; max-width: 7.5rem; }
+.vehicle-form details h4 { margin: 1rem 0 .5rem; }

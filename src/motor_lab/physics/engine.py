@@ -7,7 +7,7 @@ import numpy as np
 
 from ..units import RPM_TO_RAD_S, Numeric
 from ..vehicles import Fuel
-from ..vehicles.engine import Engine, FuelInjection
+from ..vehicles.engine import ColdStart, Engine, FuelInjection
 from .torque_curve import TorqueCurve, clamp
 
 AIR_REFERENCE = 101325 / (287.05 * 288.15)
@@ -18,33 +18,26 @@ def indicated_efficiency(engine: Engine) -> float:
 
     The first factor is the ideal fuel-air cycle at this compression. The
     second is the heat lost to the walls, which weighs more in a small cylinder
-    because it has more wall for its volume. The 0.17 fits EPA's measured fuel
-    map of a 2.5 L engine (SAE 2015-01-1140, Fig. 10), which the model then
-    follows within 4% on average.
+    because it has more wall for its volume.
     """
     if engine.indicated_efficiency is not None:
         return engine.indicated_efficiency
     litres = engine.displacement_cc / engine.cylinders / 1000
-    walls = 0.17 * (0.5 / litres) ** (1 / 3)
+    walls = engine.wall_heat_share * (0.5 / litres) ** (1 / 3)
     return (1 - engine.compression_ratio**-0.27) * (1 - walls)
 
 
-def cold_engine_excess(distance_m: float, temperature_k: float) -> float:
+def cold_engine_excess(
+    cold: ColdStart, distance_m: float, temperature_k: float
+) -> float:
     """Extra share of fuel burned at a distance from a cold start.
 
-    The EMEP/EEA guidebook (COPERT, 1.A.3.b) says how much more a cold petrol
-    car burns, and which share of a trip of ``km`` counts as cold:
-
-        ratio = 1.47 - 0.009 t
-        share = 0.6474 - 0.02545 km - (0.00974 - 0.000385 km) t
-
-    with ``t`` the air temperature from -10 to 30 °C. The slope of ``km · share``
-    is the coldness at one point of the road. It reaches zero near 12.7 km.
+    The extra shrinks in a straight line to nothing at ``warm_after_km``. The air
+    counts from -10 to 30 °C, the range the source covers.
     """
     celsius = clamp(temperature_k - 273.15, -10, 30)
-    km = distance_m / 1000
-    coldness = 0.6474 - 0.0509 * km - (0.00974 - 0.00077 * km) * celsius
-    return (0.47 - 0.009 * celsius) * max(0.0, coldness)
+    left = max(0.0, 1 - distance_m / 1000 / cold.warm_after_km)
+    return cold.extra_fuel_at_0c * (1 - celsius / cold.no_extra_at_c) ** 2 * left
 
 
 class EngineModel:
@@ -124,8 +117,9 @@ class EngineModel:
         self, charge: Numeric, closed: Numeric, density: Numeric
     ) -> Numeric:
         system = self.system
-        idle_weight = np.clip(1 - (charge - closed) / 0.2, 0, 1)
-        full_weight = np.clip((charge - 0.8) / 0.2, 0, 1) ** 2
+        idle_weight = np.clip(1 - (charge - closed) / system.idle_blend_air, 0, 1)
+        rich = system.enrich_above_air
+        full_weight = np.clip((charge - rich) / (1 - rich), 0, 1) ** 2
         ratio = (
             system.part_load_equivalence
             + (system.idle_equivalence - system.part_load_equivalence) * idle_weight

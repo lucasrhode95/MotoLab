@@ -347,6 +347,10 @@ def create_app(data_dir: Path, frontend: Path | None = None) -> FastAPI:
     def vehicles() -> list[dict[str, Any]]:
         return store.vehicles()
 
+    @app.get("/api/vehicles/starters")
+    def vehicle_starters() -> dict[str, list[Any]]:
+        return store.starters()
+
     @app.post("/api/vehicles", status_code=201)
     def create_vehicle(vehicle: Vehicle) -> dict[str, Any]:
         return store.save_vehicle(vehicle)

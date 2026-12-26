@@ -68,7 +68,7 @@ browser (src/web)  ──HTTP──▶  api.py ──▶ storage.py ──▶ pl
 | `src/web/main.tsx` | Top bar, projects, autosave |
 | `src/web/route.tsx`, `chart.tsx` | Route editor and its charts |
 | `src/web/mapimport.tsx`, `routemap.tsx`, `addresssearch.tsx` | Map page |
-| `src/web/vehicles.tsx` | Vehicle form and drawing (`docs/wireframes/*.svg`) |
+| `src/web/vehicle/` | Vehicle form and drawing (`docs/wireframes/*.svg`) |
 | `src/web/advanced.tsx` | Simulation settings |
 | `src/web/results.tsx` | Results |
 
@@ -189,6 +189,7 @@ The server listens only on this computer.
 | `POST /api/routes/validate`, `/search`, `/preview` | Check a route, find an address, draw a path |
 | `POST /api/routes/imports`, `GET /api/routes/imports/{id}` | Build a route and follow it |
 | `GET`, `POST /api/vehicles`, `PUT /api/vehicles/{id}` | List and save vehicles |
+| `GET /api/vehicles/starters` | Vehicles and parts a new profile starts from |
 | `GET /api/settings/defaults` | Default settings |
 
 ## Progress of a run

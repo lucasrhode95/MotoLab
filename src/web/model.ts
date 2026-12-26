@@ -162,6 +162,7 @@ export type PowerUnit = "cv" | "kW" | "hp";
 export type TorqueUnit = "kgf_m" | "Nm";
 type Drivability = {
   lug_ceiling_fraction: number; tip_in_cycles: number; tip_in_lag_s: number; tip_in_enrichment: number;
+  idle_blend_air: number; enrich_above_air: number;
 };
 export type FuelSystem = Drivability & ({
   kind: "carburetor"; part_load_equivalence: number; idle_equivalence: number;
@@ -174,9 +175,12 @@ type Gearing = {
   primary_ratio: number; final_ratio: number; gears: number[]; efficiency: number; drag_nm: number; drag_nm_per_krpm: number;
 };
 export type Gearbox = Gearing & ({
-  kind: "manual"; shift_time_s: number; click_time_s: number; clutch_capacity_nm: number; clutch_engage_s: number;
+  kind: "manual"; shift_time_s: number; click_time_s: number; clutch_capacity_nm: number; clutch_engage_s: number; clutch_sync_max_s: number;
 } | {
-  kind: "automatic"; stall_rpm: number; stall_torque_ratio: number; lockup_rpm: number;
+  kind: "automatic"; stall_rpm: number; stall_torque_ratio: number; lockup_rpm: number; lockup_from_gear: number;
+  converter: { speed_ratio: number; gain_share: number; engine_speed: number }[];
+  shift_map: { pedal: number; up: number; down: number }[];
+  upshift_redline_share: number; pedal_at_no_load: number;
 });
 export type Vehicle = {
   schema_version: 4;
@@ -186,6 +190,9 @@ export type Vehicle = {
   engine: {
     displacement_cc: number; cylinders: number; compression_ratio: number; idle_rpm: number; redline_rpm: number; fuel_system: FuelSystem;
     indicated_efficiency: number | null; closed_pumping_mep_bar: number; crank_inertia_kg_m2: number; accessory_power_w: number;
+    wall_heat_share: number; limiter_range_rpm: number; lowest_pull_rpm: number | null;
+    catalog_curve: { idle_torque_share: number; redline_torque_share: number; redline_power_share: number };
+    cold_start: { extra_fuel_at_0c: number; no_extra_at_c: number; warm_after_km: number };
     friction: { constant_bar: number; per_krpm_bar: number; per_krpm2_bar: number };
     peak_power: { value: number; unit: PowerUnit; rpm: number } | null;
     peak_torque: { value: number; unit: TorqueUnit; rpm: number } | null;
@@ -203,6 +210,8 @@ export type Vehicle = {
   start_stop: { enabled: boolean; minimum_stop_s: number; restart_fuel_idle_s: number };
   sources: string;
 };
+/** Vehicles and parts a new profile starts from. */
+export type Starters = { vehicles: Vehicle[]; fuel_systems: FuelSystem[]; gearboxes: Gearbox[] };
 export type Profile = { id: string; builtin: boolean; vehicle: Vehicle; error?: never } | { id: string; vehicle?: never; error: string };
 type RunRequest = { draft: Draft; vehicle: Vehicle; assumptions: string[]; effective_route: Route; effective_settings: { initial_fuel_l: number | null } };
 export type RunInfo = { status: Run; request: RunRequest };

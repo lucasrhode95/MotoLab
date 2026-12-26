@@ -274,7 +274,8 @@ class ManualMotion(RouteModel):
         start = np.where(target > idle, start, target)
         difference = target - start
         sync_time = self.vehicle.drivetrain.clutch_engage_s + np.minimum(
-            0.45, self.crank_inertia * abs(difference) / self.clutch_torque_limit
+            self.vehicle.drivetrain.clutch_sync_max_s,
+            self.crank_inertia * abs(difference) / self.clutch_torque_limit,
         )
         delay = sync_time + (self.vehicle.drivetrain.shift_time_s if shifting else 0)
         work = self.crank_inertia * target * difference

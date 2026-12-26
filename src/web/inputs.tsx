@@ -119,21 +119,26 @@ export function Field({ label, help, children, check = false }: {
   </div>;
 }
 
-export function Numeric({ value, change, label, help, min, max, step = "any", disabled = false, dismiss }: {
-  value: number | null; change: (value: number | null) => void; label: string;
-  help?: string; min?: number; max?: number; step?: string | number; disabled?: boolean; dismiss?: boolean;
-}) {
+type NumberInputProps = {
+  value: number | null; change: (value: number | null) => void;
+  min?: number; max?: number; step?: string | number; disabled?: boolean; dismiss?: boolean;
+};
+
+/** A number box that keeps what is being typed until it is a valid number. */
+export function NumberInput({ value, change, min, max, step = "any", disabled = false, dismiss, label }: NumberInputProps & { label?: string }) {
   const [text, setText] = useState(value === null ? "" : String(value));
   useEffect(() => setText(value === null ? "" : String(value)), [value]);
-  return <Field label={label} help={help}>
-    <input type="number" min={min} max={max} step={step} disabled={disabled} placeholder={dismiss ? "Optional" : undefined}
-      value={text} onChange={event => {
-        const input = event.currentTarget;
-        setText(input.value);
-        if (!input.value && dismiss) change(null);
-        else if (input.value && input.validity.valid && Number.isFinite(input.valueAsNumber)) change(input.valueAsNumber);
-      }} onBlur={() => setText(value === null ? "" : String(value))} />
-  </Field>;
+  return <input type="number" aria-label={label} min={min} max={max} step={step} disabled={disabled} placeholder={dismiss ? "Optional" : undefined}
+    value={text} onChange={event => {
+      const input = event.currentTarget;
+      setText(input.value);
+      if (!input.value && dismiss) change(null);
+      else if (input.value && input.validity.valid && Number.isFinite(input.valueAsNumber)) change(input.valueAsNumber);
+    }} onBlur={() => setText(value === null ? "" : String(value))} />;
+}
+
+export function Numeric({ label, help, ...input }: NumberInputProps & { label: string; help?: string }) {
+  return <Field label={label} help={help}><NumberInput {...input} /></Field>;
 }
 
 export function Check({ label, help, checked, change, disabled }: {

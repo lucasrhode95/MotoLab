@@ -348,7 +348,9 @@ class RouteModel(ABC):
             burn = 1.0
             if settings.cold_start_m is not None:
                 driven = settings.cold_start_m + midpoint
-                burn += cold_engine_excess(driven, road.temperature_k)
+                burn += cold_engine_excess(
+                    self.vehicle.engine.cold_start, driven, road.temperature_k
+                )
             arrival, departure = events_at.get(right), events_at.get(left)
             wait = None
             if departure is not None and departure.always_stops:
@@ -448,7 +450,8 @@ class RouteModel(ABC):
 
     def _governor(self, rpm: Numeric) -> Numeric:
         """Share of the full torque the rev limiter lets through."""
-        return np.clip((self.vehicle.engine.redline_rpm - rpm) / 150, 0, 1)
+        engine = self.vehicle.engine
+        return np.clip((engine.redline_rpm - rpm) / engine.limiter_range_rpm, 0, 1)
 
     def _glide_drive_allowed(
         self,
