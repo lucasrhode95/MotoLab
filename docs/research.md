@@ -7,11 +7,12 @@ it. [How the simulation works](simulation.md) explains the result.
 
 | Choice | Source | Limits |
 | --- | --- | --- |
-| Fuel grows in a straight line with engine work, on top of a fixed cost for friction and pumping | Willans line: [Phlips, FISITA 2014](https://go.fisita.com/store/papers/FISITA2014/F2014-CET-140), [Wu and Ross, SAE 1999-01-0554](https://saemobilus.sae.org/content/1999-01-0554/) | Warm engines only |
+| Fuel grows in a straight line with engine work, on top of a fixed cost for friction and pumping | Willans line: [Phlips, FISITA 2014](https://go.fisita.com/store/papers/FISITA2014/F2014-CET-140), [Wu and Ross, SAE 1999-01-0554](https://saemobilus.sae.org/content/1999-01-0554/) | Warm engines |
 | Friction grows with the square of engine speed | [Patton, Nitschke and Heywood, SAE 890836](https://doi.org/10.4271/890836) | Coefficients are estimates for each vehicle |
 | The shape of the full-throttle torque curve | [EPA tests, SAE 2015-01-1140](https://doi.org/10.4271/2015-01-1140) | One modern car engine, within 10% |
 | A carburettor keeps feeding a closed throttle, and injection can cut the fuel | [US patent 9243578](https://patents.google.com/patent/US9243578) | |
 | A carburettor burns more than injection | [SAE 2012-32-0067](https://doi.org/10.4271/2012-32-0067): 12 to 17% more on a cold 125 cc engine, less when warm | The model uses 8% in normal driving |
+| A cold engine burns more over the first 12.7 km | [EMEP/EEA guidebook, October 2021](https://unfccc.int/sites/default/files/resource/Manuel%20Copert%205.pdf), tables 3-38 and 3-39 | Averages of petrol cars, from −10 to 30 °C. No motorcycles |
 | Crank inertia of a 150 cc engine | [Measured flywheels](https://sites.google.com/view/electricmotiontech-com/home/what-makes-a-good-trials-motor/flywheel-inertia), about 0.007 kg·m² | A similar engine, not the same |
 
 ## Automatic gearbox

@@ -34,7 +34,7 @@ Read results as the best case for a skilled driver on an empty road.
 
 - **No other traffic.** Only the [usual speed](#the-usual-speed) of the road counts, not
   today's jam.
-- **Always a warm engine.** The first kilometres of a real trip burn more.
+- **A warm engine,** unless you turn on the [cold start](#cold-start).
 - **No extras.** No air conditioning, no roof rack, no soft tyres.
 - **Straight-line physics.** Curves limit speed and grip. Leaning is not simulated.
 - **No give-way behaviour.** Give-way signs are shown and have no effect.
@@ -52,21 +52,22 @@ comparison on every test run.
 | --- | --- | ---: | ---: | ---: |
 | HB20 1.6 manual | 0 to 100 km/h | 9.7 s | 10.3 s | +6% |
 | HB20 1.6 manual | Top speed | 185 km/h | 204 km/h | +10% |
-| Solaris 1.6 manual | European test, city | 8.0 L/100 km | 7.4 L/100 km | −8% |
-| Solaris 1.6 manual | European test, road | 4.8 L/100 km | 5.4 L/100 km | +13% |
-| Solaris 1.6 manual | European test, overall | 6.0 L/100 km | 6.1 L/100 km | +2% |
+| Solaris 1.6 manual | European test, city | 8.0 L/100 km | 8.1 L/100 km | +1% |
+| Solaris 1.6 manual | European test, road | 4.8 L/100 km | 5.6 L/100 km | +17% |
+| Solaris 1.6 manual | European test, overall | 6.0 L/100 km | 6.5 L/100 km | +9% |
 | HB20 1.6 automatic | 0 to 100 km/h | 11.0 s | 9.2 s | −16% |
 | HB20 1.6 automatic | Top speed | 186 km/h | 201 km/h | +8% |
-| Solaris 1.6 automatic | European test, city | 8.9 L/100 km | 7.5 L/100 km | −16% |
-| Solaris 1.6 automatic | European test, road | 5.3 L/100 km | 5.3 L/100 km | −1% |
-| Solaris 1.6 automatic | European test, overall | 6.6 L/100 km | 6.1 L/100 km | −8% |
+| Solaris 1.6 automatic | European test, city | 8.9 L/100 km | 8.2 L/100 km | −8% |
+| Solaris 1.6 automatic | European test, road | 5.3 L/100 km | 5.5 L/100 km | +4% |
+| Solaris 1.6 automatic | European test, overall | 6.6 L/100 km | 6.5 L/100 km | −2% |
 | Fusca 1600 | 0 to 100 km/h | 18.3 s | 18.6 s | +2% |
 | Fusca 1600 | Top speed | 138 km/h | 135 km/h | −2% |
 
 - **Why the Solaris?** It has the HB20's engine and type of gearbox. Its European
   test is defined by straight lines, so it can be repeated exactly. The Brazilian
   test cannot.
-- **City figures are low** mostly because the real test starts with a cold engine.
+- **The European test starts cold,** and so does the model here. With a warm engine
+  its city figures would be 7% too low for the manual and 16% for the automatic.
 - **The automatic sprints too well.** A real gearbox limits the engine in first
   gear and during shifts. Hyundai does not publish those limits.
 - **The Fusca's fuel use is not confirmed.** The model gives about 11 km/L at a
@@ -212,7 +213,31 @@ fuel burned × efficiency = work at the crankshaft + friction + pumping + altern
 - **Friction** grows with engine speed, as measured by
   [Patton, Nitschke and Heywood](https://doi.org/10.4271/890836).
 
-**Carburettor or injection.** They share the engine and differ in how they meter fuel:
+### Cold start
+
+Turn on **Cold engine at the start** in **Simulation → Trip** to add the fuel an engine
+burns while it warms up. It is off by default.
+
+| Trip at 20 °C | Extra fuel |
+| --- | ---: |
+| 2 km | 12% |
+| 5 km | 11% |
+| 10 km | 8% |
+| 20 km | 4% |
+| 50 km | 2% |
+| 300 km | 0.3% |
+
+- **It fades with distance.** The engine burns 13% more when you set off and nothing
+  extra after 12.7 km.
+- **Colder air costs more:** 17% on a 5 km trip at 10 °C, and 24% at 0 °C.
+- **The numbers are averages of European petrol cars,** from the
+  [EMEP/EEA guidebook](https://unfccc.int/sites/default/files/resource/Manuel%20Copert%205.pdf),
+  tables 3-38 and 3-39. For a motorcycle they are a guess.
+- **Only fuel changes.** A cold engine keeps its power, and a cold gearbox its losses.
+
+### Carburettor or injection
+
+They share the engine and differ in how they meter fuel:
 
 | | Carburettor | Injection |
 | --- | --- | --- |

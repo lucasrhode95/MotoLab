@@ -87,6 +87,9 @@ Four tabs share one zoom: **Speed**, **Terrain**, **Events** and **Weather**.
 
 ## Comparing plans fairly
 
+For a short trip from home, turn on **Cold engine at the start** in **Simulation → Trip**.
+It adds about 11% of fuel to a 5 km trip.
+
 Give both runs the same **Arrival target** in **Route** and the finish **Match
 starting speed** in **Simulation → Trip**. Otherwise a plan can look economical just
 because it is slower or ends at a crawl.
