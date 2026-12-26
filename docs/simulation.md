@@ -125,10 +125,9 @@ cold that narrowed when warm.
   are assumptions listed in the profile's sources. A coupled shift costs the
   drivetrain's fixed clutch engagement (0.28 s on the bike, 0.05 s on the HB20),
   the crank's synchronization time and the shift time. A hard 0–100 km/h run
-  takes 12.6 to 14.3 s on the default 0.5 m/s speed lattice and 12.3 s on a
-  0.25 m/s one, against 10.5 s from the vehicle model's own full-throttle physics and the
-  catalog's 11.0 s on gasoline. The lattice and the clutch-slip launch cause the
-  difference. Steady cruise on a flat road burns about 20 km/L at 80 km/h and
+  takes 10.7 s with the high-RPM threshold at 100%, and 11.7 s with the default
+  85%, where the plan shifts earlier. The same physics stepped in time instead
+  of distance takes 10.9 s, and the catalog says 11.0 s on gasoline. Steady cruise on a flat road burns about 20 km/L at 80 km/h and
   14.5 km/L at 110 km/h, on the optimistic side of real-world figures.
 - A standing start can select 1,800, 2,250, 3,000, 4,500 or 6,000 RPM on the
   bundled bike. The graph charges time and fuel for the initial spin-up.
@@ -197,6 +196,14 @@ so a single-interval edge can only round its end speed down. Pull edges span
 interval, with a slightly lower load. The saved plan expands glides and pulls
 back into their intervals.
 
+A gear shift takes a fixed time, about 0.5 s, whatever the interval length.
+An interval that lasts at least 0.35 s longer holds the whole shift. Otherwise
+a shift edge crosses as many intervals as the shift needs: the vehicle rolls
+until the clutch closes, then drives to any grid speed by the end of that
+interval or, after full throttle, the next. Without these edges, short
+intervals could not hold a shift, and a hard 0–100 km/h run lost more than a
+second.
+
 The solver adapter accepts the graph, additive costs, total time and fuel
 constraints, and each edge's stage along the route. It translates them into a
 sparse shortest-path problem for SciPy or a binary unit-flow model for SCIP
@@ -216,7 +223,7 @@ can cancel a solve. With no callback the solve is unchanged.
 | Stage | Work counted | `done / total` |
 | --- | --- | --- |
 | `graph` | Route intervals while `RouteModel.build` adds edges | intervals built / all intervals |
-| `glides` | Glide and full-throttle spans precomputed by `all_glides` | spans done / spans |
+| `glides` | Glides, full-throttle spans and shifts precomputed by `all_glides` | spans done / spans |
 | `path` | The path search around `solve_path` | `0/1`, then `1/1` |
 | `pricing` | Time and fuel pricing passes | pass / a fixed upper bound, closed at the bound |
 | `policy` | Backward passes in `solve_signals` | stations done / station count |
@@ -274,11 +281,12 @@ plan found so far:
 | Hills 2.5 km, two stop signs | HB20 | 2.0024 | 1.9434 (−2.9%) |
 | Hills 1.5 km, two traffic lights | Chopper Road 150 | 1.5240 | 1.4936 (−2.0%) |
 | Hills 1.5 km, two traffic lights | HB20 | 2.2941 | 2.2329 (−2.7%) |
-| Performance, 400 m | HB20 | 10.5747 | 9.8094 (−7.2%) |
+| Performance, 400 m | HB20 | 10.2408 | 9.4451 (−7.8%) |
 | Hills 15 km (2 m/s grid) | HB20 | 1.4390 | 1.3875 (−3.6%) |
 
-Adding distance checkpoints as well was tried. The gain was uneven, and some
-finer meshes had no plan at all, so the finer passes keep the mesh rules.
+Halving the distance intervals as well was tried on seven routes with both
+vehicles. Scores moved by 0.4% at most, except a sprint that got 1.6% worse,
+for up to twice the time, so the finer passes keep the mesh rules.
 
 Solver status and the reported bound apply to this discretization and the
 model assumptions.

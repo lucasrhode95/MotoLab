@@ -404,14 +404,12 @@ def test_shift_can_finish_across_short_control_intervals(vehicle):
         pytest.fail("Expected an adjacent gear change to span multiple intervals")
     span = -int(edges.span[index])
     rows = list(
-        model.expand_shift(
-            start, span, model.speeds[speed], v1, prior + 1, gear, edges.costs[index]
-        )
+        model.expand_shift(start, span, model.speeds[speed], v1, prior + 1, gear)
     )
     assert len(rows) >= 2
     clicks = [row.phase.click_at_s for row in rows if row.phase.click_at_s is not None]
     assert len(clicks) == 1
-    assert rows[-1].phase.locks_at_end and rows[-1].phase.heat_j > 0
+    assert rows[-1].phase.locks_at_s == rows[-1].time_s and rows[-1].phase.heat_j > 0
     assert sum(row.time_s for row in rows) == pytest.approx(edges.time_s[index])
     assert rows[-1].drive_n < 0
 

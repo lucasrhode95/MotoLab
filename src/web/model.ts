@@ -200,7 +200,7 @@ type RunRequest = { draft: Draft; vehicle: Vehicle; assumptions: string[]; effec
 export type RunInfo = { status: Run; request: RunRequest };
 export type Sample = {
   distance_m: number; time_s: number; speed_mps: number; gear: number; fuel_kg: number;
-  rpm: number; load: number; brake: number; fuel_kg_s: number; clutch: boolean;
+  rpm: number; load: number; brake: number; fuel_kg_s: number; clutch: boolean; shifting: boolean;
   lateral_accel_mps2: number; lateral_grip_fraction: number; combined_grip_fraction: number;
   /** Missing while the vehicle waits at a stop. */
   wet_road?: boolean; effective_grip_coefficient?: number;
