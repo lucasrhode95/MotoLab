@@ -59,9 +59,13 @@ def test_the_importer_saves_the_chosen_share_on_the_route():
         fetch=with_limits(fake_provider()),
         overpass_provider=overpass,
         min_speed_fraction=0.4,
+        usual_speed_fraction=0.6,
     )
-    assert RouteLookup(route).band_at(100)[0] == pytest.approx(0.4 * 60 / 3.6, abs=1e-4)
-    assert route.min_speed_fraction == 0.4
+    plain, _ = import_route(START, END, fetch=with_limits(fake_provider()))
+    minimum, average, _ = RouteLookup(route).band_at(100)
+    assert minimum == pytest.approx(0.4 * 60 / 3.6, abs=1e-4)
+    assert average == pytest.approx(0.6 / 0.8 * RouteLookup(plain).band_at(100)[1])
+    assert (route.min_speed_fraction, route.usual_speed_fraction) == (0.4, 0.6)
 
 
 def test_a_zero_share_adds_no_minimum_points():
@@ -95,16 +99,19 @@ def test_the_import_endpoint_passes_the_share_on(tmp_path, monkeypatch):
     seen = []
 
     def fake_import(start, end, **options):
-        seen.append(options["min_speed_fraction"])
+        seen.append((options["min_speed_fraction"], options["usual_speed_fraction"]))
         return import_route(start, end, fetch=fake_provider())
 
     monkeypatch.setattr(api_module, "import_route", fake_import)
     with TestClient(create_app(tmp_path)) as api:
-        for body in ({**BODY, "min_speed_fraction": 0.3}, BODY):
+        for body in (
+            {**BODY, "min_speed_fraction": 0.3, "usual_speed_fraction": 0.9},
+            BODY,
+        ):
             job = api.post("/api/routes/imports", json=body)
             assert job.status_code == 202, job.text
             assert finished(api, job.json()["id"])["status"] == "completed"
-        assert seen == [0.3, 0.5]
+        assert seen == [(0.3, 0.9), (0.5, 0.85)]
         for share in (-0.1, 1.5):
             reply = api.post(
                 "/api/routes/imports", json={**BODY, "min_speed_fraction": share}

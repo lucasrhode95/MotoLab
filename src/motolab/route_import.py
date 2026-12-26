@@ -4,7 +4,7 @@ Providers fill in what the route model needs, and nothing downstream knows
 where the data came from:
 
 - OSRM (OpenStreetMap routing) gives the road path and a typical speed for
-  every road segment.
+  every road segment, adjusted where the speed limit is known.
 - Overpass gives traffic controls and mapped speed limits on the route.
 - Open-Meteo gives terrain elevation (Copernicus DEM) and the weather
   forecast: temperature, surface pressure and wind.
@@ -62,6 +62,7 @@ RATE_LIMIT_WAIT_S = 61
 RATE_LIMIT_RETRIES = 3
 WEATHER_SPACING_M = 3000.0
 SPEED_SPACING_M = 400.0  # Shortest stretch with its own speed band.
+OSRM_LIMIT_SHARE = 0.8  # OSRM drives at this share of a mapped limit.
 MAX_GRADE = (
     0.15  # Terrain models spike at bridges and tunnels; roads rarely exceed this.
 )
@@ -353,12 +354,31 @@ def headwind(
     return WIND_HEIGHT_FACTOR * np.asarray(speed) * np.cos(angle)
 
 
+def usual_pace(
+    segment_ends: np.ndarray,
+    speed_limits: list[dict[str, Any]],
+    usual_speed_fraction: float,
+) -> np.ndarray:
+    """How much faster than OSRM traffic usually drives, for each segment.
+
+    Without a mapped limit, OSRM guesses a speed from the type of road. That
+    guess is not a share of a limit, so it stays.
+    """
+    starts = [entry["distance_m"] for entry in speed_limits]
+    known = np.array([entry["max_speed_mps"] is not None for entry in speed_limits])
+    middles = (segment_ends[:-1] + segment_ends[1:]) / 2
+    return np.where(
+        known[np.searchsorted(starts, middles, side="right") - 1],
+        usual_speed_fraction / OSRM_LIMIT_SHARE,
+        1.0,
+    )
+
+
 def speed_bands(distances: np.ndarray, speeds: np.ndarray) -> list[tuple[float, float]]:
     """Piecewise-constant (start distance, average speed) from segment speeds.
 
-    The OpenStreetMap routing speed stands in for the average traffic speed.
-    It is averaged over stretches of ``SPEED_SPACING_M`` and merged where
-    neighbours agree. This estimate is independent of the mapped speed limit.
+    Speeds are averaged over stretches of ``SPEED_SPACING_M`` and merged where
+    neighbours agree.
     """
     bands, start = [], 0.0
     total = distances[-1]
@@ -868,6 +888,7 @@ def import_route(
     departure: datetime | None = None,
     name: str | None = None,
     min_speed_fraction=0.5,
+    usual_speed_fraction=0.85,
     spacing_m=50.0,
     fetch: Fetch = fetch_json,
     overpass_provider: Callable[[Sequence[int]], dict[str, Any]] | None = None,
@@ -879,7 +900,8 @@ def import_route(
 
     ``departure`` is a timezone-aware datetime that selects the forecast hour
     along the route; weather is skipped when it is None. ``min_speed_fraction``
-    is saved on the route as the share of a mapped limit used as its minimum.
+    is saved on the route as the share of a mapped limit used as its minimum,
+    and ``usual_speed_fraction`` as the share traffic usually drives at.
     ``progress`` receives each step's key, completed and total work and an
     optional note. The trip halts at each of ``stops`` for its ``wait_s`` and
     drives on.
@@ -903,8 +925,6 @@ def import_route(
         raise ImportFailed("OSRM did not return one leg per stop.")
     annotation = join_legs(best["legs"])
     segment_ends = np.r_[0.0, np.cumsum(annotation["distance"])]
-    segment_speeds = np.asarray(annotation["speed"], dtype=float)
-    segment_times = np.r_[0.0, np.cumsum(annotation["duration"])]
     boundaries = np.cumsum(
         [sum(leg["annotation"]["distance"]) for leg in best["legs"]]
     )[:-1]
@@ -962,6 +982,9 @@ def import_route(
             "OSRM did not provide enough node IDs to import route events or speed limits."
         )
 
+    pace = usual_pace(segment_ends, speed_limits, usual_speed_fraction)
+    segment_speeds = np.asarray(annotation["speed"], dtype=float) * pace
+    segment_times = np.r_[0.0, np.cumsum(annotation["duration"] / pace)]
     events = _with_stops(events, boundaries, stops)
     track = route_track(path, round(float(segment_ends[-1]), 2))
 
@@ -1125,6 +1148,7 @@ def import_route(
             ],
             "osm_data_status": osm_status,
             "min_speed_fraction": min_speed_fraction,
+            "usual_speed_fraction": usual_speed_fraction,
         }
     )
     raw["request"] = {
@@ -1133,6 +1157,7 @@ def import_route(
         "stops": [[stop.latitude, stop.longitude, stop.wait_s] for stop in stops],
         "departure": departure.isoformat() if departure else None,
         "min_speed_fraction": min_speed_fraction,
+        "usual_speed_fraction": usual_speed_fraction,
         "spacing_m": spacing_m,
     }
     return route, raw
